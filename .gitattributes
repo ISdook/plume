@@ -1,0 +1,8 @@
+# Normalise line endings; keep Windows-only files with CRLF
+* text=auto
+*.nsi text eol=crlf
+*.rc  text eol=crlf
+*.manifest text eol=crlf
+*.ico binary
+*.bmp binary
+*.png binary
