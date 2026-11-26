@@ -100,7 +100,7 @@ void publishBindings() {
     {
         std::lock_guard<std::recursive_mutex> lk(cfgMx);
         for (auto& m : cfg.macros)
-            if (m.hotkeyVk) keys.push_back({m.hotkeyVk, m.hotkeyMods, m.id, m.mode == MacroMode::WhileHeld});
+            if (m.hotkeyVk && m.enabled) keys.push_back({m.hotkeyVk, m.hotkeyMods, m.id, m.mode == MacroMode::WhileHeld});
     }
     hooks::setHotkeys(keys);
 }

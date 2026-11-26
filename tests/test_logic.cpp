@@ -77,6 +77,31 @@ int main() {
     Config l2;
     CHECK(loadConfig(l2) && l2.models.size() == 1 && l2.profiles[0].mice.count("PRO X SUPERLIGHT 2") == 1);
     CHECK(l2.profiles[0].mice["PRO X SUPERLIGHT 2"].get(BTN_BACK).act == Act::DpiShift);
+    // the gacha dialogue skipper is built in, first, and always there
+    CHECK(defaultConfig().macros.size() == 1 && defaultConfig().macros[0].builtIn && defaultConfig().macros[0].enabled);
+    CHECK(l2.macros.size() == 1 && l2.macros[0].builtIn && l2.macros[0].hotkeyVk == VK_F8);
+    auto writeCfg = [&](const char* txt) {
+        HANDLE h = CreateFileW((dir + L"\\config.json").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        DWORD n; WriteFile(h, txt, (DWORD)strlen(txt), &n, nullptr); CloseHandle(h);
+    };
+    // 1.4.x file: the skipper is adopted (not duplicated), renamed and moved first
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"profiles":[{"id":1,"name":"Desktop","exes":[]}],"macros":[
+      {"id":101,"name":"Mine","kind":3,"key":67,"keyMods":2,"steps":[]},
+      {"id":102,"name":"Skip dialogues","kind":1,"click":0,"perSecond":12,"hotkey":119,"mode":2,"steps":[]}]})");
+    Config b;
+    CHECK(loadConfig(b));
+    CHECK(b.macros.size() == 2 && b.macros[0].id == 102 && b.macros[0].builtIn && b.macros[0].perSecond == 12);
+    CHECK(b.macros[0].name == "Skip dialogues (gacha)" && !b.macros[1].builtIn);
+    // deleted in 1.4.x: it comes back
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"profiles":[{"id":1,"name":"Desktop","exes":[]}],"macros":[
+      {"id":101,"name":"Mine","kind":3,"key":67,"keyMods":2,"steps":[]}]})");
+    Config d;
+    CHECK(loadConfig(d) && d.macros.size() == 2 && d.macros[0].builtIn && d.macros[0].id == 120 && d.nextId == 121);
+    // on/off is saved
+    d.macros[0].enabled = false;
+    CHECK(saveConfig(d));
+    Config e;
+    CHECK(loadConfig(e) && e.macros.size() == 2 && e.macros[0].builtIn && !e.macros[0].enabled && e.macros[1].enabled);
     DeleteFileW((dir + L"\\config.json").c_str());
     // model names from product IDs: SUPERLIGHT v1 vs v2, no "PRO X"
     CHECK(modelNameFor({0x4093}, "PRO X Wireless") == "SUPERLIGHT");

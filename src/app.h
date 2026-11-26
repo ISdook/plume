@@ -8,8 +8,8 @@
 #include "config.h"
 
 #ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
-#define PLUME_VERSION "1.4.1"
-#define PLUME_VERSION_W L"1.4.1"
+#define PLUME_VERSION "1.5.0"
+#define PLUME_VERSION_W L"1.5.0"
 #endif
 #define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
 #define PLUME_REPO_W L"ISdook/plume"
@@ -80,6 +80,7 @@ void buttonEvent(int id, bool down);  // thread-safe, non-blocking
 void macroEvent(int macroId, bool down);  // a macro's keyboard hotkey went down/up
 int stopAllMacros();                      // returns how many were running
 bool macroRunning(int id);
+void stopMacro(int id);
 }  // namespace actions
 
 namespace hooks {

@@ -1439,6 +1439,77 @@ static void templatePicker() {
     ImGui::PopStyleVar();
 }
 
+static void restartAsAdmin() {
+    app::saveNow();
+    SHELLEXECUTEINFOW sei{};
+    sei.cbSize = sizeof(sei);
+    sei.lpVerb = L"runas";
+    sei.lpFile = app::exePath.c_str();
+    sei.lpParameters = L"--restart";
+    sei.nShow = SW_SHOWNORMAL;
+    if (ShellExecuteExW(&sei)) app::requestQuit();
+}
+
+// the built-in gacha dialogue skipper: what it's for and the administrator note for HoYoverse games
+static void gachaInfoCard(const Macro& m) {
+    std::string key = m.hotkeyVk ? hotkeyName(m.hotkeyVk, m.hotkeyMods) : "your key";
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float w = ImGui::GetContentRegionAvail().x;
+    DL()->ChannelsSplit(2);
+    DL()->ChannelsSetCurrent(1);
+    ImGui::BeginGroup();
+    ImGui::Indent(14 * s);
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 28 * s);
+    textColored(fSemi, TEXT, I_GAME "  Made for gacha games");
+    ImGui::PushFont(fSmall);
+    ImGui::PushStyleColor(ImGuiCol_Text, V(0xC9CEDC));
+    ImGui::TextWrapped("Gacha games are full of story quests, events and character stories with long conversations, and many of "
+                       "them have no Skip button. This macro clicks through the dialogue for you: press %s to start it, and %s "
+                       "again when you need to pick an answer.",
+                       key.c_str(), m.hotkeyVk ? key.c_str() : "it");
+    ImGui::PopStyleColor();
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    textColored(fSemi, AMBER, I_SHIELD "  HoYoverse games need administrator");
+    ImGui::PushStyleColor(ImGuiCol_Text, V(0xC9CEDC));
+    ImGui::TextWrapped("Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and other HoYoverse games (and a few other gacha "
+                       "games) run as administrator. Windows then blocks clicks from any app that isn't, so the macro does "
+                       "nothing in them unless Plume runs as administrator too.");
+    ImGui::PopStyleColor();
+    ImGui::PopFont();
+    ImGui::PopTextWrapPos();
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    Settings& st = app::cfg.s;
+    if (app::isAdmin) {
+        chip("Plume is running as administrator: ready for HoYoverse games", GREEN);
+    } else {
+        if (accentButton(I_SHIELD "  Restart as administrator")) restartAsAdmin();
+        const char* always = I_POWER "  Always start as administrator";
+        float need = ImGui::CalcTextSize(always).x + ImGui::GetStyle().FramePadding.x * 2 + 30 * s;
+        if (ImGui::GetItemRectMax().x + need < p.x + w) ImGui::SameLine();
+        if (!st.runAsAdmin) {
+            if (ImGui::Button(always)) {
+                st.runAsAdmin = true;
+                g_dirty = true;
+                app::applyAutostart();
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("Same as Settings > Start with administrator rights. Windows asks for permission once.");
+        } else {
+            ImGui::AlignTextToFramePadding();
+            muted("Starts as administrator next time Windows starts.");
+        }
+    }
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    ImGui::Unindent(14 * s);
+    ImGui::EndGroup();
+    ImVec2 q(p.x + w, ImGui::GetItemRectMax().y);
+    DL()->ChannelsSetCurrent(0);
+    DL()->AddRectFilled(p, q, C(ACCENT, 22), 10 * s);
+    DL()->AddRect(p, q, C(ACCENT, 90), 10 * s, 0, 1.2f * s);
+    DL()->ChannelsMerge();
+}
+
 static void pageMacros() {
     ImGui::PushFont(fTitle);
     ImGui::TextUnformatted("Macros");
@@ -1466,12 +1537,13 @@ static void pageMacros() {
         bool running = actions::macroRunning(m.id);
         ImGui::PushFont(fSemi);
         DL()->PushClipRect(rp, rp + ImVec2(w - 24 * s, 50 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 7 * s), C(TEXT), m.name.c_str());
+        DL()->AddText(rp + ImVec2(12 * s, 7 * s), C(m.enabled ? TEXT : DIM), m.name.c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
         DL()->PushClipRect(rp, rp + ImVec2(w - 6 * s, 50 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 28 * s), C(MUTED), macroSummary(m).c_str());
+        DL()->AddText(rp + ImVec2(12 * s, 28 * s), C(m.enabled ? MUTED : DIM),
+                      ((m.enabled ? "" : "Off  ·  ") + macroSummary(m)).c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
         if (running) statusDot(rp + ImVec2(w - 14 * s, 17 * s), GREEN, 3.5f * s);
@@ -1498,14 +1570,38 @@ static void pageMacros() {
     ImGui::PushID(m->id);
     bool running = actions::macroRunning(m->id);
 
-    // name + delete
-    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x - 250 * s, 320 * s));
+    // name, on/off switch, delete (the built-in macro can't be deleted)
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x - (m->builtIn ? 190 : 330) * s, 300 * s));
     ImGui::PushFont(fSemi);
     if (ImGui::InputText("##name", &m->name)) g_dirty = true;
     ImGui::PopFont();
     ImGui::SameLine();
+    if (m->builtIn) {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3 * s);
+        chip("Built-in", ACCENT);
+        ImGui::SameLine();
+    }
     if (running) chip("Running", GREEN);
     {
+        float delW = m->builtIn ? 0 : 120 * s, gap = m->builtIn ? 0 : 14 * s;
+        float right = ImGui::GetWindowContentRegionMax().x;
+        const char* lbl = m->enabled ? "On" : "Off";
+        ImGui::PushFont(fSemi);
+        float lw = ImGui::CalcTextSize("Off").x;
+        ImGui::SameLine(right - delW - gap - 40 * s - 8 * s - lw);
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(V(m->enabled ? GREEN : MUTED), "%s", lbl);
+        ImGui::PopFont();
+        ImGui::SameLine(right - delW - gap - 40 * s);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * s);
+        if (toggle("##enabled", &m->enabled)) {
+            if (!m->enabled) actions::stopMacro(m->id);
+            g_dirty = true;
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip(m->enabled ? "Turn this macro off (its key and mouse buttons stop doing anything)" : "Turn this macro on");
+    }
+    if (!m->builtIn) {
         float delW = 120 * s;
         ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - delW);
         if (dangerButton(I_DELETE "  Delete", ImVec2(delW, 0))) {
@@ -1526,6 +1622,19 @@ static void pageMacros() {
         }
     }
     ImGui::Dummy(ImVec2(0, 8 * s));
+    if (!m->enabled) {
+        ImGui::PushFont(fSmall);
+        ImGui::PushStyleColor(ImGuiCol_Text, V(AMBER));
+        ImGui::TextWrapped("This macro is off: %s and any mouse button set to it do nothing until you switch it on.",
+                           m->hotkeyVk ? hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str() : "its key");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0, 6 * s));
+    }
+    if (m->builtIn) {
+        gachaInfoCard(*m);
+        ImGui::Dummy(ImVec2(0, 12 * s));
+    }
 
     // (1) what it does
     sectionHeader(1, (std::string("What it does  ·  ") + kindTitle(m->kind)).c_str());
@@ -1652,7 +1761,7 @@ static void pageMacros() {
                            m->hotkeyVk ? hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str() : "your key",
                            m->hotkeyVk ? hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str() : "it");
         ImGui::PopStyleColor();
-        if (!app::isAdmin) {
+        if (!app::isAdmin && !m->builtIn) {
             ImGui::PushStyleColor(ImGuiCol_Text, V(AMBER));
             ImGui::TextWrapped("Games that run as administrator (Genshin Impact, Honkai: Star Rail, ...) ignore clicks from Plume "
                                "unless Plume runs as administrator too: Settings → Start with administrator rights.");
@@ -1953,16 +2062,7 @@ static void pageSettings(const DeviceStatus& d) {
     if (app::isAdmin) {
         chip("Running as administrator", GREEN);
     } else {
-        if (ImGui::Button(I_SHIELD "  Restart as administrator")) {
-            app::saveNow();
-            SHELLEXECUTEINFOW sei{};
-            sei.cbSize = sizeof(sei);
-            sei.lpVerb = L"runas";
-            sei.lpFile = app::exePath.c_str();
-            sei.lpParameters = L"--restart";
-            sei.nShow = SW_SHOWNORMAL;
-            if (ShellExecuteExW(&sei)) app::requestQuit();
-        }
+        if (ImGui::Button(I_SHIELD "  Restart as administrator")) restartAsAdmin();
     }
     endCard();
     ImGui::Dummy(ImVec2(0, 6 * s));

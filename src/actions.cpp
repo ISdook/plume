@@ -179,7 +179,7 @@ static void startMacro(const Macro& m, bool loop) {
     slot->running = true;
     slot->th = std::thread(runMacro, slot, m, loop);
 }
-static void stopMacro(int id) {
+void stopMacro(int id) {
     std::lock_guard<std::mutex> lk(g_rmx);
     auto it = g_runners.find(id);
     if (it != g_runners.end() && it->second) it->second->stop = true;
@@ -252,6 +252,10 @@ static void triggerMacro(int id, bool down) {
             }
     }
     if (!found || m.steps.empty()) return;
+    if (!m.enabled) {  // switched off: its key and mouse buttons do nothing
+        stopMacro(m.id);
+        return;
+    }
     switch (m.mode) {
         case MacroMode::Once:
             if (down) startMacro(m, false);

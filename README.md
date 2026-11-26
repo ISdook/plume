@@ -58,9 +58,9 @@ When the game is in focus Plume switches to its profile, and the DPI & Speed pag
 
 ### 5. Buttons and macros
 **Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up/down/cycle or DPI shift.
-**Macros**: **New macro** → pick *Auto-clicker*, *Spam a key*, *Key combo* or *Record your own*, then follow the three numbered steps: what it does, how it runs (once / while held / on-off), and the keyboard key or mouse button that starts it.
+**Macros**: every macro has an **On / Off** switch. **New macro** → pick *Auto-clicker*, *Spam a key*, *Key combo* or *Record your own*, then follow the three numbered steps: what it does, how it runs (once / while held / on-off), and the keyboard key or mouse button that starts it.
 
-**Skipping dialogue in games**: Plume comes with a **Skip dialogues** macro. In the game, point at the dialogue box and press **F8** to start clicking (10 per second); press **F8** again to stop. It stops by itself if you switch windows. Change the key or speed on the Macros page. Games that run as administrator need *Start with administrator rights* turned on.
+**Skipping dialogue in gacha games**: Plume has a built-in **Skip dialogues (gacha)** macro for story quests and events with no Skip button. In the game, point at the dialogue box and press **F8** to start clicking (10 per second); press **F8** again to stop. It stops by itself if you switch windows. Change the key or speed on the Macros page, or switch it **Off** there if you don't want it (it can't be deleted). **HoYoverse games (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero) run as administrator, so Plume must too**: use *Restart as administrator* on the macro, or turn on *Start with administrator rights*.
 
 ## Settings
 
