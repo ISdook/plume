@@ -1,0 +1,107 @@
+# 🪶 Plume · Mouse settings without G HUB
+
+A tiny Windows app for Logitech mice: **DPI, polling rate, button remapping, macros and automatic game profiles**.
+One 1.4 MB exe that sits in the tray, uses ~0% CPU, and talks to the mouse directly. No G HUB, no extra drivers.
+
+```
+Logitech mouse ──HID++──▶ Plume.exe (tray) ──▶ DPI · polling rate · buttons · macros
+      ▲                        │
+      └── its own settings ◀───┘   game in focus ──▶ that game's profile ──▶ back to Desktop when you leave
+```
+
+> **Unofficial project.** Not affiliated with, endorsed by, or sponsored by Logitech. Logitech, G HUB, LIGHTSPEED and
+> PRO X SUPERLIGHT are trademarks of Logitech, used here only to say which devices Plume works with.
+
+## ⬇️ Download
+
+**[Get the latest release →](../../releases/latest)**
+
+| File | Use it if… |
+|---|---|
+| `PlumeSetup-x.y.z.exe` | You want a normal install: pick the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| `Plume-x.y.z.exe` | You want the portable version: one file, run it from anywhere. |
+
+Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your download (`Get-FileHash` in PowerShell). The app isn't code-signed, so SmartScreen may say *"Windows protected your PC"*: click **More info → Run anyway**.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `src/hidpp.cpp` | Talks to the mouse over HID++ 2.0 (USB cable, LIGHTSPEED, Bolt or Unifying receiver). |
+| `src/device.cpp` | Finds the mouse, reads what it supports (DPI ranges, polling rates, extra buttons), applies settings, battery, reconnects after sleep. |
+| `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
+| `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
+| `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
+| `src/ui.cpp` | The window (Dear ImGui + DirectX 11). Only draws when something changes. |
+| `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), tray menu, on-screen DPI popup, start with Windows. |
+| `installer.nsi` | The setup wizard (NSIS). |
+| `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release whenever the version number changes. |
+| `tests/` | Logic tests (DPI parsing, per-mouse settings) and a tray-icon render test. |
+
+## Setup (about 2 minutes)
+
+### 1. Quit G HUB
+Close G HUB from its tray icon (or uninstall it). Two apps controlling the same mouse will fight over its settings.
+
+### 2. Install
+Run `PlumeSetup-x.y.z.exe` from [Releases](../../releases/latest), choose a folder, keep **Start with Windows** ticked, click **Install**.
+
+### 3. Set your DPI
+Open Plume → **DPI & Speed**. Up to 5 DPI stages (the DPI button on the mouse cycles them), a sniper DPI, and the polling rate.
+Plume reads the limits from your mouse, so a PRO X SUPERLIGHT 2 shows up to 32,000 DPI and 8000 Hz while a SUPERLIGHT v1 shows 25,600 DPI and 1000 Hz.
+
+### 4. Add your games
+**Game profiles → New profile → Add running program** (start the game first) or **Browse for .exe**.
+When the game is in focus Plume switches to its profile, and the DPI & Speed page follows along. Leave the game and it goes back to **Desktop**.
+
+### 5. Buttons and macros
+**Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up/down/cycle or DPI shift.
+**Macros**: press **Record keys** and type, or build steps by hand. Each macro can run once, repeat while held, or toggle.
+
+## Settings
+
+| Setting | What it does | Default |
+|---|---|---|
+| Start with Windows | Starts quietly in the tray when you sign in | on |
+| Start with administrator rights | Needed for remaps and macros inside games that run as admin | off |
+| Automatic game profiles | Switch profiles when a linked game is in focus | on |
+| On-screen popup | Shows the new DPI or profile for a moment (hidden in exclusive fullscreen) | on |
+| Battery % in the tray icon | The tray icon shows the battery level instead of the logo | on |
+| Keep running in the tray | Closing the window keeps your settings working | on |
+| Hand control back to the mouse on exit | When Plume closes, the mouse goes back to its onboard profile | on |
+
+## Supported mice
+
+Any Logitech mouse that speaks HID++ 2.0 (roughly everything since 2013). Each model keeps **its own** DPI stages, polling rate and button choices, and a new mouse starts from your previous mouse's setup.
+
+| Feature | How Plume does it |
+|---|---|
+| DPI | `0x2201` Adjustable DPI or `0x2202` Extended DPI |
+| Polling rate | `0x8060` (up to 1000 Hz) or `0x8061` (up to 8000 Hz) |
+| DPI button, G-keys, wheel tilt | `0x8110` Mouse Button Spy (G-series) or `0x1B04` Reprogrammable Controls |
+| Software mode | `0x8100` Onboard Profiles (switched back on exit) |
+| Battery | `0x1000`, `0x1001` or `0x1004` |
+
+Tested in an emulator so far. If something doesn't work with your mouse, please [open an issue](../../issues) with the mouse name (Settings page → Mouse shows the HID++ features it found).
+
+## Build from source
+
+Cross-compiles from Linux with MinGW-w64 (posix threads) and NSIS:
+
+```sh
+./build.sh                 # -> build/Plume.exe (downloads Dear ImGui on the first run)
+makensis installer.nsi     # -> build/PlumeSetup-x.y.z.exe
+```
+
+To publish a new version: bump `VERSION` in `installer.nsi` (and `PLUME_VERSION` in `src/app.h`), update `.github/RELEASE_NOTES.md`,
+and push to `main`. GitHub Actions builds both exe files, creates the `vX.Y.Z` tag and publishes the Release.
+
+## FAQ
+
+**Does it need Logitech drivers?** No. Windows' built-in HID driver is all it needs.<br>
+**Will anti-cheat ban me?** Plume doesn't touch games. Some anti-cheats (e.g. Valorant) don't allow macros, so don't use macros there.<br>
+**Where are my settings?** `%APPDATA%\Plume\config.json`. Settings → *Open settings folder*.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Uses [Dear ImGui](https://github.com/ocornut/imgui) and [JSON for Modern C++](https://github.com/nlohmann/json) (both MIT), see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
