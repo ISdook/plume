@@ -78,6 +78,16 @@ int main() {
     CHECK(loadConfig(l2) && l2.models.size() == 1 && l2.profiles[0].mice.count("PRO X SUPERLIGHT 2") == 1);
     CHECK(l2.profiles[0].mice["PRO X SUPERLIGHT 2"].get(BTN_BACK).act == Act::DpiShift);
     DeleteFileW((dir + L"\\config.json").c_str());
+    // model names from product IDs: SUPERLIGHT v1 vs v2, no "PRO X"
+    CHECK(modelNameFor({0x4093}, "PRO X Wireless") == "SUPERLIGHT");
+    CHECK(modelNameFor({0xC094}, "") == "SUPERLIGHT");
+    CHECK(modelNameFor({0x40A9, 0xC09B}, "PRO X 2") == "SUPERLIGHT 2");
+    CHECK(modelNameFor({0xC09B}, "PRO X 2") == "SUPERLIGHT 2");
+    CHECK(modelNameFor({}, "PRO X 2") == "SUPERLIGHT 2");                    // no IDs: name fallback
+    CHECK(modelNameFor({}, "PRO X SUPERLIGHT") == "SUPERLIGHT");
+    CHECK(modelNameFor({0x40B8}, "PRO X 2 DEX") == "SUPERLIGHT 2 DEX");
+    CHECK(modelNameFor({0x409F}, "G502 X LS") == "G502 X LIGHTSPEED");
+    CHECK(modelNameFor({0x1234}, "MX Master 3S") == "MX Master 3S");          // unknown: reported name
     printf("\n%s (%d failures)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails;
 }

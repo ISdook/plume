@@ -20,6 +20,7 @@ constexpr uint8_t REPORT_LONG = 0x11;   // 20 bytes
 
 // Feature IDs
 constexpr uint16_t F_ROOT = 0x0000;
+constexpr uint16_t F_DEVICE_INFO = 0x0003;  // firmware info: unit id, transports, model ids
 constexpr uint16_t F_DEVICE_NAME = 0x0005;
 constexpr uint16_t F_BATTERY_STATUS = 0x1000;
 constexpr uint16_t F_BATTERY_VOLTAGE = 0x1001;

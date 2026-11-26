@@ -1743,7 +1743,7 @@ static void pageSettings(const DeviceStatus& d) {
     ImGui::PushFont(fTitle);
     ImGui::TextUnformatted("Settings");
     ImGui::PopFont();
-    muted("Plume " PLUME_VERSION " — a lightweight replacement for G HUB, made for the PRO X SUPERLIGHT.");
+    muted("Plume " PLUME_VERSION " — a lightweight replacement for G HUB for Logitech mice.");
     ImGui::Dummy(ImVec2(0, 6 * s));
     float avail = ImGui::GetContentRegionAvail().x;
     float half = (avail - 14 * s) / 2;

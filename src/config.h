@@ -50,7 +50,8 @@ struct ExtraButton {
     Binding stock;  // what "Default" does for this button
 };
 struct MouseModel {
-    std::string key;  // device name, e.g. "PRO X SUPERLIGHT 2"
+    std::string key;      // model name shown in Plume, e.g. "SUPERLIGHT 2"
+    std::string rawName;  // name the mouse reports itself (not saved; used to move old settings)
     std::vector<DpiRange> dpi{{100, 25600, 50}};
     std::vector<int> rates{125, 250, 500, 1000};
     std::vector<ExtraButton> buttons;  // buttons besides left/right/middle/back/forward
@@ -62,6 +63,9 @@ struct MouseModel {
     const ExtraButton* button(int id) const;
 };
 MouseModel genericModel();
+// Friendly model name from the product IDs the mouse reports (wireless WPID / USB PID),
+// falling back to the name the mouse gives itself. Superlight models drop the "PRO X" prefix.
+std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& reportedName);
 // HID++ DPI list (0x2201 / 0x2202): big-endian words, 0xE000|step = range up to the next word, 0 = end
 std::vector<DpiRange> parseDpiStream(const std::vector<uint8_t>& bytes);
 bool streamTerminated(const std::vector<uint8_t>& bytes);

@@ -34,6 +34,40 @@ std::wstring configDir() {
     return dir;
 }
 
+// ---------- model names ----------
+// Product IDs from Logitech's own model IDs (wireless WPID and USB PID), as published by OpenLogi / libratbag.
+std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& reported) {
+    static const struct {
+        uint16_t pid;
+        const char* name;
+    } known[] = {
+        {0x4093, "SUPERLIGHT"},         {0xC094, "SUPERLIGHT"},           // PRO X SUPERLIGHT (v1)
+        {0x40A9, "SUPERLIGHT 2"},       {0xC09B, "SUPERLIGHT 2"},         // PRO X SUPERLIGHT 2
+        {0x40B8, "SUPERLIGHT 2 DEX"},   {0xC0A0, "SUPERLIGHT 2 DEX"},
+        {0x40B7, "SUPERLIGHT 2c"},      {0xC09F, "SUPERLIGHT 2c"},
+        {0x40BD, "SUPERSTRIKE"},        {0xC0A8, "SUPERSTRIKE"},          // PRO X2 SUPERSTRIKE
+        {0x4079, "PRO Wireless"},       {0xC088, "PRO Wireless"},
+        {0x409F, "G502 X LIGHTSPEED"},  {0xC098, "G502 X LIGHTSPEED"},
+        {0x4099, "G502 X PLUS"},        {0xC095, "G502 X PLUS"},
+        {0xC099, "G502 X"},             {0x407F, "G502 LIGHTSPEED"},      {0xC08B, "G502 HERO"},
+        {0x40BB, "G305 X SUPERLIGHT"},  {0xC0A4, "G305 X SUPERLIGHT"},    {0x4074, "G305"},
+        {0x40BC, "G304 X LIGHTSPEED"},  {0xC0A7, "G304 X LIGHTSPEED"},
+        {0x40B1, "G309 LIGHTSPEED"},    {0x409D, "G705"},                 {0xC096, "G705"},
+        {0x4086, "G703 LIGHTSPEED"},    {0x4070, "G703"},                 {0x4087, "G903 LIGHTSPEED"},
+        {0x4067, "G903"},               {0x406C, "G603"},                 {0x405D, "G403"},
+    };
+    for (uint16_t pid : pids)
+        for (auto& k : known)
+            if (k.pid == pid) return k.name;
+    // unknown product: tidy up the reported name
+    std::string n = reported, up = reported;
+    for (auto& ch : up) ch = (char)toupper((unsigned char)ch);
+    if (up == "PRO X 2" || up == "PRO X 2 LIGHTSPEED") return "SUPERLIGHT 2";
+    size_t sl = up.find("SUPERLIGHT");
+    if (sl != std::string::npos) return n.substr(sl);  // "PRO X SUPERLIGHT 2" -> "SUPERLIGHT 2"
+    return n;
+}
+
 // ---------- mouse models ----------
 // DPI description stream: big-endian words; a word >= 0xE000 is "range with step (word & 0x1FFF)
 // up to the next word", 0x0000 ends the list.
