@@ -294,8 +294,9 @@ Macro makeTemplate(MacroKind kind, int id) {
 // Spams left clicks to get through dialogue in games without a skip button. F8 starts/stops it.
 Macro makeDialogueSkipper(int id) {
     Macro m = makeTemplate(MacroKind::Clicker, id);
-    m.name = "Skip dialogues";
+    m.name = "Skip dialogues (gacha)";
     m.perSecond = 10;
+    m.builtIn = true;
     m.hotkeyVk = VK_F8;
     buildSteps(m);
     return m;
@@ -383,7 +384,8 @@ bool saveConfig(const Config& c) {
         for (auto& s : m.steps) js.push_back({(int)s.kind, s.value});
         j["macros"].push_back({{"id", m.id}, {"name", m.name}, {"mode", (int)m.mode}, {"gap", m.repeatGapMs}, {"steps", js},
                                {"kind", (int)m.kind}, {"click", m.clickButton}, {"perSecond", m.perSecond},
-                               {"key", m.keyVk}, {"keyMods", m.keyMods}, {"hotkey", m.hotkeyVk}, {"hotkeyMods", m.hotkeyMods}});
+                               {"key", m.keyVk}, {"keyMods", m.keyMods}, {"hotkey", m.hotkeyVk}, {"hotkeyMods", m.hotkeyMods},
+                               {"enabled", m.enabled}, {"builtIn", m.builtIn}});
     }
     std::wstring dir = configDir();
     std::wstring tmp = dir + L"\\config.json.tmp", dst = dir + L"\\config.json";
@@ -480,12 +482,29 @@ bool loadConfig(Config& c) {
             m.keyMods = jm.value("keyMods", 0);
             m.hotkeyVk = jm.value("hotkey", 0);
             m.hotkeyMods = jm.value("hotkeyMods", 0);
+            m.enabled = jm.value("enabled", true);
+            m.builtIn = jm.value("builtIn", false);
             if (m.kind != MacroKind::Custom) buildSteps(m);
             n.macros.push_back(m);
         }
         if (n.profiles.empty()) n.profiles = defaultConfig().profiles;
-        if (!n.addedSkipper) {  // give existing users the ready-made dialogue skipper once
-            n.macros.insert(n.macros.begin(), makeDialogueSkipper(n.nextId++));
+        // the gacha dialogue skipper is built in: make sure there is exactly one, first in the list
+        {
+            auto isB = [](const Macro& x) { return x.builtIn; };
+            auto it = std::find_if(n.macros.begin(), n.macros.end(), isB);
+            if (it == n.macros.end())  // 1.4.x: adopt the one we added before (unchanged name), else add it again
+                it = std::find_if(n.macros.begin(), n.macros.end(),
+                                  [](const Macro& x) { return x.name == "Skip dialogues" && x.kind == MacroKind::Clicker; });
+            if (it == n.macros.end()) {
+                n.macros.insert(n.macros.begin(), makeDialogueSkipper(n.nextId++));
+            } else {
+                Macro b = *it;
+                b.builtIn = true;
+                if (b.name == "Skip dialogues") b.name = "Skip dialogues (gacha)";
+                n.macros.erase(it);
+                for (auto& x : n.macros) x.builtIn = false;
+                n.macros.insert(n.macros.begin(), b);
+            }
             n.addedSkipper = true;
         }
         c = n;

@@ -112,6 +112,8 @@ struct Macro {
     int perSecond = 10;          // Clicker / KeySpam
     int keyVk = 0, keyMods = 0;  // KeySpam / Combo
     int hotkeyVk = 0, hotkeyMods = 0;  // keyboard key that starts/stops it (works everywhere)
+    bool enabled = true;   // off: its key and mouse buttons do nothing
+    bool builtIn = false;  // the ready-made gacha dialogue skipper: can't be deleted
 };
 void buildSteps(Macro& m);
 Macro makeDialogueSkipper(int id);

@@ -1,3 +1,9 @@
+## 1.5.0
+- **Skip dialogues (gacha)** is now built in: it can't be deleted by accident (if you deleted it, it's back)
+- Explains what it's for: gacha games with long conversations and no Skip button
+- **HoYoverse games** (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero) need Plume to run as administrator. The macro shows a **Restart as administrator** button and an **Always start as administrator** option right there
+- **On / Off switch** for every macro: when it's off, its key and mouse buttons do nothing
+
 ## 1.4.1
 - Automatic updates retry after 10 minutes if the first check fails (for example when Windows has just started and isn't online yet)
 
