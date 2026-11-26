@@ -387,8 +387,10 @@ void start() {
             } else if (req == 2) {
                 doInstall();
             } else if (GetTickCount64() >= nextAuto) {
-                nextAuto = GetTickCount64() + 6ull * 3600 * 1000;
                 doCheck();
+                // offline at sign-in or a hiccup: try again in 10 minutes instead of 6 hours
+                bool failed = status().state == State::Error;
+                nextAuto = GetTickCount64() + (failed ? 10ull * 60 * 1000 : 6ull * 3600 * 1000);
             }
             // automatic install: only while you're on the desktop (not in a game), once per version,
             // and never with a surprise permission prompt (Program Files without admin = ask first)
