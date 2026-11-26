@@ -47,7 +47,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     app::isAdmin = checkElevated();
     DeleteFileW((app::exePath + L".old").c_str());  // left behind by a self-update
 
-    if (!loadConfig(app::cfg)) {
+    bool hadConfig = loadConfig(app::cfg);
+    if (!hadConfig) {
         // first run: the installer leaves "autostart.off" next to the exe if the user unticked "Start with Windows"
         std::wstring dir = app::exePath.substr(0, app::exePath.find_last_of(L"\\/"));
         if (GetFileAttributesW((dir + L"\\autostart.off").c_str()) != INVALID_FILE_ATTRIBUTES)
@@ -90,7 +91,19 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     devmgr::start();
     hooks::start();
     updater::start();
-    if (args.find(L"--updated") != std::wstring::npos) app::osd(L"Plume updated to " PLUME_VERSION_W);
+    // first start of a new version (self-update, installer or manual): open Plume and show "What's new"
+    bool justUpdated = args.find(L"--updated") != std::wstring::npos;
+    {
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+        if (hadConfig && app::cfg.lastVersion != PLUME_VERSION) justUpdated = true;
+        app::cfg.lastVersion = PLUME_VERSION;
+    }
+    app::saveNow();
+    if (justUpdated) {
+        app::showWhatsNew = true;
+        startInTray = false;
+        app::osd(L"Plume updated to " PLUME_VERSION_W);
+    }
 
     if (!startInTray) SetEvent(app::showEvent);
 

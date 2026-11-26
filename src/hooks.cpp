@@ -91,13 +91,60 @@ static LRESULT CALLBACK kbProc(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(nullptr, code, wp, lp);
 }
 
-enum { MSG_REC_START = WM_APP + 1, MSG_REC_STOP, MSG_QUIT };
+enum { MSG_REC_START = WM_APP + 1, MSG_REC_STOP, MSG_QUIT, MSG_HOTKEYS };
+
+// ================= macro start/stop keys (RegisterHotKey: works in every app, even games) =================
+static std::mutex g_hkMx;
+static std::vector<Hotkey> g_hkWant, g_hkActive;
+static std::vector<int> g_hkTaken;  // macro ids whose key another app owns
+static bool g_hkSuspended = false;
+static int g_heldMacro = -1, g_heldVk = 0;  // a "while held" macro started by its key
+static const UINT_PTR TIMER_HELD = 77;
+
+static void applyHotkeys() {
+    for (size_t i = 0; i < g_hkActive.size(); ++i) UnregisterHotKey(nullptr, (int)i + 1);
+    std::lock_guard<std::mutex> lk(g_hkMx);
+    g_hkActive.clear();
+    g_hkTaken.clear();
+    if (g_hkSuspended) return;
+    for (auto& k : g_hkWant) {
+        UINT mods = MOD_NOREPEAT;
+        if (k.mods & MOD_CTRL_) mods |= MOD_CONTROL;
+        if (k.mods & MOD_SHIFT_) mods |= MOD_SHIFT;
+        if (k.mods & MOD_ALT_) mods |= MOD_ALT;
+        if (k.mods & MOD_WIN_) mods |= MOD_WIN;
+        g_hkActive.push_back(k);
+        if (!RegisterHotKey(nullptr, (int)g_hkActive.size(), mods, (UINT)k.vk)) g_hkTaken.push_back(k.macroId);
+    }
+}
+
+void setHotkeys(const std::vector<Hotkey>& keys) {
+    {
+        std::lock_guard<std::mutex> lk(g_hkMx);
+        if (keys == g_hkWant) return;
+        g_hkWant = keys;
+    }
+    PostThreadMessageW(g_inputTid, MSG_HOTKEYS, 0, 0);
+}
+void suspendHotkeys(bool on) {
+    {
+        std::lock_guard<std::mutex> lk(g_hkMx);
+        if (g_hkSuspended == on) return;
+        g_hkSuspended = on;
+    }
+    PostThreadMessageW(g_inputTid, MSG_HOTKEYS, 0, 0);
+}
+bool hotkeyTaken(int macroId) {
+    std::lock_guard<std::mutex> lk(g_hkMx);
+    return std::find(g_hkTaken.begin(), g_hkTaken.end(), macroId) != g_hkTaken.end();
+}
 
 static void inputThread() {
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
     MSG msg;
     PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);  // create the queue
     g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
+    applyHotkeys();  // keys published before this thread existed
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
         if (msg.message == MSG_REC_START) {
             if (!g_kbHook) g_kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, kbProc, GetModuleHandleW(nullptr), 0);
@@ -106,6 +153,28 @@ static void inputThread() {
             g_kbHook = nullptr;
         } else if (msg.message == MSG_QUIT) {
             break;
+        } else if (msg.message == MSG_HOTKEYS) {
+            applyHotkeys();
+            continue;
+        } else if (msg.message == WM_HOTKEY) {
+            int idx = (int)msg.wParam - 1;
+            if (idx >= 0 && idx < (int)g_hkActive.size()) {
+                const Hotkey& k = g_hkActive[idx];
+                actions::macroEvent(k.macroId, true);
+                if (k.whileHeld) {  // watch for the key going up
+                    g_heldMacro = k.macroId;
+                    g_heldVk = k.vk;
+                    SetTimer(nullptr, TIMER_HELD, 15, nullptr);
+                }
+            }
+            continue;
+        } else if (msg.message == WM_TIMER && g_heldMacro >= 0) {
+            if (!(GetAsyncKeyState(g_heldVk) & 0x8000)) {
+                actions::macroEvent(g_heldMacro, false);
+                g_heldMacro = -1;
+                KillTimer(nullptr, msg.wParam);
+            }
+            continue;
         }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
@@ -113,6 +182,7 @@ static void inputThread() {
     if (g_kbHook) UnhookWindowsHookEx(g_kbHook);
     if (g_mouseHook) UnhookWindowsHookEx(g_mouseHook);
     g_kbHook = g_mouseHook = nullptr;
+    for (size_t i = 0; i < g_hkActive.size(); ++i) UnregisterHotKey(nullptr, (int)i + 1);
 }
 
 void startRecording() {

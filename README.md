@@ -33,6 +33,7 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 | `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
 | `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
 | `src/ui.cpp` | The window (Dear ImGui + DirectX 11). Only draws when something changes. |
+| `CHANGELOG.md` | Version history, built into the app's *What's new* window. |
 | `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
 | `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), tray menu, on-screen DPI popup, start with Windows. |
 | `installer.nsi` | The setup wizard (NSIS). |
@@ -57,7 +58,9 @@ When the game is in focus Plume switches to its profile, and the DPI & Speed pag
 
 ### 5. Buttons and macros
 **Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up/down/cycle or DPI shift.
-**Macros**: press **Record keys** and type, or build steps by hand. Each macro can run once, repeat while held, or toggle.
+**Macros**: **New macro** → pick *Auto-clicker*, *Spam a key*, *Key combo* or *Record your own*, then follow the three numbered steps: what it does, how it runs (once / while held / on-off), and the keyboard key or mouse button that starts it.
+
+**Skipping dialogue in games**: Plume comes with a **Skip dialogues** macro. In the game, point at the dialogue box and press **F8** to start clicking (10 per second); press **F8** again to stop. It stops by itself if you switch windows. Change the key or speed on the Macros page. Games that run as administrator need *Start with administrator rights* turned on.
 
 ## Settings
 

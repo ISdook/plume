@@ -31,6 +31,7 @@ std::atomic<bool> isAdmin{false};
 HWND trayHwnd = nullptr;
 HANDLE showEvent = nullptr, quitEvent = nullptr;
 std::wstring exePath;
+std::atomic<bool> showWhatsNew{false};
 
 static std::string g_fgExe;
 static std::mutex g_fgMx;
@@ -91,8 +92,17 @@ void publishBindings() {
     for (auto& b : m.buttons)  // extra buttons: "Default" means the mouse's stock action
         if (!eff.count(b.id) || eff[b.id].act == Act::Default) eff[b.id] = b.stock;
     for (int i = 0; i < BTN_HOOK_COUNT; ++i) hookBind[i] = packBinding(s.get(i));
-    std::lock_guard<std::mutex> lk(g_bindMx);
-    g_effective.swap(eff);
+    {
+        std::lock_guard<std::mutex> lk(g_bindMx);
+        g_effective.swap(eff);
+    }
+    std::vector<hooks::Hotkey> keys;
+    {
+        std::lock_guard<std::recursive_mutex> lk(cfgMx);
+        for (auto& m : cfg.macros)
+            if (m.hotkeyVk) keys.push_back({m.hotkeyVk, m.hotkeyMods, m.id, m.mode == MacroMode::WhileHeld});
+    }
+    hooks::setHotkeys(keys);
 }
 
 Binding effectiveBinding(int id) {

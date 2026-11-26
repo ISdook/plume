@@ -98,13 +98,25 @@ struct Step {
     int value = 20;  // vk, mouse button, or milliseconds
 };
 
+// Simple macro types are edited with a few fields; their steps are generated (buildSteps).
+enum class MacroKind : uint8_t { Custom = 0, Clicker, KeySpam, Combo };
+
 struct Macro {
     int id = 0;
     std::string name;
     MacroMode mode = MacroMode::Once;
     std::vector<Step> steps;
     int repeatGapMs = 0;  // extra wait between repetitions
+    MacroKind kind = MacroKind::Custom;
+    int clickButton = MBT_LEFT;  // Clicker
+    int perSecond = 10;          // Clicker / KeySpam
+    int keyVk = 0, keyMods = 0;  // KeySpam / Combo
+    int hotkeyVk = 0, hotkeyMods = 0;  // keyboard key that starts/stops it (works everywhere)
 };
+void buildSteps(Macro& m);
+Macro makeDialogueSkipper(int id);
+Macro makeTemplate(MacroKind kind, int id);
+std::string hotkeyName(int vk, int mods);
 
 struct Settings {
     bool startWithWindows = true;
@@ -122,6 +134,8 @@ struct Config {
     std::vector<Macro> macros;
     std::vector<MouseModel> models;  // every mouse seen so far
     std::string lastMouse;           // key of the last connected mouse
+    bool addedSkipper = false;       // the "Skip dialogues" macro was added once
+    std::string lastVersion;         // Plume version that last ran (shows "What's new" after an update)
     Settings s;
     int nextId = 100;
 

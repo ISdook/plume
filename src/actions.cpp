@@ -131,7 +131,20 @@ static void runMacro(std::shared_ptr<Runner> r, Macro m, bool loop) {
     HANDLE timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
     if (!timer) timer = CreateWaitableTimerW(nullptr, TRUE, nullptr);
     std::set<int> heldKeys, heldMouse;
+    // a repeating macro (auto-clicker, key spam) stops if you switch to another window,
+    // so it can never click around in the wrong app
+    HWND startWnd = GetForegroundWindow();
+    bool switched = false;
     do {
+        if (loop) {
+            HWND fg = GetForegroundWindow();
+            DWORD pid = 0;
+            if (fg) GetWindowThreadProcessId(fg, &pid);
+            if (fg && fg != startWnd && pid != GetCurrentProcessId()) {
+                switched = true;
+                break;
+            }
+        }
         for (auto& s : m.steps) {
             if (r->stop) break;
             switch (s.kind) {
@@ -154,6 +167,7 @@ static void runMacro(std::shared_ptr<Runner> r, Macro m, bool loop) {
     if (timer) CloseHandle(timer);
     timeEndPeriod(1);
     r->running = false;
+    if (switched) app::osd(toWide(m.name) + L"  \u00B7  stopped (window changed)");
 }
 
 static void startMacro(const Macro& m, bool loop) {
@@ -170,22 +184,37 @@ static void stopMacro(int id) {
     auto it = g_runners.find(id);
     if (it != g_runners.end() && it->second) it->second->stop = true;
 }
-static bool macroRunning(int id) {
+bool macroRunning(int id) {
     std::lock_guard<std::mutex> lk(g_rmx);
     auto it = g_runners.find(id);
     return it != g_runners.end() && it->second && it->second->running;
 }
 
-void stopAllMacros() {
+int stopAllMacros() {
     std::lock_guard<std::mutex> lk(g_rmx);
+    int n = 0;
     for (auto& kv : g_runners)
-        if (kv.second) kv.second->stop = true;
+        if (kv.second && kv.second->running && !kv.second->stop) {
+            kv.second->stop = true;
+            ++n;
+        }
+    return n;
+}
+
+static void announce(const Macro& m, bool on) {
+    bool show;
+    {
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+        show = app::cfg.s.osd;
+    }
+    if (show) app::osd(toWide(m.name) + (on ? L"  \u00B7  ON" : L"  \u00B7  OFF"));
 }
 
 // ---------------- event queue ----------------
 struct Ev {
     int btn;
     bool down;
+    int macro = -1;  // >= 0: a macro's keyboard hotkey
 };
 static std::mutex g_mx;
 static std::condition_variable g_cv;
@@ -203,7 +232,50 @@ void buttonEvent(int btn, bool down) {
     g_cv.notify_one();
 }
 
+void macroEvent(int macroId, bool down) {
+    {
+        std::lock_guard<std::mutex> lk(g_mx);
+        g_q.push_back({-1, down, macroId});
+    }
+    g_cv.notify_one();
+}
+
+static void triggerMacro(int id, bool down) {
+    Macro m;
+    bool found = false;
+    {
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+        for (auto& x : app::cfg.macros)
+            if (x.id == id) {
+                m = x;
+                found = true;
+            }
+    }
+    if (!found || m.steps.empty()) return;
+    switch (m.mode) {
+        case MacroMode::Once:
+            if (down) startMacro(m, false);
+            break;
+        case MacroMode::WhileHeld:
+            if (down) startMacro(m, true);
+            else stopMacro(m.id);
+            break;
+        case MacroMode::Toggle:
+            if (down) {
+                bool on = !macroRunning(m.id);
+                if (on) startMacro(m, true);
+                else stopMacro(m.id);
+                announce(m, on);
+            }
+            break;
+    }
+}
+
 static void handle(const Ev& e) {
+    if (e.macro >= 0) {
+        triggerMacro(e.macro, e.down);
+        return;
+    }
     Binding b = e.down ? app::effectiveBinding(e.btn) : g_downBinding[e.btn];
     if (e.down) g_downBinding[e.btn] = b;
 
@@ -222,35 +294,7 @@ static void handle(const Ev& e) {
         case Act::DpiDown: if (e.down) devmgr::post(devmgr::Cmd::StageDown); break;
         case Act::DpiCycle: if (e.down) devmgr::post(devmgr::Cmd::StageCycle); break;
         case Act::DpiShift: devmgr::post(e.down ? devmgr::Cmd::ShiftOn : devmgr::Cmd::ShiftOff); break;
-        case Act::Macro: {
-            Macro m;
-            bool found = false;
-            {
-                std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
-                for (auto& x : app::cfg.macros)
-                    if (x.id == b.macro) {
-                        m = x;
-                        found = true;
-                    }
-            }
-            if (!found) break;
-            switch (m.mode) {
-                case MacroMode::Once:
-                    if (e.down) startMacro(m, false);
-                    break;
-                case MacroMode::WhileHeld:
-                    if (e.down) startMacro(m, true);
-                    else stopMacro(m.id);
-                    break;
-                case MacroMode::Toggle:
-                    if (e.down) {
-                        if (macroRunning(m.id)) stopMacro(m.id);
-                        else startMacro(m, true);
-                    }
-                    break;
-            }
-            break;
-        }
+        case Act::Macro: triggerMacro(b.macro, e.down); break;
         case Act::Default:
         case Act::Disabled:
         default: break;
