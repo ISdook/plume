@@ -7,6 +7,7 @@
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
 #include "misc/cpp/imgui_stdlib.h"
+#include "updater.h"
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <commdlg.h>
@@ -607,6 +608,26 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
         ImGui::Dummy(ImVec2(0, 1 * s));
     }
     ImGui::EndChild();
+
+    // "update available" badge
+    {
+        updater::Status us = updater::status();
+        if (us.state == updater::State::Available || us.state == updater::State::Downloading || us.state == updater::State::Installing) {
+            float bh = 34 * s, bw = sbW - 24 * s;
+            ImGui::SetCursorPos(ImVec2(12 * s, height - 150 * s - 14 * s - bh - 10 * s));
+            ImVec2 bp = ImGui::GetCursorScreenPos();
+            ImGui::InvisibleButton("##updbadge", ImVec2(bw, bh));
+            bool hov = ImGui::IsItemHovered();
+            if (ImGui::IsItemClicked()) g_page = P_SETTINGS;
+            DL()->AddRectFilled(bp, bp + ImVec2(bw, bh), C(ACCENT, hov ? 70 : 45), 10 * s);
+            std::string t = us.state == updater::State::Available ? (I_REFRESH "  Update to " + us.latest)
+                          : us.state == updater::State::Downloading ? ("Downloading " + std::to_string(us.progress) + "%")
+                                                                     : std::string("Installing\u2026");
+            ImGui::PushFont(fSemi);
+            DL()->AddText(bp + ImVec2(14 * s, (bh - ImGui::GetFontSize()) / 2), C(0xFFFFFF), t.c_str());
+            ImGui::PopFont();
+        }
+    }
 
     // device card
     float ch = 150 * s;
@@ -1814,6 +1835,51 @@ static void pageSettings(const DeviceStatus& d) {
     }
     ImGui::SameLine();
     if (dangerButton(I_POWER "  Exit Plume")) app::requestQuit();
+    endCard();
+    ImGui::Dummy(ImVec2(0, 6 * s));
+    beginCard("##updates", ImVec2(half, 0));
+    cardTitle(I_REFRESH, "Updates", "Plume " PLUME_VERSION " \u00B7 new versions come straight from github.com/" PLUME_REPO);
+    {
+        updater::Status us = updater::status();
+        bool busy = us.state == updater::State::Checking || us.state == updater::State::Downloading ||
+                    us.state == updater::State::Installing;
+        switch (us.state) {
+            case updater::State::Idle: muted("Not checked yet."); break;
+            case updater::State::Checking: textColored(fBody, MUTED, "Checking GitHub\u2026"); break;
+            case updater::State::UpToDate: chip("You're up to date", GREEN); break;
+            case updater::State::Available: chip(("Plume " + us.latest + " is available").c_str(), ACCENT_HI); break;
+            case updater::State::Downloading: {
+                textColored(fBody, TEXT, "Downloading Plume %s\u2026 %d%%", us.latest.c_str(), us.progress);
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                float w = ImGui::GetContentRegionAvail().x, h = 6 * s;
+                DL()->AddRectFilled(p, p + ImVec2(w, h), C(FRAME), h / 2);
+                DL()->AddRectFilled(p, p + ImVec2(w * us.progress / 100.f, h), C(ACCENT), h / 2);
+                ImGui::Dummy(ImVec2(w, h + 4 * s));
+                break;
+            }
+            case updater::State::Installing: textColored(fBody, ACCENT_HI, "Installing \u2014 Plume restarts in a moment\u2026"); break;
+            case updater::State::Error: break;
+        }
+        if (!us.error.empty() && (us.state == updater::State::Error || us.state == updater::State::Available))
+            textColored(fSmall, 0xFCA5A5, "%s", us.error.c_str());
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        bool canInstall = !us.latest.empty() && updater::isNewer(us.latest, PLUME_VERSION) && !busy;
+        if (canInstall) {
+            if (accentButton((I_REFRESH "  Update to " + us.latest).c_str())) updater::installNow();
+            ImGui::SameLine();
+            if (!us.pageUrl.empty() && ImGui::Button("What's new")) 
+                ShellExecuteW(nullptr, L"open", toWide(us.pageUrl).c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        } else {
+            ImGui::BeginDisabled(busy);
+            if (ImGui::Button(I_REFRESH "  Check for updates")) updater::checkNow();
+            ImGui::EndDisabled();
+        }
+        ImGui::Dummy(ImVec2(0, 4 * s));
+        if (toggleRow("Update automatically",
+                      "Installs new versions from GitHub by itself, only while you're not in a game. Plume restarts quietly in the tray.",
+                      &st.autoUpdate))
+            g_dirty = true;
+    }
     endCard();
     ImGui::EndGroup();
 }

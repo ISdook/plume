@@ -110,6 +110,7 @@ struct Settings {
     bool osd = true;
     bool closeToTray = true;
     bool trayBattery = true;  // tray icon shows the battery % instead of the app icon
+    bool autoUpdate = true;   // install new GitHub releases automatically (only outside games)
 };
 
 struct Config {

@@ -1,4 +1,5 @@
 #include "app.h"
+#include "updater.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <thread>
@@ -400,6 +401,11 @@ static void showMenu(HWND h) {
         AppendMenuW(m, MF_STRING | (cfg.s.trayBattery ? MF_CHECKED : 0), 4, L"Show battery % in tray icon");
     }
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    updater::Status us = updater::status();
+    if (us.state == updater::State::Available)
+        AppendMenuW(m, MF_STRING, 5, (L"Update to Plume " + toWide(us.latest)).c_str());
+    else
+        AppendMenuW(m, MF_STRING, 6, L"Check for updates");
     AppendMenuW(m, MF_STRING, 9, L"Exit");
     POINT pt;
     GetCursorPos(&pt);
@@ -417,6 +423,11 @@ static void showMenu(HWND h) {
         }
         markDirty();
         if (on) onForegroundExe(foregroundExe());
+    } else if (cmd == 5) {
+        updater::installNow();
+        osd(L"Downloading the update\u2026");
+    } else if (cmd == 6) {
+        updater::checkNow();
     } else if (cmd == 4) {
         {
             std::lock_guard<std::recursive_mutex> lk(cfgMx);

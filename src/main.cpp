@@ -1,4 +1,5 @@
 #include "app.h"
+#include "updater.h"
 #include <shellapi.h>
 #include <thread>
 #include <algorithm>
@@ -44,6 +45,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     GetModuleFileNameW(nullptr, path, MAX_PATH * 2);
     app::exePath = path;
     app::isAdmin = checkElevated();
+    DeleteFileW((app::exePath + L".old").c_str());  // left behind by a self-update
 
     if (!loadConfig(app::cfg)) {
         // first run: the installer leaves "autostart.off" next to the exe if the user unticked "Start with Windows"
@@ -87,6 +89,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     actions::start();
     devmgr::start();
     hooks::start();
+    updater::start();
+    if (args.find(L"--updated") != std::wstring::npos) app::osd(L"Plume updated to " PLUME_VERSION_W);
 
     if (!startInTray) SetEvent(app::showEvent);
 
@@ -106,6 +110,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     }
 
+    updater::stop();
     hooks::stop();
     actions::stop();
     devmgr::stop();
