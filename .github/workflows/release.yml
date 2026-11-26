@@ -1,0 +1,68 @@
+# Builds Plume and publishes a GitHub Release (tag vX.Y.Z) whenever the version in installer.nsi
+# changes on main. Run it by hand from the Actions tab too. It never commits to the repo.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ["installer.nsi", ".github/workflows/release.yml", ".github/RELEASE_NOTES.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install MinGW-w64 and NSIS
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix nsis
+
+      - name: Build Plume.exe
+        run: ./build.sh
+
+      - name: Run logic tests (compile only; they run on Windows)
+        run: |
+          x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DUNICODE -D_UNICODE -DNOMINMAX -D_WIN32_WINNT=0x0A00 \
+            tests/test_logic.cpp src/config.cpp -o build/test_logic.exe -static -lole32 -lshell32 -luuid
+
+      - name: Build installer
+        run: makensis installer.nsi
+
+      - name: Name the files after the version
+        id: ver
+        run: |
+          VER=$(grep -oP '!define VERSION "\K[^"]+' installer.nsi)
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+          mkdir dist
+          cp build/Plume.exe "dist/Plume-$VER.exe"
+          cp "build/PlumeSetup-$VER.exe" dist/
+          (cd dist && sha256sum *.exe > SHA256SUMS.txt)
+
+      - name: Replace an older build of the same version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release delete "v${{ steps.ver.outputs.ver }}" --cleanup-tag --yes -R "${{ github.repository }}" || true
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.ver.outputs.ver }}
+          target_commitish: ${{ github.sha }}
+          name: Plume ${{ steps.ver.outputs.ver }}
+          body_path: .github/RELEASE_NOTES.md
+          make_latest: true
+          files: |
+            dist/PlumeSetup-${{ steps.ver.outputs.ver }}.exe
+            dist/Plume-${{ steps.ver.outputs.ver }}.exe
+            dist/SHA256SUMS.txt
+
+      - name: Keep the build as an artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: plume-${{ steps.ver.outputs.ver }}
+          path: dist/
