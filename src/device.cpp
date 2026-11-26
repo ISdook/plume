@@ -60,6 +60,7 @@ static bool isKnownPid(uint16_t pid) {
         0xC52B, 0xC532, 0xC534,                                          // Unifying receivers
         0xC094, 0xC09B, 0xC088, 0xC08A, 0xC090, 0xC08B, 0xC08D, 0xC08F,  // PRO / SUPERLIGHT / G-series wired
         0xC092, 0xC093, 0xC095, 0xC096, 0xC097, 0xC098, 0xC099, 0xC09A, 0xC09C, 0xC09D,
+        0xC09F, 0xC0A0, 0xC0A4, 0xC0A7, 0xC0A8,                          // SUPERLIGHT 2c / DEX, G305 X, G304 X, SUPERSTRIKE
     };
     for (auto p : pids)
         if (p == pid) return true;
@@ -402,8 +403,23 @@ void Manager::initDevice() {
         st.features += "0x8100 ";
     }
 
+    // exact model from its product IDs (0x0003 device info): e.g. SUPERLIGHT vs SUPERLIGHT 2
+    std::vector<uint16_t> pids;
+    if (d.index() == 0xFF) pids.push_back(m_pid);  // on the cable, the USB product ID is the mouse itself
+    if (d.featureIndex(F_DEVICE_INFO) && d.call(F_DEVICE_INFO, 0, {}, &r) && r.size() >= 17) {
+        uint8_t transports = r[10];  // bit0 Bluetooth, bit1 BLE, bit2 wireless receiver, bit3 USB
+        int off = 11;
+        for (int bit = 0; bit < 4 && off + 1 < 17; ++bit)
+            if (transports & (1 << bit)) {
+                uint16_t pid = (uint16_t)((r[off] << 8) | r[off + 1]);
+                if (pid) pids.push_back(pid);
+                off += 2;
+            }
+    }
     MouseModel m;
-    m.key = st.name;
+    m.rawName = st.name;
+    m.key = modelNameFor(pids, st.name);
+    st.name = m.key;
     readDpiCaps(m, st);
     readRateCaps(m, st);
     readButtons(m, st);

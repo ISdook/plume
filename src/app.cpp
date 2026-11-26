@@ -104,6 +104,20 @@ Binding effectiveBinding(int id) {
 void onMouseConnected(const MouseModel& m) {
     {
         std::lock_guard<std::recursive_mutex> lk(cfgMx);
+        // settings saved under the mouse's own name (older Plume, e.g. "PRO X 2") move to the model name
+        if (!m.rawName.empty() && m.rawName != m.key && !cfg.model(m.key)) {
+            for (auto& x : cfg.models)
+                if (x.key == m.rawName) x.key = m.key;
+            for (auto& p : cfg.profiles) {
+                auto it = p.mice.find(m.rawName);
+                if (it != p.mice.end() && !p.mice.count(m.key)) {
+                    p.mice[m.key] = it->second;
+                    p.mice.erase(it);
+                }
+            }
+            if (cfg.lastMouse == m.rawName) cfg.lastMouse = m.key;
+            if (mouseKey == m.rawName) mouseKey = m.key;
+        }
         bool found = false;
         for (auto& x : cfg.models)
             if (x.key == m.key) {
