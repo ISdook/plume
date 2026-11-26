@@ -33,6 +33,7 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 | `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
 | `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
 | `src/ui.cpp` | The window (Dear ImGui + DirectX 11). Only draws when something changes. |
+| `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
 | `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), tray menu, on-screen DPI popup, start with Windows. |
 | `installer.nsi` | The setup wizard (NSIS). |
 | `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release whenever the version number changes. |
@@ -68,6 +69,7 @@ When the game is in focus Plume switches to its profile, and the DPI & Speed pag
 | On-screen popup | Shows the new DPI or profile for a moment (hidden in exclusive fullscreen) | on |
 | Battery % in the tray icon | The tray icon shows the battery level instead of the logo | on |
 | Keep running in the tray | Closing the window keeps your settings working | on |
+| Update automatically | Checks this repo's Releases every 6 hours and installs new versions while you're not in a game | on |
 | Hand control back to the mouse on exit | When Plume closes, the mouse goes back to its onboard profile | on |
 
 ## Supported mice
@@ -100,6 +102,7 @@ and push to `main`. GitHub Actions builds both exe files, creates the `vX.Y.Z` t
 
 **Does it need Logitech drivers?** No. Windows' built-in HID driver is all it needs.<br>
 **Will anti-cheat ban me?** Plume doesn't touch games. Some anti-cheats (e.g. Valorant) don't allow macros, so don't use macros there.<br>
+**How do updates work?** Plume asks GitHub for the latest Release, downloads it, checks it against the release's `SHA256SUMS.txt`, then replaces itself (or runs the installer silently if it lives in Program Files). Settings → Updates has the **Update** button; the tray menu has one too.<br>
 **Where are my settings?** `%APPDATA%\Plume\config.json`. Settings → *Open settings folder*.
 
 ## License

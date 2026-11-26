@@ -7,8 +7,12 @@
 #include <vector>
 #include "config.h"
 
-#define PLUME_VERSION "1.2.0"
-#define PLUME_VERSION_W L"1.2.0"
+#ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
+#define PLUME_VERSION "1.3.0"
+#define PLUME_VERSION_W L"1.3.0"
+#endif
+#define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
+#define PLUME_REPO_W L"ISdook/plume"
 
 struct DeviceStatus {
     enum State { NotFound, Waiting, Connected } state = NotFound;

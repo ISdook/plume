@@ -5,7 +5,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Plume"
-!define VERSION "1.2.0"
+!define VERSION "1.3.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Plume"
 
 Name "${APPNAME}"
@@ -15,7 +15,7 @@ InstallDirRegKey HKLM "${UNINSTKEY}" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 BrandingText "Plume ${VERSION}"
-VIProductVersion "1.2.0.0"
+VIProductVersion "1.3.0.0"
 VIAddVersionKey "ProductName" "Plume"
 VIAddVersionKey "FileDescription" "Plume Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -97,6 +97,9 @@ Section "Start with Windows" SecAuto
 SectionEnd
 
 Function .onInstSuccess
+  ; silent install = update started from inside Plume: start it again (as the normal user)
+  IfSilent 0 +2
+    Exec '"$WINDIR\explorer.exe" "$INSTDIR\Plume.exe"'
   ${IfNot} ${SectionIsSelected} ${SecAuto}
     FileOpen $0 "$INSTDIR\autostart.off" w
     FileClose $0
