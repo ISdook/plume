@@ -1,3 +1,6 @@
+## 1.4.1
+- Automatic updates retry after 10 minutes if the first check fails (for example when Windows has just started and isn't online yet)
+
 ## 1.4.0
 - **Easier macros**: pick what you want (Auto-clicker, Spam a key, Key combo or Record your own) and set it up in three numbered steps
 - **Skip dialogues**: a ready-made auto-clicker for games without a skip button. Press **F8** to start and stop it, or choose your own key
