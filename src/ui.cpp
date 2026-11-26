@@ -90,7 +90,8 @@ static bool g_dirty = false;
 
 // key capture (target resolved every frame so it can't dangle)
 struct CaptureTarget {
-    int type = 0;  // 0 none, 1 binding (a=profile id, b=button), 2 macro step (a=macro id, b=step index)
+    int type = 0;  // 0 none, 1 binding (a=profile id, b=button), 2 macro step (a=macro id, b=step index),
+                   // 3 macro's key (a=macro id), 4 macro's start/stop key (a=macro id)
     int a = 0, b = 0;
     bool operator==(const CaptureTarget& o) const { return type == o.type && a == o.a && b == o.b; }
 };
@@ -538,10 +539,7 @@ static Macro* macroById(int id) {
 }
 
 static Macro& createMacro() {
-    Macro m;
-    m.id = newId();
-    m.name = "Macro " + std::to_string(app::cfg.macros.size() + 1);
-    m.mode = MacroMode::Once;
+    Macro m = makeTemplate(MacroKind::Combo, newId());
     app::cfg.macros.push_back(m);
     g_selMacro = m.id;
     g_dirty = true;
@@ -1239,98 +1237,58 @@ static void stepIcon(StepKind k, ImVec2 p) {
     DL()->AddText(p, C(col), ic);
 }
 
-static void pageMacros() {
-    ImGui::PushFont(fTitle);
-    ImGui::TextUnformatted("Macros");
-    ImGui::PopFont();
-    muted("Record or build key sequences, then assign them to a mouse button. Timing is accurate to about 0.1 ms.");
-    ImGui::Dummy(ImVec2(0, 6 * s));
+static const char* kindTitle(MacroKind k) {
+    switch (k) {
+        case MacroKind::Clicker: return "Auto-clicker";
+        case MacroKind::KeySpam: return "Spam a key";
+        case MacroKind::Combo: return "Key combo";
+        default: return "Recorded / custom";
+    }
+}
 
-    float h = ImGui::GetContentRegionAvail().y - 4 * s;
-    float listW = 250 * s;
-    beginCard("##mlist", ImVec2(listW, h));
-    if (accentButton(I_ADD "  New macro", ImVec2(-1, 0))) createMacro();
-    ImGui::Dummy(ImVec2(0, 6 * s));
-    for (auto& m : app::cfg.macros) {
-        ImGui::PushID(m.id);
-        ImVec2 rp = ImGui::GetCursorScreenPos();
-        float w = ImGui::GetContentRegionAvail().x;
-        ImGui::InvisibleButton("##m", ImVec2(w, 48 * s));
-        bool sel = g_selMacro == m.id, hov = ImGui::IsItemHovered();
-        if (ImGui::IsItemClicked()) {
-            g_selMacro = m.id;
-            g_capture = {};
-        }
-        if (sel || hov) DL()->AddRectFilled(rp, rp + ImVec2(w, 48 * s), C(sel ? 0x262046 : 0x20243A), 10 * s);
-        ImGui::PushFont(fSemi);
-        DL()->PushClipRect(rp, rp + ImVec2(w - 8 * s, 48 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 6 * s), C(TEXT), m.name.c_str());
-        DL()->PopClipRect();
-        ImGui::PopFont();
-        ImGui::PushFont(fSmall);
-        const char* mode = m.mode == MacroMode::Once ? "Run once" : m.mode == MacroMode::WhileHeld ? "Repeat while held" : "Toggle repeat";
-        char info[64];
-        snprintf(info, sizeof info, "%s  ·  %d steps", mode, (int)m.steps.size());
-        DL()->AddText(rp + ImVec2(12 * s, 26 * s), C(MUTED), info);
-        ImGui::PopFont();
-        ImGui::PopID();
+static std::string macroSummary(const Macro& m) {
+    std::string s = m.hotkeyVk ? hotkeyName(m.hotkeyVk, m.hotkeyMods) : "no key";
+    s += "  ·  ";
+    switch (m.kind) {
+        case MacroKind::Clicker: s += std::to_string(m.perSecond) + " clicks/s"; break;
+        case MacroKind::KeySpam: s += vkName(m.keyVk) + " × " + std::to_string(m.perSecond) + "/s"; break;
+        case MacroKind::Combo: s += hotkeyName(m.keyVk, m.keyMods); break;
+        default: s += std::to_string(m.steps.size()) + " steps"; break;
     }
-    endCard();
-    ImGui::SameLine(0, 14 * s);
+    return s;
+}
 
-    Macro* m = macroById(g_selMacro);
-    if (!m && !app::cfg.macros.empty()) {
-        g_selMacro = app::cfg.macros[0].id;
-        m = &app::cfg.macros[0];
-    }
-    beginCard("##medit", ImVec2(0, h));
-    if (!m) {
-        cardTitle(I_KEYBOARD, "No macros yet", "Click \"New macro\" to create your first one.");
-        endCard();
-        return;
-    }
-    ImGui::PushID(m->id);
-    ImGui::TextDisabled("Name");
-    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 360 * s));
+// numbered section header: (1) What it does
+static void sectionHeader(int n, const char* title) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    float r = 11 * s;
+    DL()->AddCircleFilled(p + ImVec2(r, r + 1 * s), r, C(ACCENT), 20);
+    char t[4];
+    snprintf(t, sizeof t, "%d", n);
     ImGui::PushFont(fSemi);
-    if (ImGui::InputText("##name", &m->name)) g_dirty = true;
+    ImVec2 ts = ImGui::CalcTextSize(t);
+    DL()->AddText(p + ImVec2(r, r + 1 * s) - ts / 2, C(0xFFFFFF), t);
+    DL()->AddText(p + ImVec2(2 * r + 10 * s, r + 1 * s - ts.y / 2), C(TEXT), title);
     ImGui::PopFont();
-    {
-        float delW = 140 * s;
-        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - delW);
-        if (dangerButton(I_DELETE "  Delete macro", ImVec2(delW, 0))) {
-            int id = m->id;
-            for (auto& p : app::cfg.profiles)
-                for (auto& mk : p.mice)
-                    for (auto& b : mk.second.bind)
-                        if (b.second.act == Act::Macro && b.second.macro == id) b.second = Binding{};
-            app::cfg.macros.erase(std::remove_if(app::cfg.macros.begin(), app::cfg.macros.end(), [id](const Macro& x) { return x.id == id; }),
-                                  app::cfg.macros.end());
-            g_selMacro = -1;
-            g_capture = {};
-            g_dirty = true;
-            ImGui::PopID();
-            endCard();
-            return;
-        }
-    }
-    ImGui::Dummy(ImVec2(0, 2 * s));
-    ImGui::TextDisabled("When the button is pressed");
-    int mode = (int)m->mode;
-    if (segmented("##mode", {"Run once", "Repeat while held", "Toggle repeat"}, &mode, std::min(ImGui::GetContentRegionAvail().x, 480 * s))) {
-        m->mode = (MacroMode)mode;
-        g_dirty = true;
-    }
-    if (m->mode != MacroMode::Once) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Pause between repeats");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(110 * s);
-        if (ImGui::DragInt("##gap", &m->repeatGapMs, 1, 0, 10000, "%d ms")) g_dirty = true;
-    }
-    ImGui::Dummy(ImVec2(0, 4 * s));
+    ImGui::Dummy(ImVec2(0, 2 * r + 6 * s));
+}
 
-    // toolbar
+static bool modCheckboxes(int* mods) {
+    bool ch = false;
+    const char* mn[3] = {"Ctrl", "Shift", "Alt"};
+    for (int i = 0; i < 3; ++i) {
+        bool on = *mods & (1 << i);
+        if (ImGui::Checkbox(mn[i], &on)) {
+            *mods = on ? (*mods | (1 << i)) : (*mods & ~(1 << i));
+            ch = true;
+        }
+        if (i < 2) ImGui::SameLine(0, 12 * s);
+    }
+    return ch;
+}
+
+// The old step-by-step editor, for recorded / custom macros
+static void customStepsEditor(Macro* m) {
     bool rec = hooks::isRecording();
     if (rec) {
         if (coloredButton(I_STOP "  Stop recording", 0xB91C1C, 0xDC2626)) {
@@ -1339,12 +1297,10 @@ static void pageMacros() {
             m->steps.insert(m->steps.end(), steps.begin(), steps.end());
             g_dirty = true;
         }
-    } else {
-        if (coloredButton(I_RECORD "  Record keys", 0x3A1F27, 0x55252F, ImVec2(0, 0), 0xFCA5A5)) {
-            g_capture = {};
-            ImGui::ClearActiveID();
-            hooks::startRecording();
-        }
+    } else if (coloredButton(I_RECORD "  Record keys", 0x3A1F27, 0x55252F, ImVec2(0, 0), 0xFCA5A5)) {
+        g_capture = {};
+        ImGui::ClearActiveID();
+        hooks::startRecording();
     }
     ImGui::SameLine();
     if (ImGui::Button(I_ADD "  Key press")) {
@@ -1361,56 +1317,44 @@ static void pageMacros() {
         g_dirty = true;
     }
     ImGui::SameLine();
-    if (ImGui::Button(I_ADD "  Delay")) {
+    if (ImGui::Button(I_ADD "  Wait")) {
         m->steps.push_back({StepKind::Delay, 50});
         g_dirty = true;
     }
+    ImGui::SameLine();
+    if (ImGui::Button(I_CANCEL "  Clear")) {
+        m->steps.clear();
+        g_dirty = true;
+    }
     if (rec) {
-        ImGui::Dummy(ImVec2(0, 2 * s));
         ImVec2 p = ImGui::GetCursorScreenPos();
         float pulse = 0.5f + 0.5f * sinf((float)ImGui::GetTime() * 5);
         statusDot(p + ImVec2(8 * s, 10 * s), RED, (3 + pulse) * s);
         ImGui::SetCursorScreenPos(p + ImVec2(22 * s, 0));
-        auto n = hooks::takeRecording().size();
-        textColored(fBody, 0xFCA5A5, "Recording — type your key sequence anywhere, then press Stop.  (%d events)", (int)n);
+        textColored(fBody, 0xFCA5A5, "Recording — type your keys anywhere, then press Stop.  (%d so far)", (int)hooks::takeRecording().size());
     }
-    ImGui::Dummy(ImVec2(0, 4 * s));
-
-    // steps list
-    float listH = ImGui::GetContentRegionAvail().y - 52 * s;
     ImGui::PushStyleColor(ImGuiCol_ChildBg, V(0x13151E));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 8 * s));
-    ImGui::BeginChild("##steps", ImVec2(0, std::max(listH, 120 * s)), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::BeginChild("##steps", ImVec2(0, 190 * s), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
-    if (m->steps.empty()) {
-        ImGui::Dummy(ImVec2(0, 20 * s));
-        muted("   No steps yet. Use \"Record keys\" or the + buttons above.");
-    }
+    if (m->steps.empty()) muted("No steps yet. Press \"Record keys\" and type, or use the + buttons.");
     int remove = -1, moveUp = -1, moveDown = -1;
     for (int i = 0; i < (int)m->steps.size(); ++i) {
         Step& st = m->steps[i];
         ImGui::PushID(i);
         ImVec2 rp = ImGui::GetCursorScreenPos();
         float rw = ImGui::GetContentRegionAvail().x;
-        if (ImGui::IsMouseHoveringRect(rp, rp + ImVec2(rw, 36 * s))) DL()->AddRectFilled(rp - ImVec2(4, 2) * s, rp + ImVec2(rw + 4 * s, 36 * s), C(0xFFFFFF, 7), 8 * s);
-        ImGui::PushFont(fSmall);
-        char idx[8];
-        snprintf(idx, sizeof idx, "%d", i + 1);
-        DL()->AddText(rp + ImVec2(2 * s, 9 * s), C(DIM), idx);
-        ImGui::PopFont();
-        stepIcon(st.kind, rp + ImVec2(30 * s, 7 * s));
-        ImGui::SetCursorScreenPos(rp + ImVec2(58 * s, 2 * s));
-        ImGui::SetNextItemWidth(128 * s);
+        stepIcon(st.kind, rp + ImVec2(4 * s, 7 * s));
+        ImGui::SetCursorScreenPos(rp + ImVec2(32 * s, 2 * s));
+        ImGui::SetNextItemWidth(120 * s);
         if (ImGui::BeginCombo("##kind", stepKindName(st.kind))) {
             for (int k = 0; k < (int)StepKind::COUNT; ++k)
                 if (ImGui::Selectable(stepKindName((StepKind)k), (int)st.kind == k)) {
                     StepKind nk = (StepKind)k;
-                    bool wasKey = st.kind == StepKind::KeyDown || st.kind == StepKind::KeyUp;
-                    bool wasMouse = st.kind == StepKind::MouseDown || st.kind == StepKind::MouseUp;
                     bool isKey = nk == StepKind::KeyDown || nk == StepKind::KeyUp;
                     bool isMouse = nk == StepKind::MouseDown || nk == StepKind::MouseUp;
-                    if (isKey && !wasKey) st.value = 'E';
-                    if (isMouse && !wasMouse) st.value = MBT_LEFT;
+                    if (isKey && !(st.kind == StepKind::KeyDown || st.kind == StepKind::KeyUp)) st.value = 'E';
+                    if (isMouse && !(st.kind == StepKind::MouseDown || st.kind == StepKind::MouseUp)) st.value = MBT_LEFT;
                     if (nk == StepKind::Delay && st.kind != StepKind::Delay) st.value = 30;
                     st.kind = nk;
                     g_dirty = true;
@@ -1420,20 +1364,15 @@ static void pageMacros() {
         ImGui::SameLine(0, 8 * s);
         if (st.kind == StepKind::KeyDown || st.kind == StepKind::KeyUp) {
             uint8_t vk = (uint8_t)st.value;
-            if (keyField("k", &vk, {2, m->id, i}, 150 * s)) {
-                st.value = vk;
-                g_dirty = true;
-            }
+            if (keyField("k", &vk, {2, m->id, i}, 140 * s)) st.value = vk, g_dirty = true;
         } else if (st.kind == StepKind::MouseDown || st.kind == StepKind::MouseUp) {
-            if (mouseCombo("##mb", &st.value, 150 * s)) g_dirty = true;
+            if (mouseCombo("##mb", &st.value, 140 * s)) g_dirty = true;
         } else {
-            ImGui::SetNextItemWidth(150 * s);
+            ImGui::SetNextItemWidth(140 * s);
             if (ImGui::DragInt("##ms", &st.value, 1.f, 0, 60000, "%d ms", ImGuiSliderFlags_AlwaysClamp)) g_dirty = true;
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Drag or double-click to type");
         }
-        float bx = rp.x + rw - 3 * 34 * s;
         ImGui::SameLine();
-        ImGui::SetCursorScreenPos(ImVec2(std::max(bx, ImGui::GetCursorScreenPos().x), rp.y + 2 * s));
+        ImGui::SetCursorScreenPos(ImVec2(std::max(rp.x + rw - 3 * 34 * s, ImGui::GetCursorScreenPos().x), rp.y + 2 * s));
         ImGui::PushStyleColor(ImGuiCol_Button, V(0, 0));
         if (ImGui::Button(I_UP, ImVec2(30 * s, 0))) moveUp = i;
         ImGui::SameLine(0, 4 * s);
@@ -1446,43 +1385,292 @@ static void pageMacros() {
         ImGui::Dummy(ImVec2(0, 0));
         ImGui::PopID();
     }
-    if (remove >= 0) {
-        m->steps.erase(m->steps.begin() + remove);
-        g_capture = {};
-        g_dirty = true;
-    }
-    if (moveUp > 0) {
-        std::swap(m->steps[moveUp], m->steps[moveUp - 1]);
-        g_dirty = true;
-    }
-    if (moveDown >= 0 && moveDown + 1 < (int)m->steps.size()) {
-        std::swap(m->steps[moveDown], m->steps[moveDown + 1]);
-        g_dirty = true;
-    }
+    if (remove >= 0) m->steps.erase(m->steps.begin() + remove), g_capture = {}, g_dirty = true;
+    if (moveUp > 0) std::swap(m->steps[moveUp], m->steps[moveUp - 1]), g_dirty = true;
+    if (moveDown >= 0 && moveDown + 1 < (int)m->steps.size()) std::swap(m->steps[moveDown], m->steps[moveDown + 1]), g_dirty = true;
     ImGui::EndChild();
     ImGui::PopStyleColor();
+}
 
-    // footer
-    ImGui::Dummy(ImVec2(0, 2 * s));
-    static int allDelay = 30;
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Set every delay to");
+static void templatePicker() {
+    ImGui::SetNextWindowSize(ImVec2(420 * s, 0));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14 * s, 12 * s));
+    if (ImGui::BeginPopup("##newmacro")) {
+        ImGui::PushFont(fSemi);
+        ImGui::TextUnformatted("What should the macro do?");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0, 4 * s));
+        struct T {
+            MacroKind kind;
+            const char* icon;
+            const char* title;
+            const char* desc;
+        } ts[] = {
+            {MacroKind::Clicker, I_MOUSE, "Auto-clicker", "Clicks for you, e.g. skipping dialogue in games"},
+            {MacroKind::KeySpam, I_KEYBOARD, "Spam a key", "Presses one key over and over"},
+            {MacroKind::Combo, I_KEYBOARD, "Key combo", "A shortcut like Ctrl + C on one key or button"},
+            {MacroKind::Custom, I_RECORD, "Record your own", "Record a sequence of keys and edit it"},
+        };
+        for (auto& t : ts) {
+            ImGui::PushID(t.title);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            float w = ImGui::GetContentRegionAvail().x, h = 52 * s;
+            if (ImGui::InvisibleButton("##t", ImVec2(w, h))) {
+                Macro m = makeTemplate(t.kind, newId());
+                app::cfg.macros.push_back(m);
+                g_selMacro = m.id;
+                g_dirty = true;
+                ImGui::CloseCurrentPopup();
+            }
+            if (ImGui::IsItemHovered()) DL()->AddRectFilled(p, p + ImVec2(w, h), C(0xFFFFFF, 12), 10 * s);
+            ImGui::PushFont(fTitle);
+            DL()->AddText(p + ImVec2(12 * s, 12 * s), C(ACCENT_HI), t.icon);
+            ImGui::PopFont();
+            ImGui::PushFont(fSemi);
+            DL()->AddText(p + ImVec2(52 * s, 7 * s), C(TEXT), t.title);
+            ImGui::PopFont();
+            ImGui::PushFont(fSmall);
+            DL()->AddText(p + ImVec2(52 * s, 28 * s), C(MUTED), t.desc);
+            ImGui::PopFont();
+            ImGui::PopID();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}
+
+static void pageMacros() {
+    ImGui::PushFont(fTitle);
+    ImGui::TextUnformatted("Macros");
+    ImGui::PopFont();
+    muted("A macro does something for you: clicks, key presses or a whole sequence. Pick what it does, how it runs, and the key that starts it.");
+    ImGui::Dummy(ImVec2(0, 6 * s));
+
+    float h = ImGui::GetContentRegionAvail().y - 4 * s;
+    float listW = 250 * s;
+    beginCard("##mlist", ImVec2(listW, h));
+    if (accentButton(I_ADD "  New macro", ImVec2(-1, 0))) ImGui::OpenPopup("##newmacro");
+    templatePicker();
+    ImGui::Dummy(ImVec2(0, 6 * s));
+    for (auto& m : app::cfg.macros) {
+        ImGui::PushID(m.id);
+        ImVec2 rp = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x;
+        ImGui::InvisibleButton("##m", ImVec2(w, 50 * s));
+        bool sel = g_selMacro == m.id, hov = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked()) {
+            g_selMacro = m.id;
+            g_capture = {};
+        }
+        if (sel || hov) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(sel ? 0x262046 : 0x20243A), 10 * s);
+        bool running = actions::macroRunning(m.id);
+        ImGui::PushFont(fSemi);
+        DL()->PushClipRect(rp, rp + ImVec2(w - 24 * s, 50 * s), true);
+        DL()->AddText(rp + ImVec2(12 * s, 7 * s), C(TEXT), m.name.c_str());
+        DL()->PopClipRect();
+        ImGui::PopFont();
+        ImGui::PushFont(fSmall);
+        DL()->PushClipRect(rp, rp + ImVec2(w - 6 * s, 50 * s), true);
+        DL()->AddText(rp + ImVec2(12 * s, 28 * s), C(MUTED), macroSummary(m).c_str());
+        DL()->PopClipRect();
+        ImGui::PopFont();
+        if (running) statusDot(rp + ImVec2(w - 14 * s, 17 * s), GREEN, 3.5f * s);
+        ImGui::PopID();
+    }
+    endCard();
+    ImGui::SameLine(0, 14 * s);
+
+    Macro* m = macroById(g_selMacro);
+    if (!m && !app::cfg.macros.empty()) {
+        g_selMacro = app::cfg.macros[0].id;
+        m = &app::cfg.macros[0];
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::BeginChild("##meditscroll", ImVec2(0, h), 0, ImGuiWindowFlags_NoBackground);
+    ImGui::PopStyleVar();
+    beginCard("##medit", ImVec2(ImGui::GetContentRegionAvail().x, 0));
+    if (!m) {
+        cardTitle(I_KEYBOARD, "No macros yet", "Click \"New macro\" and pick what it should do.");
+        endCard();
+        ImGui::EndChild();
+        return;
+    }
+    ImGui::PushID(m->id);
+    bool running = actions::macroRunning(m->id);
+
+    // name + delete
+    ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x - 250 * s, 320 * s));
+    ImGui::PushFont(fSemi);
+    if (ImGui::InputText("##name", &m->name)) g_dirty = true;
+    ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::SetNextItemWidth(90 * s);
-    ImGui::DragInt("##all", &allDelay, 1, 0, 10000, "%d ms");
-    ImGui::SameLine();
-    if (ImGui::Button("Apply")) {
-        for (auto& st : m->steps)
-            if (st.kind == StepKind::Delay) st.value = allDelay;
+    if (running) chip("Running", GREEN);
+    {
+        float delW = 120 * s;
+        ImGui::SameLine(ImGui::GetWindowContentRegionMax().x - delW);
+        if (dangerButton(I_DELETE "  Delete", ImVec2(delW, 0))) {
+            int id = m->id;
+            for (auto& p : app::cfg.profiles)
+                for (auto& mk : p.mice)
+                    for (auto& b : mk.second.bind)
+                        if (b.second.act == Act::Macro && b.second.macro == id) b.second = Binding{};
+            app::cfg.macros.erase(std::remove_if(app::cfg.macros.begin(), app::cfg.macros.end(), [id](const Macro& x) { return x.id == id; }),
+                                  app::cfg.macros.end());
+            g_selMacro = -1;
+            g_capture = {};
+            g_dirty = true;
+            ImGui::PopID();
+            endCard();
+            ImGui::EndChild();
+            return;
+        }
+    }
+    ImGui::Dummy(ImVec2(0, 8 * s));
+
+    // (1) what it does
+    sectionHeader(1, (std::string("What it does  ·  ") + kindTitle(m->kind)).c_str());
+    bool rebuild = false;
+    switch (m->kind) {
+        case MacroKind::Clicker: {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Click the");
+            ImGui::SameLine();
+            int b = m->clickButton;
+            if (mouseCombo("##clickbtn", &b, 150 * s)) m->clickButton = b, rebuild = true;
+            ImGui::SameLine();
+            ImGui::TextUnformatted("button");
+            break;
+        }
+        case MacroKind::KeySpam: {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Press the key");
+            ImGui::SameLine();
+            uint8_t vk = (uint8_t)m->keyVk;
+            if (keyField("spamkey", &vk, {3, m->id, 0}, 150 * s)) m->keyVk = vk, rebuild = true;
+            ImGui::SameLine();
+            ImGui::TextUnformatted("over and over");
+            break;
+        }
+        case MacroKind::Combo: {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Press");
+            ImGui::SameLine();
+            if (modCheckboxes(&m->keyMods)) rebuild = true;
+            ImGui::SameLine(0, 14 * s);
+            ImGui::TextUnformatted("+");
+            ImGui::SameLine();
+            uint8_t vk = (uint8_t)m->keyVk;
+            if (keyField("combokey", &vk, {3, m->id, 0}, 150 * s)) m->keyVk = vk, rebuild = true;
+            muted("Sends %s in one go.", hotkeyName(m->keyVk, m->keyMods).c_str());
+            break;
+        }
+        default: customStepsEditor(m); break;
+    }
+    if (m->kind == MacroKind::Clicker || m->kind == MacroKind::KeySpam) {
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("Speed");
+        ImGui::SameLine(80 * s);
+        ImGui::SetNextItemWidth(std::min(ImGui::GetContentRegionAvail().x, 340 * s));
+        if (ImGui::SliderInt("##speed", &m->perSecond, 1, 30, m->kind == MacroKind::Clicker ? "%d clicks per second" : "%d presses per second"))
+            rebuild = true;
+        muted("10 per second is fast enough for game dialogue and still easy on the game.");
+    }
+    if (rebuild) {
+        buildSteps(*m);
         g_dirty = true;
     }
-    ImGui::SameLine();
-    if (ImGui::Button(I_CANCEL "  Clear steps")) {
-        m->steps.clear();
+    ImGui::Dummy(ImVec2(0, 10 * s));
+
+    // (2) how it runs
+    sectionHeader(2, "How it runs");
+    int mode = (int)m->mode;
+    if (segmented("##mode", {"Once per press", "While held", "On / Off"}, &mode, std::min(ImGui::GetContentRegionAvail().x, 470 * s))) {
+        m->mode = (MacroMode)mode;
         g_dirty = true;
+    }
+    muted(m->mode == MacroMode::Once ? "Each press runs it one time."
+          : m->mode == MacroMode::WhileHeld ? "Keeps going while you hold the key or button, stops when you let go."
+                                            : "Press once to start, press again to stop. It also stops by itself if you switch to another window.");
+    if (m->kind == MacroKind::Custom && m->mode != MacroMode::Once) {
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextDisabled("Pause between repeats");
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(110 * s);
+        if (ImGui::DragInt("##gap", &m->repeatGapMs, 1, 0, 10000, "%d ms")) g_dirty = true;
+    }
+    ImGui::Dummy(ImVec2(0, 10 * s));
+
+    // (3) start / stop key
+    sectionHeader(3, "Start / stop it with");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Keyboard key");
+    ImGui::SameLine(130 * s);
+    {
+        uint8_t hk = (uint8_t)m->hotkeyVk;
+        if (keyField("hotkey", &hk, {4, m->id, 0}, 150 * s)) {
+            m->hotkeyVk = hk;
+            g_dirty = true;
+        }
+        if (m->hotkeyVk) {
+            ImGui::SameLine();
+            ImGui::PushStyleColor(ImGuiCol_Button, V(0, 0));
+            if (ImGui::Button(I_CANCEL "##clearhk")) m->hotkeyVk = 0, m->hotkeyMods = 0, g_dirty = true;
+            ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("No keyboard key");
+        }
+    }
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 130 * s);
+    if (modCheckboxes(&m->hotkeyMods)) g_dirty = true;
+    if (m->hotkeyVk && hooks::hotkeyTaken(m->id))
+        textColored(fSmall, 0xFCA5A5, "Another app already uses %s. Pick a different key.", hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str());
+    else if (m->hotkeyVk)
+        muted("Press %s in any app or game. F-keys like F8 work well because games rarely use them.",
+              hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str());
+    else
+        muted("Click the box and press the key you want, e.g. F8.");
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Mouse button");
+    ImGui::SameLine(130 * s);
+    if (ImGui::Button(I_MOUSE "  Choose on the Buttons page")) g_page = P_BUTTONS;
+
+    // tips for repeating macros in games
+    if ((m->kind == MacroKind::Clicker || m->kind == MacroKind::KeySpam) && m->mode != MacroMode::Once) {
+        ImGui::Dummy(ImVec2(0, 10 * s));
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x;
+        ImGui::BeginGroup();
+        ImGui::Indent(14 * s);
+        ImGui::Dummy(ImVec2(0, 8 * s));
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 28 * s);
+        textColored(fSemi, TEXT, I_INFO "  How to use it in a game");
+        ImGui::PushFont(fSmall);
+        ImGui::PushStyleColor(ImGuiCol_Text, V(0xC9CEDC));
+        ImGui::TextWrapped("1. Open the game and get to the conversation.");
+        ImGui::TextWrapped("2. Point the mouse at an empty spot of the dialogue box (not on a choice).");
+        ImGui::TextWrapped("3. Press %s to start, and %s again when you need to pick an answer.",
+                           m->hotkeyVk ? hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str() : "your key",
+                           m->hotkeyVk ? hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str() : "it");
+        ImGui::PopStyleColor();
+        if (!app::isAdmin) {
+            ImGui::PushStyleColor(ImGuiCol_Text, V(AMBER));
+            ImGui::TextWrapped("Games that run as administrator (Genshin Impact, Honkai: Star Rail, ...) ignore clicks from Plume "
+                               "unless Plume runs as administrator too: Settings → Start with administrator rights.");
+            ImGui::PopStyleColor();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, V(MUTED));
+        ImGui::TextWrapped("Some games' rules don't allow auto-clickers; use it where it's allowed.");
+        ImGui::PopStyleColor();
+        ImGui::PopFont();
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 6 * s));
+        ImGui::Unindent(14 * s);
+        ImGui::EndGroup();
+        DL()->AddRect(p, ImVec2(p.x + w, ImGui::GetItemRectMax().y), C(ACCENT, 90), 10 * s, 0, 1.2f * s);
     }
     ImGui::PopID();
     endCard();
+    ImGui::EndChild();
 }
 
 // ---------------------------------------------------------------- page: profiles
@@ -1874,6 +2062,8 @@ static void pageSettings(const DeviceStatus& d) {
             if (ImGui::Button(I_REFRESH "  Check for updates")) updater::checkNow();
             ImGui::EndDisabled();
         }
+        ImGui::SameLine();
+        if (ImGui::Button("What's new")) app::showWhatsNew = true;
         ImGui::Dummy(ImVec2(0, 4 * s));
         if (toggleRow("Update automatically",
                       "Installs new versions from GitHub by itself, only while you're not in a game. Plume restarts quietly in the tray.",
@@ -1882,6 +2072,85 @@ static void pageSettings(const DeviceStatus& d) {
     }
     endCard();
     ImGui::EndGroup();
+}
+
+// ---------------------------------------------------------------- what's new
+static const char* kChangelog =
+#include "changelog.inc"
+    ;
+
+static std::string stripBold(std::string t) {
+    for (size_t p; (p = t.find("**")) != std::string::npos;) t.erase(p, 2);
+    return t;
+}
+
+static void whatsNewWindow() {
+    if (app::showWhatsNew.exchange(false)) ImGui::OpenPopup("##whatsnew");
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(560 * s, 520 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * s, 20 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14 * s);
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(0x171A25));
+    if (ImGui::BeginPopupModal("##whatsnew", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
+        if (g_logo) {
+            ImGui::Image((ImTextureID)(intptr_t)g_logo, ImVec2(40, 40) * s);
+            ImGui::SameLine(0, 14 * s);
+        }
+        ImGui::BeginGroup();
+        ImGui::PushFont(fTitle);
+        ImGui::TextUnformatted("What's new in Plume " PLUME_VERSION);
+        ImGui::PopFont();
+        muted("You're on the latest version. Here's what changed.");
+        ImGui::EndGroup();
+        ImGui::Dummy(ImVec2(0, 6 * s));
+        ImGui::BeginChild("##cl", ImVec2(0, -48 * s), 0, ImGuiWindowFlags_NoBackground);
+        std::string all = kChangelog;
+        size_t pos = 0;
+        int versions = 0;
+        while (pos < all.size()) {
+            size_t e = all.find('\n', pos);
+            if (e == std::string::npos) e = all.size();
+            std::string line = all.substr(pos, e - pos);
+            pos = e + 1;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("## ", 0) == 0) {
+                ++versions;
+                if (versions > 1) ImGui::Dummy(ImVec2(0, 10 * s));
+                bool current = versions == 1;
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                ImGui::PushFont(fSemi);
+                std::string v = "Plume " + line.substr(3);
+                ImGui::PushStyleColor(ImGuiCol_Text, V(current ? ACCENT_HI : TEXT));
+                ImGui::TextUnformatted(v.c_str());
+                ImGui::PopStyleColor();
+                ImGui::PopFont();
+                if (current) {
+                    ImGui::SameLine(0, 10 * s);
+                    chip("New", GREEN);
+                }
+                (void)p;
+            } else if (line.rfind("- ", 0) == 0) {
+                ImVec2 p = ImGui::GetCursorScreenPos();
+                DL()->AddCircleFilled(p + ImVec2(6 * s, ImGui::GetFontSize() * 0.55f), 2.5f * s, C(versions == 1 ? ACCENT_HI : DIM), 10);
+                ImGui::SetCursorScreenPos(p + ImVec2(18 * s, 0));
+                ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 4 * s);
+                ImGui::PushStyleColor(ImGuiCol_Text, V(versions == 1 ? TEXT : 0xB4B9C8));
+                ImGui::TextWrapped("%s", stripBold(line.substr(2)).c_str());
+                ImGui::PopStyleColor();
+                ImGui::PopTextWrapPos();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0, 4 * s));
+        if (accentButton("Got it", ImVec2(140 * s, 0))) ImGui::CloseCurrentPopup();
+        ImGui::SameLine();
+        if (ImGui::Button("All releases on GitHub"))
+            ShellExecuteW(nullptr, L"open", L"https://github.com/" PLUME_REPO_W L"/releases", nullptr, nullptr, SW_SHOWNORMAL);
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(2);
 }
 
 // ---------------------------------------------------------------- window chrome
@@ -1918,6 +2187,7 @@ static void drawFrame() {
         std::lock_guard<std::mutex> lk(app::devMx);
         d = app::dev;
     }
+    hooks::suspendHotkeys(g_capture.type != 0);  // let Plume capture e.g. F8 while you choose a key
     // Follow what's happening: a game profile turning on, a different mouse, the DPI button
     if (app::activeProfileId != g_lastActive) {
         g_lastActive = app::activeProfileId;
@@ -1967,6 +2237,9 @@ static void drawFrame() {
     ImGui::PopFont();
     ImGui::EndChild();
     windowButtons();
+    ImGui::PushFont(fBody);
+    whatsNewWindow();
+    ImGui::PopFont();
     ImGui::End();
 }
 

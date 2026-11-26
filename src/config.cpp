@@ -225,15 +225,90 @@ Config defaultConfig() {
     d.name = "Desktop";
     c.profiles.push_back(d);
 
-    Macro m;
-    m.id = 2;
-    m.name = "Example: Ctrl+C";
-    m.mode = MacroMode::Once;
-    m.steps = {{StepKind::KeyDown, VK_LCONTROL}, {StepKind::Delay, 15}, {StepKind::KeyDown, 'C'},
-               {StepKind::Delay, 30}, {StepKind::KeyUp, 'C'}, {StepKind::Delay, 15}, {StepKind::KeyUp, VK_LCONTROL}};
-    c.macros.push_back(m);
+    c.macros.push_back(makeDialogueSkipper(2));
+    c.addedSkipper = true;
     c.nextId = 100;
     return c;
+}
+
+// ---------- macro templates ----------
+void buildSteps(Macro& m) {
+    int ps = std::clamp(m.perSecond, 1, 50);
+    int period = 1000 / ps;
+    int hold = std::min(15, period / 2);
+    static const int modVk[4] = {VK_LCONTROL, VK_LSHIFT, VK_LMENU, VK_LWIN};
+    switch (m.kind) {
+        case MacroKind::Clicker:
+            m.steps = {{StepKind::MouseDown, m.clickButton}, {StepKind::Delay, hold}, {StepKind::MouseUp, m.clickButton}};
+            m.repeatGapMs = std::max(1, period - hold);
+            break;
+        case MacroKind::KeySpam:
+            m.steps = {{StepKind::KeyDown, m.keyVk}, {StepKind::Delay, hold}, {StepKind::KeyUp, m.keyVk}};
+            m.repeatGapMs = std::max(1, period - hold);
+            break;
+        case MacroKind::Combo:
+            m.steps.clear();
+            for (int i = 0; i < 4; ++i)
+                if (m.keyMods & (1 << i)) m.steps.push_back({StepKind::KeyDown, modVk[i]}), m.steps.push_back({StepKind::Delay, 10});
+            m.steps.push_back({StepKind::KeyDown, m.keyVk});
+            m.steps.push_back({StepKind::Delay, 30});
+            m.steps.push_back({StepKind::KeyUp, m.keyVk});
+            for (int i = 3; i >= 0; --i)
+                if (m.keyMods & (1 << i)) m.steps.push_back({StepKind::Delay, 10}), m.steps.push_back({StepKind::KeyUp, modVk[i]});
+            break;
+        default: break;
+    }
+}
+
+Macro makeTemplate(MacroKind kind, int id) {
+    Macro m;
+    m.id = id;
+    m.kind = kind;
+    switch (kind) {
+        case MacroKind::Clicker:
+            m.name = "Auto-clicker";
+            m.mode = MacroMode::Toggle;
+            m.perSecond = 10;
+            break;
+        case MacroKind::KeySpam:
+            m.name = "Spam a key";
+            m.mode = MacroMode::Toggle;
+            m.keyVk = 'F';
+            m.perSecond = 8;
+            break;
+        case MacroKind::Combo:
+            m.name = "Key combo";
+            m.mode = MacroMode::Once;
+            m.keyVk = 'C';
+            m.keyMods = MOD_CTRL_;
+            break;
+        default:
+            m.name = "My macro";
+            m.mode = MacroMode::Once;
+            break;
+    }
+    buildSteps(m);
+    return m;
+}
+
+// Spams left clicks to get through dialogue in games without a skip button. F8 starts/stops it.
+Macro makeDialogueSkipper(int id) {
+    Macro m = makeTemplate(MacroKind::Clicker, id);
+    m.name = "Skip dialogues";
+    m.perSecond = 10;
+    m.hotkeyVk = VK_F8;
+    buildSteps(m);
+    return m;
+}
+
+std::string hotkeyName(int vk, int mods) {
+    if (!vk) return "None";
+    std::string s;
+    if (mods & MOD_CTRL_) s += "Ctrl + ";
+    if (mods & MOD_SHIFT_) s += "Shift + ";
+    if (mods & MOD_ALT_) s += "Alt + ";
+    if (mods & MOD_WIN_) s += "Win + ";
+    return s + vkName(vk);
 }
 
 // ---------- JSON ----------
@@ -283,6 +358,8 @@ bool saveConfig(const Config& c) {
     j["version"] = 2;
     j["nextId"] = c.nextId;
     j["lastMouse"] = c.lastMouse;
+    j["addedSkipper"] = c.addedSkipper;
+    j["lastVersion"] = c.lastVersion;
     j["settings"] = {{"startWithWindows", c.s.startWithWindows}, {"runAsAdmin", c.s.runAsAdmin},
                      {"autoSwitch", c.s.autoSwitch},             {"restoreOnboard", c.s.restoreOnboard},
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
@@ -304,7 +381,9 @@ bool saveConfig(const Config& c) {
     for (auto& m : c.macros) {
         json js = json::array();
         for (auto& s : m.steps) js.push_back({(int)s.kind, s.value});
-        j["macros"].push_back({{"id", m.id}, {"name", m.name}, {"mode", (int)m.mode}, {"gap", m.repeatGapMs}, {"steps", js}});
+        j["macros"].push_back({{"id", m.id}, {"name", m.name}, {"mode", (int)m.mode}, {"gap", m.repeatGapMs}, {"steps", js},
+                               {"kind", (int)m.kind}, {"click", m.clickButton}, {"perSecond", m.perSecond},
+                               {"key", m.keyVk}, {"keyMods", m.keyMods}, {"hotkey", m.hotkeyVk}, {"hotkeyMods", m.hotkeyMods}});
     }
     std::wstring dir = configDir();
     std::wstring tmp = dir + L"\\config.json.tmp", dst = dir + L"\\config.json";
@@ -343,6 +422,8 @@ bool loadConfig(Config& c) {
         Config n;
         n.nextId = j.value("nextId", 100);
         n.lastMouse = j.value("lastMouse", "");
+        n.addedSkipper = j.value("addedSkipper", false);
+        n.lastVersion = j.value("lastVersion", "");
         if (j.contains("settings")) {
             auto& s = j["settings"];
             n.s.startWithWindows = s.value("startWithWindows", true);
@@ -391,9 +472,22 @@ bool loadConfig(Config& c) {
                 if (k < 0 || k >= (int)StepKind::COUNT) continue;
                 m.steps.push_back({(StepKind)k, js[1].get<int>()});
             }
+            int kind = jm.value("kind", 0);
+            m.kind = (kind >= 0 && kind <= 3) ? (MacroKind)kind : MacroKind::Custom;
+            m.clickButton = jm.value("click", (int)MBT_LEFT);
+            m.perSecond = jm.value("perSecond", 10);
+            m.keyVk = jm.value("key", 0);
+            m.keyMods = jm.value("keyMods", 0);
+            m.hotkeyVk = jm.value("hotkey", 0);
+            m.hotkeyMods = jm.value("hotkeyMods", 0);
+            if (m.kind != MacroKind::Custom) buildSteps(m);
             n.macros.push_back(m);
         }
         if (n.profiles.empty()) n.profiles = defaultConfig().profiles;
+        if (!n.addedSkipper) {  // give existing users the ready-made dialogue skipper once
+            n.macros.insert(n.macros.begin(), makeDialogueSkipper(n.nextId++));
+            n.addedSkipper = true;
+        }
         c = n;
         return true;
     } catch (...) {

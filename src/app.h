@@ -8,8 +8,8 @@
 #include "config.h"
 
 #ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
-#define PLUME_VERSION "1.3.1"
-#define PLUME_VERSION_W L"1.3.1"
+#define PLUME_VERSION "1.4.0"
+#define PLUME_VERSION_W L"1.4.0"
 #endif
 #define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
 #define PLUME_REPO_W L"ISdook/plume"
@@ -43,6 +43,7 @@ extern std::atomic<bool> isAdmin;
 extern HWND trayHwnd;
 extern HANDLE showEvent, quitEvent;
 extern std::wstring exePath;
+extern std::atomic<bool> showWhatsNew;  // open the "What's new" window when the UI opens
 
 uint64_t packBinding(const Binding& b);
 Binding unpackBinding(uint64_t v);
@@ -76,7 +77,9 @@ namespace actions {
 void start();
 void stop();
 void buttonEvent(int id, bool down);  // thread-safe, non-blocking
-void stopAllMacros();
+void macroEvent(int macroId, bool down);  // a macro's keyboard hotkey went down/up
+int stopAllMacros();                      // returns how many were running
+bool macroRunning(int id);
 }  // namespace actions
 
 namespace hooks {
@@ -87,6 +90,14 @@ void stopRecording();
 bool isRecording();
 std::vector<Step> takeRecording();
 std::string exeOfWindow(HWND h);  // lowercase exe file name
+struct Hotkey {
+    int vk, mods, macroId;
+    bool whileHeld;  // macro repeats only while the key is held
+    bool operator==(const Hotkey& o) const { return vk == o.vk && mods == o.mods && macroId == o.macroId && whileHeld == o.whileHeld; }
+};
+void setHotkeys(const std::vector<Hotkey>& keys);  // keyboard keys that start/stop macros (work in any app)
+void suspendHotkeys(bool on);                       // e.g. while the user is choosing a key in Plume
+bool hotkeyTaken(int macroId);                      // another app already uses this macro's key
 }  // namespace hooks
 
 namespace tray {

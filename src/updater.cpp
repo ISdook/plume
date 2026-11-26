@@ -313,7 +313,7 @@ static void doInstall() {
         }
         // start the new version (it waits for this one to exit) and quit
         app::saveNow();
-        std::wstring cmd = L"\"" + app::exePath + L"\" --restart --updated --tray";
+        std::wstring cmd = L"\"" + app::exePath + L"\" --restart --updated";  // opens with "What's new"
         STARTUPINFOW si{sizeof(si)};
         PROCESS_INFORMATION pi{};
         if (CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {

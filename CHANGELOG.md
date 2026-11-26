@@ -1,0 +1,24 @@
+## 1.4.0
+- **Easier macros**: pick what you want (Auto-clicker, Spam a key, Key combo or Record your own) and set it up in three numbered steps
+- **Skip dialogues**: a ready-made auto-clicker for games without a skip button. Press **F8** to start and stop it, or choose your own key
+- **Start / stop keys**: give any macro a keyboard key that works in every app and game
+- Repeating macros stop by themselves if you switch to another window, so they never click in the wrong place
+- Plume opens by itself after an update and shows this list
+
+## 1.3.1
+- Tells the **SUPERLIGHT** and **SUPERLIGHT 2** (and 2 DEX / 2c) apart by their product ID and shows the model name instead of "PRO X"
+- Recognises more mice by ID: G502 X family, G305 X SUPERLIGHT, G304 X, G309, G705, G703, G903, PRO Wireless
+
+## 1.3.0
+- **Updates from GitHub**: an Update button in Settings and the tray menu, plus automatic updates while you're not in a game
+- Every download is checked against the release's checksums before it's installed
+
+## 1.2.0
+- Battery % in the tray icon, colored by level, for light and dark taskbars
+
+## 1.1.0
+- Works with any Logitech mouse, and each mouse keeps its own settings (SUPERLIGHT 2: up to 32,000 DPI and 8000 Hz)
+- The DPI page follows the game you're playing
+
+## 1.0.0
+- First version: DPI stages, polling rate, button remapping, macros, automatic game profiles, start with Windows
