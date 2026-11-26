@@ -1,0 +1,29 @@
+#!/bin/sh
+# Cross-compiles Plume.exe (single static exe) with MinGW-w64
+set -e
+cd "$(dirname "$0")"
+# Dear ImGui is downloaded on the first build
+[ -d third_party/imgui ] || git clone -q --depth 1 --branch v1.91.9 https://github.com/ocornut/imgui.git third_party/imgui
+CXX=${CXX:-x86_64-w64-mingw32-g++-posix}
+mkdir -p build/obj
+IM=third_party/imgui
+FLAGS="-std=c++17 -O2 -DNDEBUG -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 \
+ -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEBUG_TOOLS \
+ -I$IM -I$IM/backends -ffunction-sections -fdata-sections -Wall -Wno-unused-function -Wno-missing-field-initializers"
+SRCS="src/main.cpp src/app.cpp src/config.cpp src/hidpp.cpp src/device.cpp src/actions.cpp src/hooks.cpp src/ui.cpp src/trayicon.cpp \
+ $IM/imgui.cpp $IM/imgui_draw.cpp $IM/imgui_tables.cpp $IM/imgui_widgets.cpp $IM/imgui_demo.cpp \
+ $IM/backends/imgui_impl_win32.cpp $IM/backends/imgui_impl_dx11.cpp $IM/misc/cpp/imgui_stdlib.cpp"
+OBJS=""
+for f in $SRCS; do
+  o=build/obj/$(echo $f | tr '/' '_').o
+  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ src/app.h -nt "$o" ] || [ src/config.h -nt "$o" ]; then
+    echo "  CXX $f"
+    $CXX $FLAGS -c "$f" -o "$o" &
+  fi
+  OBJS="$OBJS $o"
+done
+wait
+x86_64-w64-mingw32-windres -I res res/plume.rc -O coff -o build/obj/res.o
+$CXX -o build/Plume.exe $OBJS build/obj/res.o -static -s -mwindows -municode -Wl,--gc-sections \
+  -ld3d11 -ld3dcompiler_47 -ldxgi -ldwmapi -lhid -lsetupapi -lwinmm -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -limm32
+ls -la build/Plume.exe

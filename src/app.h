@@ -1,0 +1,94 @@
+// Shared runtime state between the device thread, input hooks, macro engine, tray and UI.
+#pragma once
+#include <windows.h>
+#include <atomic>
+#include <mutex>
+#include <string>
+#include <vector>
+#include "config.h"
+
+#define PLUME_VERSION "1.2.0"
+#define PLUME_VERSION_W L"1.2.0"
+
+struct DeviceStatus {
+    enum State { NotFound, Waiting, Connected } state = NotFound;
+    std::string name;       // e.g. "PRO X SUPERLIGHT"
+    std::string via;        // "LIGHTSPEED receiver" / "USB cable"
+    int battery = -1;       // percent, -1 unknown
+    bool charging = false;
+    int dpiMin = 100, dpiMax = 25600, dpiStep = 50;
+    int currentDpi = 0;
+    int currentHz = 0;
+    std::vector<int> rates{125, 250, 500, 1000};
+    bool hasDpi = false, hasRate = false, hostMode = false, dpiButton = false;
+    std::string features;   // HID++ features used, for the Settings page
+};
+
+namespace app {
+extern Config cfg;
+extern std::recursive_mutex cfgMx;  // guards cfg
+extern DeviceStatus dev;
+extern std::mutex devMx;  // guards dev
+extern std::atomic<int> activeProfileId;
+extern std::atomic<int> currentStage;  // index into active profile's stages
+extern std::atomic<bool> shiftHeld;
+extern std::atomic<bool> manualOverride;  // user picked a profile by hand
+extern std::atomic<uint64_t> hookBind[BTN_HOOK_COUNT];  // packed bindings for middle/back/forward (lock-free for hooks)
+extern std::string mouseKey;  // connected (or last connected) mouse model, guarded by cfgMx
+extern std::atomic<bool> isAdmin;
+extern HWND trayHwnd;
+extern HANDLE showEvent, quitEvent;
+extern std::wstring exePath;
+
+uint64_t packBinding(const Binding& b);
+Binding unpackBinding(uint64_t v);
+
+Profile* profileById(int id);  // call with cfgMx held
+Profile activeProfile();       // copy
+MouseSettings activeSettings();  // active profile's settings for the current mouse (copy)
+MouseModel currentModel();       // capabilities of the current mouse (copy)
+Binding effectiveBinding(int id);  // "Default" replaced by the button's stock action
+void onMouseConnected(const MouseModel& m);
+void publishBindings();
+void setActiveProfile(int id, bool announce);
+void onForegroundExe(const std::string& exeLower);
+std::string foregroundExe();
+void markDirty();        // schedule a save
+void saveNow();
+void osd(const std::wstring& text);  // small on-screen popup
+void refreshTray();
+void applyAutostart();
+void requestQuit();
+}  // namespace app
+
+namespace devmgr {
+enum class Cmd { Apply, SetDpi, StageUp, StageDown, StageCycle, StageSet, ShiftOn, ShiftOff, SetRate, Rescan, Notif, Quit };
+void start();
+void stop();  // undiverts, optionally restores onboard memory
+void post(Cmd c, int arg = 0);
+}  // namespace devmgr
+
+namespace actions {
+void start();
+void stop();
+void buttonEvent(int id, bool down);  // thread-safe, non-blocking
+void stopAllMacros();
+}  // namespace actions
+
+namespace hooks {
+void start();
+void stop();
+void startRecording();
+void stopRecording();
+bool isRecording();
+std::vector<Step> takeRecording();
+std::string exeOfWindow(HWND h);  // lowercase exe file name
+}  // namespace hooks
+
+namespace tray {
+void runThread();  // creates tray icon + OSD, owns a message loop
+}
+
+namespace ui {
+void run();  // blocking: shows the window until it is closed
+}
