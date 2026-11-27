@@ -1,10 +1,11 @@
-# 🪶 Plume · Mouse settings without G HUB
+# 🪶 Plume · Logitech settings without G HUB
 
-A tiny Windows app for Logitech mice: **DPI, polling rate, button remapping, macros and automatic game profiles**.
-One 1.5 MB exe that sits in the tray, uses ~0% CPU, and talks to the mouse directly. No G HUB, no extra drivers.
+A tiny Windows app for Logitech **mice, keyboards and racing wheels**: DPI, polling rate, buttons, macros, lighting,
+G-keys, wheel rotation and automatic game profiles. One 1.8 MB exe that sits in the tray, uses ~0% CPU, and talks to
+the devices directly. No G HUB, no extra drivers.
 
 ```
-Logitech mouse ──HID++──▶ Plume.exe (tray) ──▶ DPI · polling rate · buttons · macros
+mouse / keyboard / wheel ──▶ Plume.exe (tray) ──▶ DPI · buttons · macros · lighting · G-keys · wheel range
       ▲                        │
       └── its own settings ◀───┘   game in focus ──▶ that game's profile ──▶ back to Desktop when you leave
 ```
@@ -27,12 +28,16 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 
 | File | What it does |
 |---|---|
-| `src/hidpp.cpp` | Talks to the mouse over HID++ 2.0 (USB cable, LIGHTSPEED, Bolt or Unifying receiver). |
+| `src/hidpp.cpp` | Talks to devices over HID++ 2.0 (USB cable, LIGHTSPEED, Bolt or Unifying receiver). |
 | `src/device.cpp` | Finds the mouse, reads what it supports (DPI ranges, polling rates, extra buttons), applies settings, battery, reconnects after sleep. |
+| `src/keyboards.cpp` | Keyboards: G-keys, M-keys, MR, F-key mode, report rate, battery. |
+| `src/lighting.cpp` | Lighting effects, per-key colours and brightness for keyboards and RGB mice. |
+| `src/wheels.cpp` | Racing wheels: rotation range, centering spring, force strength, rev lights, buttons, live test. |
+| `src/devicedb.cpp`, `src/art.cpp` | Which picture each device gets, and Plume's own drawings of mice, keyboards and wheels. |
 | `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
 | `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
 | `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
-| `src/ui.cpp` | The window (Dear ImGui + DirectX 11). Only draws when something changes. |
+| `src/ui.cpp`, `src/ui_devices.inc` | The window (Dear ImGui + DirectX 11): your devices, then each device's pages. Only draws when something changes. |
 | `CHANGELOG.md` | Version history, built into the app's *What's new* window. |
 | `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
 | `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), on-screen DPI popup, start with Windows. |
@@ -49,7 +54,10 @@ Close G HUB from its tray icon (or uninstall it). Two apps controlling the same 
 ### 2. Install
 Run `PlumeSetup-x.y.z.exe` from [Releases](../../releases/latest), choose a folder, keep **Start with Windows** ticked, click **Install**.
 
-### 3. Set your DPI
+### 3. Pick a device
+Plume opens on **Your devices**: every Logitech mouse, keyboard and racing wheel it has seen, connected or not. Click one to set it up; its pages show in the sidebar.
+
+### 3b. Set your DPI
 Open Plume → **DPI & Speed**. Up to 5 DPI stages (the DPI button on the mouse cycles them), a sniper DPI, and the polling rate.
 Plume reads the limits from your mouse, so a PRO X SUPERLIGHT 2 shows up to 32,000 DPI and 8000 Hz while a SUPERLIGHT v1 shows 25,600 DPI and 1000 Hz.
 
@@ -78,19 +86,47 @@ When the game is in focus Plume switches to its profile, and the DPI & Speed pag
 | Update automatically | Checks this repo's Releases every 6 hours and installs new versions while you're not in a game | on |
 | Hand control back to the mouse on exit | When Plume closes, the mouse goes back to its onboard profile | on |
 
-## Supported mice
+## Supported devices
 
-Any Logitech mouse that speaks HID++ 2.0 (roughly everything since 2013). Each model keeps **its own** DPI stages, polling rate and button choices, and a new mouse starts from your previous mouse's setup.
+### Mice
+Any Logitech mouse that speaks HID++ 2.0 (roughly everything since 2013). Each model keeps **its own** DPI stages, polling rate and button choices, and a new mouse starts from your previous mouse's setup. Cable-only mice don't show a battery.
 
 | Feature | How Plume does it |
 |---|---|
 | DPI | `0x2201` Adjustable DPI or `0x2202` Extended DPI |
 | Polling rate | `0x8060` (up to 1000 Hz) or `0x8061` (up to 8000 Hz) |
-| DPI button, G-keys, wheel tilt | `0x8110` Mouse Button Spy (G-series) or `0x1B04` Reprogrammable Controls |
+| DPI button, G-keys, wheel tilt | `0x8110` Mouse Button Spy + its remap table (G-series) or `0x1B04` Reprogrammable Controls |
+| Lighting | `0x8070` / `0x8071` effects |
 | Software mode | `0x8100` Onboard Profiles (switched back on exit) |
 | Battery | `0x1000`, `0x1001` or `0x1004` |
 
-Tested in an emulator so far. If something doesn't work with your mouse, please [open an issue](../../issues) with the mouse name (Settings page → Mouse shows the HID++ features it found).
+**G502 family** (G502, HERO, LIGHTSPEED, X, X PLUS): all buttons work: G4 / G5 (back / forward), G6 sniper, G7 / G8, G9, wheel tilt.
+
+### Keyboards
+Logitech G and MX keyboards with HID++ 2.0 (cable, LIGHTSPEED, Bolt or Unifying).
+
+| Feature | How Plume does it |
+|---|---|
+| G-keys, M-keys, MR key | `0x8010`, `0x8020`, `0x8030`: any key, mouse button or macro |
+| Lighting | `0x8070` / `0x8071` effects (fixed colour, breathing, colour cycle, wave...), `0x8081` per-key colours, `0x8040` brightness |
+| F-keys or media keys first | `0x40A0` / `0x40A2` / `0x40A3` |
+| Report rate | `0x8060` |
+| Windows key off in games | Plume's own keyboard hook (works with any keyboard) |
+
+Nothing changes on a keyboard until you pick something in Plume; its own lighting stays until you turn on *Plume controls the lighting*.
+
+### Racing wheels
+| Wheel | What Plume can set |
+|---|---|
+| G29, G923 (PlayStation / PC), G27, G25, Driving Force GT | rotation range, centering spring, rev lights (G27 / G29 / G923); switches a wheel stuck in "Driving Force" compatibility mode to its full mode |
+| G920, G923 (Xbox / PC) | rotation range and force strength (HID++ `0x8123`), once the wheel is in PC mode |
+| PRO Racing Wheel, Driving Force, MOMO | buttons, pedals and the live test |
+
+Every wheel gets a live test (steering, pedals, buttons) and its buttons can press keys or start macros. **Force feedback in games still goes through Logitech's wheel driver** (installed with G HUB); Plume sets the wheel up, it doesn't replace that driver. A G920 / G923 for Xbox starts in Xbox mode; Logitech's driver switches it to PC mode once.
+
+Plume draws its own pictures of each device family; they are not Logitech product photos.
+
+Tested in an emulator so far. If something doesn't work with your device, please [open an issue](../../issues) with its name (Settings page shows the HID++ features it found).
 
 ## Build from source
 
@@ -106,10 +142,15 @@ and push to `main`. GitHub Actions builds both exe files, creates the `vX.Y.Z` t
 
 ## FAQ
 
-**Does it need Logitech drivers?** No. Windows' built-in HID driver is all it needs.<br>
+**Does it need Logitech drivers?** No. Windows' built-in HID driver is all it needs (force feedback *in games* on a racing wheel is the exception: that's Logitech's wheel driver).<br>
 **Will anti-cheat ban me?** Plume doesn't touch games. Some anti-cheats (e.g. Valorant) don't allow macros, so don't use macros there.<br>
 **How do updates work?** Plume asks GitHub for the latest Release, downloads it, checks it against the release's `SHA256SUMS.txt`, then replaces itself (or runs the installer silently if it lives in Program Files). Settings → Updates has the **Update** button; the tray menu has one too.<br>
 **Where are my settings?** `%APPDATA%\Plume\config.json`. Settings → *Open settings folder*.
+
+## Thanks
+
+Protocol details were learned from the open documentation and source of the Linux kernel's `hid-lg4ff` and
+`hid-logitech-hidpp` drivers, Solaar, libratbag and OpenLogi. Plume's code is its own.
 
 ## License
 

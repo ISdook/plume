@@ -30,7 +30,7 @@ enum class Act : uint8_t {
 };
 
 enum Mod : uint8_t { MOD_CTRL_ = 1, MOD_SHIFT_ = 2, MOD_ALT_ = 4, MOD_WIN_ = 8 };
-enum MouseBtn : uint8_t { MBT_LEFT = 0, MBT_RIGHT, MBT_MIDDLE, MBT_BACK, MBT_FORWARD, MBT_WHEEL_UP, MBT_WHEEL_DOWN, MBT_COUNT };
+enum MouseBtn : uint8_t { MBT_LEFT = 0, MBT_RIGHT, MBT_MIDDLE, MBT_BACK, MBT_FORWARD, MBT_WHEEL_UP, MBT_WHEEL_DOWN, MBT_WHEEL_LEFT, MBT_WHEEL_RIGHT, MBT_COUNT };
 
 struct Binding {
     Act act = Act::Default;
@@ -39,6 +39,39 @@ struct Binding {
     uint8_t mouse = 0;
     int macro = -1;
 };
+
+// ----- lighting (mice and keyboards with HID++ 0x8070 / 0x8071 / 0x8081 / 0x8040) -----
+enum LightEffect { FX_OFF = 0, FX_STATIC = 1, FX_PULSE = 2, FX_CYCLE = 3, FX_WAVE = 4, FX_BREATHE = 10, FX_RIPPLE = 11 };
+struct LightZone {
+    int index = 0;
+    int location = 1;          // 1 primary (keys / main), 2 logo, ... (as the device reports it)
+    std::vector<int> effects;  // effect IDs this zone can do (LightEffect values)
+};
+struct LightCaps {
+    int feature = 0;            // 0x8070 or 0x8071 (0 = no lighting effects)
+    std::vector<LightZone> zones;
+    bool perKey = false;        // 0x8081: every key its own colour
+    std::vector<int> keyIds;    // key light ids the device has (0x8081 zone presence)
+    int brightnessMax = 0;      // 0x8040 (0 = not adjustable)
+    int brightnessMin = 0;
+    bool any() const { return feature || perKey || brightnessMax; }
+};
+struct LightSetting {
+    int effect = -1;            // -1 = leave the device's own lighting alone
+    uint32_t color = 0x7C5CFF;  // 0xRRGGBB
+    int periodMs = 3000;        // breathing / cycle / wave speed
+    int intensity = 100;        // %
+};
+struct LightSettings {
+    std::map<int, LightSetting> zones;  // by zone index
+    bool perKeyOn = false;               // paint keys one by one (0x8081)
+    uint32_t perKeyBase = 0xFFFFFF;      // keys that weren't painted
+    std::map<int, uint32_t> keys;        // key light id -> colour
+    int brightness = -1;                 // -1 = leave alone
+    bool touched() const;                // Plume controls something here
+};
+const char* effectName(int fx);
+std::string zoneName(int location);
 
 // ----- what a specific mouse model can do (remembered so it can be edited while unplugged) -----
 struct DpiRange {
@@ -55,6 +88,9 @@ struct MouseModel {
     std::vector<DpiRange> dpi{{100, 25600, 50}};
     std::vector<int> rates{125, 250, 500, 1000};
     std::vector<ExtraButton> buttons;  // buttons besides left/right/middle/back/forward
+    std::string nameBack, nameForward; // e.g. "G4 (back)" on a G502 (empty = "Back (side button)")
+    bool hasBattery = true;            // false: a cable-only mouse (no battery to show)
+    LightCaps light;
     int dpiMin() const;
     int dpiMax() const;
     int snapDpi(int v) const;              // nearest DPI the mouse supports
@@ -63,6 +99,15 @@ struct MouseModel {
     const ExtraButton* button(int id) const;
 };
 MouseModel genericModel();
+// G-series "mouse button spy" (HID++ 0x8110): which button slots Plume handles and the remap table to
+// write (slot -> mouse button number Windows gets, 0 = only Plume sees it). mapping = the mouse's table.
+struct SpyPlan {
+    std::vector<uint8_t> table;
+    std::vector<ExtraButton> buttons;
+    std::vector<std::pair<int, int>> slots;  // (slot, button id)
+    std::string nameBack, nameForward;
+};
+SpyPlan planSpy(const std::string& modelKey, const std::vector<uint8_t>& mapping);
 // Friendly model name from the product IDs the mouse reports (wireless WPID / USB PID),
 // falling back to the name the mouse gives itself. Superlight models drop the "PRO X" prefix.
 std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& reportedName);
@@ -77,6 +122,51 @@ struct MouseSettings {
     int shiftDpi = 400;
     int pollHz = 1000;
     std::map<int, Binding> bind;  // missing = Default
+    LightSettings light;
+    Binding get(int id) const {
+        auto it = bind.find(id);
+        return it == bind.end() ? Binding{} : it->second;
+    }
+};
+
+// ----- keyboards -----
+enum { KEY_G_BASE = 10000, KEY_M_BASE = 10100, KEY_MR = 10200, WHEEL_BTN_BASE = 20000, WHEEL_BTN_END = 20128 };
+struct KeyboardModel {
+    std::string key;            // shown name, e.g. "G915 TKL"
+    std::string family;         // picture: "full", "tkl", "compact", "slim" (MX), "g910"
+    int gkeys = 0, mkeys = 0;   // G1..Gn, M1..Mn keys
+    bool mr = false;            // macro record key
+    bool fnInvert = false;      // F-keys can be swapped with media keys
+    bool hasBattery = false;
+    std::vector<int> rates;     // polling rates (empty = fixed)
+    LightCaps light;
+};
+struct KeyboardSettings {
+    std::map<int, Binding> bind;  // KEY_G_BASE + n (G1 = n 1), KEY_M_BASE + n, KEY_MR
+    bool winLock = false;         // Windows key does nothing while this profile is active (games)
+    int fnInvert = -1;            // -1 leave, 1 F1-F12 first, 0 media keys first
+    int pollHz = 0;               // 0 = leave
+    LightSettings light;
+    Binding get(int id) const {
+        auto it = bind.find(id);
+        return it == bind.end() ? Binding{} : it->second;
+    }
+};
+
+// ----- racing wheels -----
+struct WheelModel {
+    std::string key;           // "G29", "G923 (Xbox / PC)"
+    std::string family;        // picture: "g29", "g920", "g27", "g25", "dfgt", "momo", "pro", "df"
+    int minRange = 40, maxRange = 900;
+    bool range = false, autocenter = false, leds = false, gain = false;
+    int buttons = 0, axes = 0; // as Windows reports them
+};
+struct WheelSettings {
+    int range = 900;            // degrees lock to lock
+    int autocenter = -1;        // -1 leave, 0 off .. 100 % centering spring
+    int gain = 100;             // overall force feedback strength %
+    int leds = 0;               // rev LEDs: 0 off, 1 follow the steering, 2 all on
+    std::map<int, Binding> bind;  // WHEEL_BTN_BASE + button index (0 based)
     Binding get(int id) const {
         auto it = bind.find(id);
         return it == bind.end() ? Binding{} : it->second;
@@ -88,6 +178,8 @@ struct Profile {
     std::string name;
     std::vector<std::string> exes;  // lowercase exe file names, e.g. "valorant-win64-shipping.exe"
     std::map<std::string, MouseSettings> mice;  // by MouseModel::key ("" = template for unknown mice)
+    std::map<std::string, KeyboardSettings> keyboards;  // by KeyboardModel::key
+    std::map<std::string, WheelSettings> wheels;        // by WheelModel::key
 };
 
 enum class MacroMode : uint8_t { Once = 0, WhileHeld, Toggle };
@@ -135,6 +227,8 @@ struct Config {
     std::vector<Profile> profiles;
     std::vector<Macro> macros;
     std::vector<MouseModel> models;  // every mouse seen so far
+    std::vector<KeyboardModel> keyboards;  // every keyboard seen so far
+    std::vector<WheelModel> wheels;        // every racing wheel seen so far
     std::string lastMouse;           // key of the last connected mouse
     bool addedSkipper = false;       // the "Skip dialogues" macro was added once
     std::string lastVersion;         // Plume version that last ran (shows "What's new" after an update)
@@ -144,6 +238,11 @@ struct Config {
     const MouseModel* model(const std::string& key) const;
     // Settings of `p` for mouse `key`, created (adapted from the profile's other mice) if missing.
     MouseSettings& mouseSettings(Profile& p, const std::string& key);
+    const KeyboardModel* keyboard(const std::string& key) const;
+    const WheelModel* wheel(const std::string& key) const;
+    // created from the Desktop profile's settings (or defaults) when missing
+    KeyboardSettings& keyboardSettings(Profile& p, const std::string& key);
+    WheelSettings& wheelSettings(Profile& p, const std::string& key);
 };
 
 Config defaultConfig();
@@ -158,5 +257,6 @@ const char* stepKindName(StepKind k);
 std::string vkName(int vk);
 std::string bindingSummary(const Binding& b, const Config& c);
 std::string buttonName(int id, const MouseModel* m);
+std::string keyName(int id);  // G1 / M2 / MR / "Wheel button 3"
 std::string toUtf8(const std::wstring& w);
 std::wstring toWide(const std::string& s);

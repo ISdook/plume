@@ -13,13 +13,16 @@ IM=third_party/imgui
 FLAGS="-std=c++17 -O2 -DNDEBUG -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINMAX -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 \
  -DIMGUI_IMPL_WIN32_DISABLE_GAMEPAD -DIMGUI_DISABLE_DEMO_WINDOWS -DIMGUI_DISABLE_DEBUG_TOOLS \
  -I$IM -I$IM/backends -Ibuild/gen -ffunction-sections -fdata-sections -Wall -Wno-unused-function -Wno-missing-field-initializers"
-SRCS="src/main.cpp src/app.cpp src/config.cpp src/hidpp.cpp src/device.cpp src/actions.cpp src/hooks.cpp src/ui.cpp src/trayicon.cpp src/trayflyout.cpp src/updater.cpp \
+SRCS="src/main.cpp src/app.cpp src/config.cpp src/devicedb.cpp src/hidpp.cpp src/device.cpp src/lighting.cpp src/keyboards.cpp src/wheels.cpp \
+ src/actions.cpp src/hooks.cpp src/ui.cpp src/art.cpp src/trayicon.cpp src/trayflyout.cpp src/updater.cpp \
  $IM/imgui.cpp $IM/imgui_draw.cpp $IM/imgui_tables.cpp $IM/imgui_widgets.cpp $IM/imgui_demo.cpp \
  $IM/backends/imgui_impl_win32.cpp $IM/backends/imgui_impl_dx11.cpp $IM/misc/cpp/imgui_stdlib.cpp"
 OBJS=""
 for f in $SRCS; do
   o=build/obj/$(echo $f | tr '/' '_').o
-  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ src/app.h -nt "$o" ] || [ src/config.h -nt "$o" ] || [ build/gen/changelog.inc -nt "$o" ]; then
+  newer=0
+  for h in src/*.h src/*.inc build/gen/changelog.inc; do [ "$h" -nt "$o" ] && newer=1; done
+  if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ $newer = 1 ]; then
     echo "  CXX $f"
     $CXX $FLAGS -c "$f" -o "$o" &
   fi

@@ -57,6 +57,9 @@ public:
 
     // Called (from reader threads) for every unsolicited packet (notifications).
     std::function<void(const Packet&)> onNotification;
+    // software ids this transport uses (1..15). Each thread gets its own range, so a reply to another
+    // thread's request on the same receiver is never taken for ours.
+    void setSwRange(uint8_t lo, uint8_t hi) { m_swLo = lo, m_swHi = hi, m_sw = lo; }
     std::atomic<bool> lostDevice{false};
 
 private:
@@ -70,7 +73,14 @@ private:
     std::condition_variable m_cv;
     std::deque<Packet> m_inbox;
     std::mutex m_reqMx;  // one request in flight at a time
-    uint8_t m_sw = 1;
+    uint8_t m_sw = 1, m_swLo = 1, m_swHi = 7;
+    struct Pending {
+        bool active = false;
+        bool done = false;
+        uint8_t idx = 0, feat = 0, fnsw = 0;
+        Packet reply;
+        uint8_t err = 0;
+    } m_pending;  // per transport: the mouse, keyboard and wheel threads each have their own
 };
 
 struct Candidate {
@@ -89,6 +99,9 @@ public:
     uint8_t featureIndex(uint16_t featureId);  // 0 = unsupported (cached)
     bool call(uint16_t feature, uint8_t fn, std::initializer_list<uint8_t> params, Packet* reply = nullptr,
               int timeoutMs = 600);
+    bool callv(uint16_t feature, uint8_t fn, const std::vector<uint8_t>& params, Packet* reply = nullptr,
+               int timeoutMs = 600);
+    Transport* transport() const { return m_t; }
     void forgetFeatures() { m_cache.clear(); }
 private:
     Transport* m_t;

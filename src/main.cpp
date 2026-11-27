@@ -89,6 +89,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     for (int i = 0; i < 100 && !app::trayHwnd; ++i) Sleep(5);
     actions::start();
     devmgr::start();
+    kbd::start();
+    wheels::start();
     hooks::start();
     updater::start();
     // first start of a new version (self-update, installer or manual): open Plume and show "What's new"
@@ -127,6 +129,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     hooks::stop();
     actions::stop();
     devmgr::stop();
+    kbd::stop();
+    wheels::stop();
     app::saveNow();
     if (app::trayHwnd) PostMessageW(app::trayHwnd, WM_APP + 30, 0, 0);
     if (trayThread.joinable()) trayThread.join();

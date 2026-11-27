@@ -58,6 +58,10 @@ Binding unpackBinding(uint64_t v) {
     return b;
 }
 
+std::vector<KeyboardStatus> keyboards;
+std::vector<WheelStatus> wheels;
+std::atomic<bool> winLock{false};
+
 Profile* profileById(int id) {
     for (auto& p : cfg.profiles)
         if (p.id == id) return &p;
@@ -84,11 +88,79 @@ MouseModel currentModel() {
     return m ? *m : genericModel();
 }
 
+KeyboardSettings keyboardSettings(const std::string& key) {
+    std::lock_guard<std::recursive_mutex> lk(cfgMx);
+    Profile* p = profileById(activeProfileId);
+    if (!p) p = &cfg.profiles[0];
+    return cfg.keyboardSettings(*p, key);
+}
+
+WheelSettings wheelSettings(const std::string& key) {
+    std::lock_guard<std::recursive_mutex> lk(cfgMx);
+    Profile* p = profileById(activeProfileId);
+    if (!p) p = &cfg.profiles[0];
+    return cfg.wheelSettings(*p, key);
+}
+
+void onKeyboardConnected(const KeyboardModel& m) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(cfgMx);
+        bool found = false;
+        for (auto& x : cfg.keyboards)
+            if (x.key == m.key) x = m, found = true;
+        if (!found) cfg.keyboards.push_back(m);
+        for (auto& p : cfg.profiles) cfg.keyboardSettings(p, m.key);
+    }
+    publishBindings();
+    markDirty();
+}
+
+void onWheelConnected(const WheelModel& m) {
+    {
+        std::lock_guard<std::recursive_mutex> lk(cfgMx);
+        bool found = false;
+        for (auto& x : cfg.wheels)
+            if (x.key == m.key) {
+                int b = x.buttons, a = x.axes;
+                x = m;
+                if (!x.buttons) x.buttons = b;
+                if (!x.axes) x.axes = a;
+                found = true;
+            }
+        if (!found) cfg.wheels.push_back(m);
+        for (auto& p : cfg.profiles) cfg.wheelSettings(p, m.key);
+    }
+    publishBindings();
+    markDirty();
+}
+
+void applyAllDevices() {
+    devmgr::post(devmgr::Cmd::Apply, 0);
+    kbd::post(0);
+    wheels::post(0);
+}
+
 void publishBindings() {
     MouseSettings s = activeSettings();
     MouseModel m = currentModel();
     std::map<int, Binding> eff;
     for (auto& kv : s.bind) eff[kv.first] = kv.second;
+    {
+        // keyboard G / M / MR keys and wheel buttons of the active profile
+        std::lock_guard<std::recursive_mutex> lk(cfgMx);
+        Profile* p = profileById(activeProfileId);
+        if (!p) p = &cfg.profiles[0];
+        bool lock = false;
+        for (auto& kv : p->keyboards) {
+            for (auto& b : kv.second.bind)
+                if (b.second.act != Act::Default) eff[b.first] = b.second;
+            lock = lock || kv.second.winLock;
+        }
+        for (auto& kv : p->wheels)
+            for (auto& b : kv.second.bind)
+                if (b.second.act != Act::Default) eff[b.first] = b.second;
+        winLock = lock;
+    }
     for (auto& b : m.buttons)  // extra buttons: "Default" means the mouse's stock action
         if (!eff.count(b.id) || eff[b.id].act == Act::Default) eff[b.id] = b.stock;
     for (int i = 0; i < BTN_HOOK_COUNT; ++i) hookBind[i] = packBinding(s.get(i));
@@ -161,7 +233,7 @@ void setActiveProfile(int id, bool announce) {
         actions::stopAllMacros();
     }
     publishBindings();
-    devmgr::post(devmgr::Cmd::Apply, 0);
+    applyAllDevices();
     if (announce && old != id) {
         bool show;
         {
@@ -625,6 +697,8 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             } else if (wp == TIMER_RESCAN) {
                 KillTimer(h, TIMER_RESCAN);
                 devmgr::post(devmgr::Cmd::Rescan);
+                kbd::post(1);
+                wheels::post(1);
             }
             return 0;
         case WM_DEVICECHANGE:

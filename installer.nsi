@@ -5,7 +5,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Plume"
-!define VERSION "1.6.0"
+!define VERSION "1.7.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Plume"
 
 Name "${APPNAME}"
@@ -15,7 +15,7 @@ InstallDirRegKey HKLM "${UNINSTKEY}" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 BrandingText "Plume ${VERSION}"
-VIProductVersion "1.6.0.0"
+VIProductVersion "1.7.0.0"
 VIAddVersionKey "ProductName" "Plume"
 VIAddVersionKey "FileDescription" "Plume Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
@@ -32,7 +32,7 @@ VIAddVersionKey "LegalCopyright" "MIT License"
 !define MUI_COMPONENTSPAGE_NODESC
 
 !define MUI_WELCOMEPAGE_TITLE "Welcome to Plume"
-!define MUI_WELCOMEPAGE_TEXT "Plume is a lightweight app for Logitech mice (PRO X SUPERLIGHT, SUPERLIGHT 2, G-series and more): DPI, polling rate, button remapping, macros and automatic game profiles. Each mouse keeps its own settings.$\r$\n$\r$\nIt talks to the mouse directly, so G HUB isn't needed. Quit G HUB before you start Plume.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "Plume is a lightweight app for Logitech mice, keyboards and racing wheels: DPI, polling rate, buttons, macros, lighting, G-keys, wheel rotation and automatic game profiles. Each device keeps its own settings.$\r$\n$\r$\nIt talks to the devices directly, so G HUB isn't needed. Quit G HUB before you start Plume.$\r$\n$\r$\nClick Next to continue."
 !define MUI_FINISHPAGE_RUN
 !define MUI_FINISHPAGE_RUN_TEXT "Open Plume now"
 !define MUI_FINISHPAGE_RUN_FUNCTION LaunchPlume

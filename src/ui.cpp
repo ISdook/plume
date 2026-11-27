@@ -8,6 +8,7 @@
 #include "backends/imgui_impl_dx11.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include "updater.h"
+#include "art.h"
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <commdlg.h>
@@ -54,6 +55,10 @@ enum : uint32_t {
 #define I_INFO ""
 #define I_SHIELD ""
 #define I_POWER ""
+#define I_HOME "\xEE\xA0\x8F"
+#define I_COLOR "\xEE\x9E\x90"
+#define I_CAR "\xEE\xA0\x84"
+#define I_TEST "\xEE\xA7\x99"
 #define I_CANCEL ""
 
 // ---------------------------------------------------------------- state
@@ -68,8 +73,20 @@ static bool g_rebuildFonts = false, g_running = false;
 static UINT g_resizeW = 0, g_resizeH = 0;
 static ImFont *fBody, *fSemi, *fTitle, *fBig, *fSmall;
 
-enum Page { P_DPI, P_BUTTONS, P_MACROS, P_PROFILES, P_SETTINGS, P_COUNT };
-static int g_page = P_DPI;
+enum Page {
+    P_HOME, P_DPI, P_BUTTONS, P_MLIGHT,       // home, mouse pages
+    P_KKEYS, P_KLIGHT, P_KSET,                 // keyboard pages
+    P_WHEEL, P_WBUTTONS, P_WTEST,              // racing wheel pages
+    P_MACROS, P_PROFILES, P_SETTINGS, P_COUNT  // for every device
+};
+static int g_page = P_HOME;
+static DevKind g_devKind = DevKind::Mouse;  // device opened from the home screen
+static bool g_devPicked = false;
+static std::string g_editKbd, g_editWheel;
+static int g_selKey = KEY_G_BASE + 1, g_selWheelBtn = WHEEL_BTN_BASE;
+static uint32_t g_paint = 0x7C5CFF;
+static std::vector<KeyboardStatus> g_kbStatus;   // copied every frame
+static std::vector<WheelStatus> g_wheelStatus;
 static int g_editId = 1;     // profile being edited
 static int g_selStage = 0;
 static int g_selBtn = BTN_BACK;
@@ -549,7 +566,7 @@ static Macro& createMacro() {
 // ---------------------------------------------------------------- sidebar
 static bool navItem(const char* icon, const char* label, bool selected) {
     ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = 42 * s;
+    float w = ImGui::GetContentRegionAvail().x, h = 38 * s;
     ImGui::PushID(label);
     ImGui::InvisibleButton("##nav", ImVec2(w, h));
     ImGui::PopID();
@@ -591,20 +608,53 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     ImGui::TextUnformatted("Plume");
     ImGui::PopFont();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() - 7 * s);
-    textColored(fSmall, MUTED, "mouse control");
+    textColored(fSmall, MUTED, "device control");
     ImGui::EndGroup();
 
-    ImGui::SetCursorPos(ImVec2(12 * s, 92 * s));
-    ImGui::BeginChild("##nav", ImVec2(sbW - 24 * s, 5 * 62 * s), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
-    const char* icons[P_COUNT] = {I_BOLT, I_MOUSE, I_KEYBOARD, I_GAME, I_GEAR};
-    const char* names[P_COUNT] = {"DPI & Speed", "Buttons", "Macros", "Game profiles", "Settings"};
-    for (int i = 0; i < P_COUNT; ++i) {
-        if (navItem(icons[i], names[i], g_page == i)) {
-            g_page = i;
-            g_capture = {};
-        }
-        ImGui::Dummy(ImVec2(0, 1 * s));
+    ImGui::SetCursorPos(ImVec2(12 * s, 86 * s));
+    bool badge;
+    {
+        updater::Status us = updater::status();
+        badge = us.state == updater::State::Available || us.state == updater::State::Downloading || us.state == updater::State::Installing;
     }
+    ImGui::BeginChild("##nav", ImVec2(sbW - 24 * s, height - 86 * s - 170 * s - (badge ? 46 * s : 0)), 0,
+                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+    auto go = [&](int page) {
+        g_page = page;
+        g_capture = {};
+    };
+    if (navItem(I_HOME, "Devices", g_page == P_HOME)) go(P_HOME);
+    if (g_devPicked) {
+        // the device opened from the home screen
+        std::string name = g_devKind == DevKind::Mouse ? (g_editMouse.empty() ? "Mouse" : g_editMouse)
+                         : g_devKind == DevKind::Keyboard ? g_editKbd : g_editWheel;
+        ImGui::Dummy(ImVec2(0, 6 * s));
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 14 * s);
+        textColored(fSmall, DIM, "%s", name.c_str());
+        ImGui::Dummy(ImVec2(0, 1 * s));
+        if (g_devKind == DevKind::Mouse) {
+            if (navItem(I_BOLT, "DPI & Speed", g_page == P_DPI)) go(P_DPI);
+            if (navItem(I_MOUSE, "Buttons", g_page == P_BUTTONS)) go(P_BUTTONS);
+            const MouseModel* mm = app::cfg.model(g_editMouse);
+            if (mm && mm->light.any() && navItem(I_COLOR, "Lighting", g_page == P_MLIGHT)) go(P_MLIGHT);
+        } else if (g_devKind == DevKind::Keyboard) {
+            const KeyboardModel* km = app::cfg.keyboard(g_editKbd);
+            if (navItem(I_KEYBOARD, "Keys", g_page == P_KKEYS)) go(P_KKEYS);
+            if ((!km || km->light.any()) && navItem(I_COLOR, "Lighting", g_page == P_KLIGHT)) go(P_KLIGHT);
+            if (navItem(I_GEAR, "Keyboard settings", g_page == P_KSET)) go(P_KSET);
+        } else {
+            if (navItem(I_CAR, "Wheel", g_page == P_WHEEL)) go(P_WHEEL);
+            if (navItem(I_GAME, "Buttons", g_page == P_WBUTTONS)) go(P_WBUTTONS);
+            if (navItem(I_TEST, "Test", g_page == P_WTEST)) go(P_WTEST);
+        }
+    }
+    ImGui::Dummy(ImVec2(0, 6 * s));
+    ImVec2 lp = ImGui::GetCursorScreenPos();
+    DL()->AddLine(lp + ImVec2(14 * s, 0), lp + ImVec2(sbW - 50 * s, 0), C(0x23283A), 1 * s);
+    ImGui::Dummy(ImVec2(0, 6 * s));
+    if (navItem(I_RECORD, "Macros", g_page == P_MACROS)) go(P_MACROS);
+    if (navItem(I_GAME, "Game profiles", g_page == P_PROFILES)) go(P_PROFILES);
+    if (navItem(I_GEAR, "Settings", g_page == P_SETTINGS)) go(P_SETTINGS);
     ImGui::EndChild();
 
     // "update available" badge
@@ -634,6 +684,44 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     float w = sbW - 24 * s;
     DL()->AddRectFilled(p, p + ImVec2(w, ch), C(CARD), 14 * s);
     ImVec2 q = p + ImVec2(16 * s, 16 * s);
+    bool kbPage = g_devPicked && g_devKind == DevKind::Keyboard && g_page >= P_KKEYS && g_page <= P_KSET;
+    bool whPage = g_devPicked && g_devKind == DevKind::Wheel && g_page >= P_WHEEL && g_page <= P_WTEST;
+    if (kbPage || whPage) {
+        bool con = false;
+        std::string via, name = kbPage ? g_editKbd : g_editWheel;
+        int batt = -1;
+        bool chg = false, hasB = false;
+        if (kbPage) {
+            for (auto& k : g_kbStatus)
+                if (k.key == g_editKbd) con = k.connected, via = k.via, batt = k.battery, chg = k.charging, hasB = k.hasBattery;
+        } else {
+            for (auto& x : g_wheelStatus)
+                if (x.key == g_editWheel) con = x.connected, via = x.compat ? "compatibility mode" : "USB";
+        }
+        statusDot(q + ImVec2(4 * s, 9 * s), con ? GREEN : DIM, 4 * s);
+        ImGui::PushFont(fSmall);
+        DL()->AddText(q + ImVec2(16 * s, 1 * s), C(MUTED), con ? "Connected" : "Not connected");
+        ImGui::PopFont();
+        ImGui::PushFont(fSemi);
+        DL()->PushClipRect(q, q + ImVec2(w - 32 * s, 200 * s), true);
+        DL()->AddText(q + ImVec2(0, 24 * s), C(con ? TEXT : MUTED), name.c_str());
+        DL()->PopClipRect();
+        ImGui::PopFont();
+        ImGui::PushFont(fSmall);
+        if (con) {
+            DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), via.c_str());
+            if (hasB && batt >= 0) {
+                batteryIcon(q + ImVec2(0, 76 * s), 26 * s, 13 * s, batt, chg);
+                char b[64];
+                snprintf(b, sizeof b, "%d%%%s", batt, chg ? "  charging" : "");
+                DL()->AddText(q + ImVec2(36 * s, 74 * s), C(TEXT), b);
+            }
+        } else {
+            DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), kbPage ? "Switch it on or plug it in." : "Plug it in.");
+        }
+        ImGui::PopFont();
+        return;
+    }
     uint32_t dot = d.state == DeviceStatus::Connected ? GREEN : (d.state == DeviceStatus::Waiting ? AMBER : DIM);
     statusDot(q + ImVec2(4 * s, 9 * s), dot, 4 * s);
     const char* status = d.state == DeviceStatus::Connected ? "Connected" : (d.state == DeviceStatus::Waiting ? "Asleep / off" : "Not found");
@@ -649,11 +737,15 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     ImGui::PushFont(fSmall);
     if (d.state == DeviceStatus::Connected) {
         DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), d.via.c_str());
-        batteryIcon(q + ImVec2(0, 76 * s), 26 * s, 13 * s, d.battery, d.charging);
-        char b[64];
-        if (d.battery >= 0) snprintf(b, sizeof b, "%d%%%s", d.battery, d.charging ? "  charging" : "");
-        else snprintf(b, sizeof b, "Battery —");
-        DL()->AddText(q + ImVec2(36 * s, 74 * s), C(TEXT), b);
+        if (d.hasBattery) {
+            batteryIcon(q + ImVec2(0, 76 * s), 26 * s, 13 * s, d.battery, d.charging);
+            char b[64];
+            if (d.battery >= 0) snprintf(b, sizeof b, "%d%%%s", d.battery, d.charging ? "  charging" : "");
+            else snprintf(b, sizeof b, "Battery \xE2\x80\x94");
+            DL()->AddText(q + ImVec2(36 * s, 74 * s), C(TEXT), b);
+        } else {
+            DL()->AddText(q + ImVec2(0, 74 * s), C(MUTED), "Cable mouse");
+        }
         char l[64];
         snprintf(l, sizeof l, "%d DPI  ·  %d Hz", d.currentDpi, d.currentHz ? d.currentHz : 1000);
         DL()->AddText(q + ImVec2(0, 100 * s), C(MUTED), l);
@@ -669,7 +761,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
 }
 
 // ---------------------------------------------------------------- header with profile picker
-static void profileHeader(const char* title, const char* sub) {
+static void profileHeader(const char* title, const char* sub, bool showMouse = true) {
     float avail = ImGui::GetContentRegionAvail().x;
     ImVec2 start = ImGui::GetCursorPos();
     ImGui::PushFont(fTitle);
@@ -683,12 +775,13 @@ static void profileHeader(const char* title, const char* sub) {
         ep = &app::cfg.profiles[0];
     }
     bool isActive = ep->id == app::activeProfileId;
-    float comboW = 200 * s, mouseW = 230 * s, btnW = isActive ? 0 : 110 * s;
+    float comboW = 200 * s, mouseW = showMouse ? 230 * s : 0, btnW = isActive ? 0 : 110 * s;
     float right = start.x + avail;
     float x = right - comboW - (isActive ? 116 * s : btnW + 10 * s) - mouseW - 10 * s;
     ImGui::SetCursorPos(ImVec2(x, start.y + 4 * s));
 
     // which mouse these settings are for
+    if (showMouse) {
     ImGui::SetNextItemWidth(mouseW);
     ImGui::PushFont(fSemi);
     std::string mlabel = std::string(I_MOUSE "  ") + (g_editMouse.empty() ? "Any mouse" : g_editMouse);
@@ -710,6 +803,7 @@ static void profileHeader(const char* title, const char* sub) {
     ImGui::PopFont();
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Mouse whose settings you are editing");
     ImGui::SameLine(0, 10 * s);
+    }
 
     ImGui::SetNextItemWidth(comboW);
     ImGui::PushFont(fSemi);
@@ -967,112 +1061,6 @@ static void pageDpi(const DeviceStatus& d) {
 }
 
 // ---------------------------------------------------------------- page: buttons
-static void mouseDiagram(ImVec2 size, const MouseModel& mm) {
-    bool hasDpi = mm.button(BTN_DPI) != nullptr;
-    ImVec2 o = ImGui::GetCursorScreenPos();
-    ImGui::InvisibleButton("##diagram", size);
-    bool clicked = ImGui::IsItemClicked();
-    ImVec2 mp = ImGui::GetIO().MousePos;
-    ImDrawList* dl = DL();
-
-    float cx = o.x + size.x / 2, cy = o.y + size.y * 0.50f;
-    float a = std::min(size.x * 0.30f, 82 * s), b = std::min(size.y * 0.40f, 160 * s);
-    auto halfW = [&](float y) {
-        float st = std::clamp((y - cy) / b, -1.f, 1.f);
-        float ct = sqrtf(std::max(0.f, 1 - st * st));
-        return a * ct * (1 + 0.10f * st);
-    };
-    // body
-    std::vector<ImVec2> pts;
-    for (int i = 0; i < 120; ++i) {
-        float t = i / 120.f * 6.2831853f;
-        pts.push_back(ImVec2(cx + a * cosf(t) * (1 + 0.10f * sinf(t)), cy + b * sinf(t)));
-    }
-    dl->AddConvexPolyFilled(pts.data(), (int)pts.size(), C(0x1D2133));
-    // soft highlight
-    for (int i = 0; i < 6; ++i)
-        dl->AddCircleFilled(ImVec2(cx - a * 0.15f, cy - b * 0.25f), a * (0.9f - i * 0.12f), C(0xFFFFFF, 3), 40);
-    dl->AddPolyline(pts.data(), (int)pts.size(), C(0x3A4160), ImDrawFlags_Closed, 2 * s);
-
-    float splitY = cy - b * 0.18f;
-    int hover = -1;  // which part is under the mouse
-    // left/right buttons (locked)
-    ImVec2 rel = mp - ImVec2(cx, cy);
-    bool inside = (rel.y / b) * (rel.y / b) + (rel.x / (a * (1 + 0.1f * rel.y / b))) * (rel.x / (a * (1 + 0.1f * rel.y / b))) <= 1;
-    // wheel
-    ImVec2 w0(cx - 8 * s, cy - b * 0.80f), w1(cx + 8 * s, cy - b * 0.52f);
-    // side buttons on the left edge
-    float fy0 = cy - b * 0.40f, fy1 = cy - b * 0.20f, by0 = cy - b * 0.16f, by1 = cy + b * 0.04f;
-    float exF = cx - halfW((fy0 + fy1) / 2), exB = cx - halfW((by0 + by1) / 2);
-    ImVec2 f0(exF - 9 * s, fy0), f1(exF + 7 * s, fy1), b0(exB - 9 * s, by0), b1(exB + 7 * s, by1);
-    ImVec2 dpc(cx, cy + b * 0.42f);
-    float dpr = 17 * s;
-    auto inRect = [&](ImVec2 p0, ImVec2 p1, float pad) {
-        return mp.x >= p0.x - pad && mp.x <= p1.x + pad && mp.y >= p0.y - pad && mp.y <= p1.y + pad;
-    };
-    if (inRect(w0, w1, 6 * s)) hover = BTN_MIDDLE;
-    else if (inRect(f0, f1, 5 * s)) hover = BTN_FORWARD;
-    else if (inRect(b0, b1, 5 * s)) hover = BTN_BACK;
-    else if (hasDpi && ImLengthSqr(mp - dpc) < (dpr + 6 * s) * (dpr + 6 * s)) hover = BTN_DPI;
-    else if (inside && mp.y < splitY) hover = 100;  // left/right click
-    if (!ImGui::IsItemHovered()) hover = -1;
-    if (clicked && hover >= 0 && hover <= BTN_DPI) g_selBtn = hover;
-
-    // left/right areas
-    if (hover == 100) {
-        std::vector<ImVec2> top;
-        for (auto& p : pts)
-            if (p.y < splitY) top.push_back(p);
-        if (top.size() > 2) dl->AddConvexPolyFilled(top.data(), (int)top.size(), C(0xFFFFFF, 10));
-        ImGui::SetTooltip("Left and right click are locked so you never lose control of your mouse.");
-    }
-    float sw = halfW(splitY);
-    dl->AddBezierQuadratic(ImVec2(cx - sw + 3 * s, splitY), ImVec2(cx, splitY + 16 * s), ImVec2(cx + sw - 3 * s, splitY), C(0x3A4160), 1.6f * s);
-    dl->AddLine(ImVec2(cx, cy - b + 2 * s), ImVec2(cx, splitY + 8 * s), C(0x3A4160), 1.6f * s);
-
-    auto partCol = [&](int id) {
-        if (g_selBtn == id) return C(ACCENT);
-        if (hover == id) return C(0x5A6290);
-        return C(0x2E3450);
-    };
-    dl->AddRectFilled(w0, w1, partCol(BTN_MIDDLE), 8 * s);
-    for (int i = 1; i < 5; ++i) {
-        float yy = w0.y + (w1.y - w0.y) * i / 5;
-        dl->AddLine(ImVec2(w0.x + 3 * s, yy), ImVec2(w1.x - 3 * s, yy), C(0x000000, 60), 1 * s);
-    }
-    dl->AddRectFilled(f0, f1, partCol(BTN_FORWARD), 5 * s);
-    dl->AddRectFilled(b0, b1, partCol(BTN_BACK), 5 * s);
-    // DPI button (on the SUPERLIGHT it's underneath): dashed circle
-    if (hasDpi) {
-    uint32_t dc = g_selBtn == BTN_DPI ? ACCENT : (hover == BTN_DPI ? 0x5A6290 : 0x3A4160);
-    for (int i = 0; i < 16; i += 2)
-        dl->PathArcTo(dpc, dpr, i / 16.f * 6.2831853f, (i + 1) / 16.f * 6.2831853f, 6), dl->PathStroke(C(dc), 0, 2 * s);
-    if (g_selBtn == BTN_DPI) dl->AddCircleFilled(dpc, dpr - 3 * s, C(ACCENT, 60), 24);
-    ImGui::PushFont(fSmall);
-    ImVec2 ts = ImGui::CalcTextSize("DPI");
-    dl->AddText(dpc - ts / 2, C(TEXT), "DPI");
-    ImVec2 ts2 = ImGui::CalcTextSize("DPI button");
-    dl->AddText(ImVec2(cx - ts2.x / 2, dpc.y + dpr + 4 * s), C(DIM), "DPI button");
-    ImGui::PopFont();
-    }
-
-    // number badges
-    auto badge = [&](ImVec2 c, int num, int id) {
-        dl->AddCircleFilled(c, 10 * s, C(g_selBtn == id ? ACCENT : 0x2A2F45), 20);
-        char t[4];
-        snprintf(t, sizeof t, "%d", num);
-        ImGui::PushFont(fSmall);
-        ImVec2 tsz = ImGui::CalcTextSize(t);
-        dl->AddText(c - tsz / 2, C(0xFFFFFF), t);
-        ImGui::PopFont();
-    };
-    badge(ImVec2(w1.x + 22 * s, (w0.y + w1.y) / 2), 1, BTN_MIDDLE);
-    badge(ImVec2(f0.x - 20 * s, (f0.y + f1.y) / 2), 3, BTN_FORWARD);
-    badge(ImVec2(b0.x - 20 * s, (b0.y + b1.y) / 2), 2, BTN_BACK);
-    if (hasDpi) badge(ImVec2(dpc.x + dpr + 18 * s, dpc.y), 4, BTN_DPI);
-    if (hover >= 0 && hover <= BTN_DPI) ImGui::SetTooltip("%s", buttonName(hover, &mm).c_str());
-}
-
 static std::string defaultLabel(int btn, const MouseModel& mm) {
     if (btn < BTN_HOOK_COUNT) return "Default (normal click)";
     const ExtraButton* eb = mm.button(btn);
@@ -1176,6 +1164,8 @@ static void bindingEditor(Profile& p, MouseSettings& ms, const MouseModel& mm, i
     }
 }
 
+#include "ui_devices.inc"
+
 static void pageButtons(const DeviceStatus& d) {
     profileHeader("Buttons", "Click a button on the mouse or in the list to change what it does.");
     deviceBanner(d);
@@ -1183,17 +1173,17 @@ static void pageButtons(const DeviceStatus& d) {
     MouseSettings& ms = editSettings(p);
     MouseModel mm = editModel();
     float avail = ImGui::GetContentRegionAvail().x;
-    float leftW = std::min(360 * s, avail * 0.42f);
+    float leftW = std::min(430 * s, avail * 0.46f);
     float h = std::max(470 * s, ImGui::GetContentRegionAvail().y - 4 * s);
+    std::vector<int> order = {BTN_MIDDLE, BTN_BACK, BTN_FORWARD};
+    for (auto& eb : mm.buttons) order.push_back(eb.id);
     beginCard("##diag", ImVec2(leftW, h));
     cardTitle(I_MOUSE, mm.key.empty() ? "Your mouse" : mm.key.c_str());
-    mouseDiagram(ImVec2(leftW - 40 * s, h - 80 * s), mm);
+    mouseArt(ImVec2(leftW - 40 * s, h - 80 * s), mm, order);
     endCard();
     ImGui::SameLine(0, 14 * s);
 
     ImGui::BeginChild("##btnlist", ImVec2(0, h), 0, ImGuiWindowFlags_NoBackground);
-    std::vector<int> order = {BTN_MIDDLE, BTN_BACK, BTN_FORWARD};
-    for (auto& eb : mm.buttons) order.push_back(eb.id);
     if (std::find(order.begin(), order.end(), g_selBtn) == order.end()) g_selBtn = BTN_BACK;
     for (int k = 0; k < (int)order.size(); ++k) {
         int btn = order[k];
@@ -1741,7 +1731,7 @@ static void pageMacros() {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Mouse button");
     ImGui::SameLine(130 * s);
-    if (ImGui::Button(I_MOUSE "  Choose on the Buttons page")) g_page = P_BUTTONS;
+    if (ImGui::Button(I_MOUSE "  Choose on the Buttons page")) g_page = P_BUTTONS, g_devPicked = true, g_devKind = DevKind::Mouse;
 
     // tips for repeating macros in games
     if ((m->kind == MacroKind::Clicker || m->kind == MacroKind::KeySpam) && m->mode != MacroMode::Once) {
@@ -1995,12 +1985,12 @@ static void pageProfiles() {
     if (ImGui::Button(I_BOLT "  Edit DPI")) {
         g_editId = p->id;
         g_selStage = editSettings(*p).defaultStage;
-        g_page = P_DPI;
+        g_page = P_DPI, g_devPicked = true, g_devKind = DevKind::Mouse;
     }
     ImGui::SameLine();
     if (ImGui::Button(I_MOUSE "  Edit buttons")) {
         g_editId = p->id;
-        g_page = P_BUTTONS;
+        g_page = P_BUTTONS, g_devPicked = true, g_devKind = DevKind::Mouse;
     }
     ImGui::SameLine();
     if (p->id != app::activeProfileId) {
@@ -2286,7 +2276,10 @@ static void drawFrame() {
     {
         std::lock_guard<std::mutex> lk(app::devMx);
         d = app::dev;
+        g_kbStatus = app::keyboards;
+        g_wheelStatus = app::wheels;
     }
+    wheels::setTesting(g_page == P_WHEEL || g_page == P_WBUTTONS || g_page == P_WTEST);
     hooks::suspendHotkeys(g_capture.type != 0);  // let Plume capture e.g. F8 while you choose a key
     // Follow what's happening: a game profile turning on, a different mouse, the DPI button
     if (app::activeProfileId != g_lastActive) {
@@ -2328,8 +2321,16 @@ static void drawFrame() {
                       ImGuiWindowFlags_NoBackground);
     ImGui::PushFont(fBody);
     switch (g_page) {
+        case P_HOME: pageHome(d); break;
         case P_DPI: pageDpi(d); break;
         case P_BUTTONS: pageButtons(d); break;
+        case P_MLIGHT: pageMouseLight(d); break;
+        case P_KKEYS: pageKbKeys(); break;
+        case P_KLIGHT: pageKbLight(); break;
+        case P_KSET: pageKbSettings(); break;
+        case P_WHEEL: pageWheel(); break;
+        case P_WBUTTONS: pageWheelButtons(); break;
+        case P_WTEST: pageWheelTest(); break;
         case P_MACROS: pageMacros(); break;
         case P_PROFILES: pageProfiles(); break;
         case P_SETTINGS: pageSettings(d); break;
@@ -2557,6 +2558,9 @@ void run() {
                 g_dirty = false;
                 app::publishBindings();
                 app::markDirty();
+                kbd::post(0);
+                wheels::post(0);
+                if (g_page == P_MLIGHT) devmgr::post(devmgr::Cmd::Apply, 0);
             }
         }
         ImGui::Render();

@@ -95,14 +95,6 @@ static bool openCollection(const std::wstring& path, Collection& c) {
     return true;
 }
 
-struct Pending {
-    bool active = false;
-    bool done = false;
-    uint8_t idx = 0, feat = 0, fnsw = 0;
-    Packet reply;
-    uint8_t err = 0;
-};
-
 bool Transport::open(const std::wstring& shortPath, const std::wstring& longPath, uint16_t pid) {
     close();
     m_pid = pid;
@@ -133,10 +125,7 @@ void Transport::close() {
     m_stop = nullptr;
 }
 
-// --- pending request bookkeeping (one transport at a time in practice) ---
-static Pending g_pending;
-
-static bool matches(const Pending& p, const uint8_t* d, int n, uint8_t* err) {
+template <class P> static bool matches(const P& p, const uint8_t* d, int n, uint8_t* err) {
     if (n < 6) return false;
     if (d[0] != REPORT_SHORT && d[0] != REPORT_LONG) return false;
     if (d[1] != p.idx) return false;
@@ -180,10 +169,10 @@ void Transport::readerLoop(Collection* c) {
         {
             std::lock_guard<std::mutex> lk(m_mx);
             uint8_t err = 0;
-            if (g_pending.active && !g_pending.done && matches(g_pending, pkt.data(), (int)pkt.size(), &err)) {
-                g_pending.reply = pkt;
-                g_pending.err = err;
-                g_pending.done = true;
+            if (m_pending.active && !m_pending.done && matches(m_pending, pkt.data(), (int)pkt.size(), &err)) {
+                m_pending.reply = pkt;
+                m_pending.err = err;
+                m_pending.done = true;
                 consumed = true;
             }
         }
@@ -229,33 +218,33 @@ bool Transport::writeShort(const uint8_t* data7) {
 bool Transport::request(uint8_t devIdx, uint8_t featIdx, uint8_t fn, const uint8_t* params, int nParams,
                         Packet* reply, int timeoutMs, uint8_t* errOut) {
     std::lock_guard<std::mutex> rq(m_reqMx);
-    m_sw = (uint8_t)(m_sw % 15 + 1);  // 1..15, 0 is reserved for notifications
+    m_sw = (uint8_t)(m_sw >= m_swHi || m_sw < m_swLo ? m_swLo : m_sw + 1);  // 0 is reserved for notifications
     uint8_t pkt[20] = {REPORT_LONG, devIdx, featIdx, (uint8_t)((fn << 4) | m_sw)};
     for (int i = 0; i < nParams && i < 16; ++i) pkt[4 + i] = params[i];
     {
         std::lock_guard<std::mutex> lk(m_mx);
-        g_pending = Pending{};
-        g_pending.active = true;
-        g_pending.idx = devIdx;
-        g_pending.feat = featIdx;
-        g_pending.fnsw = pkt[3];
+        m_pending = decltype(m_pending){};
+        m_pending.active = true;
+        m_pending.idx = devIdx;
+        m_pending.feat = featIdx;
+        m_pending.fnsw = pkt[3];
     }
     if (!write(pkt, 20)) {
         std::lock_guard<std::mutex> lk(m_mx);
-        g_pending.active = false;
+        m_pending.active = false;
         if (errOut) *errOut = 0xFF;
         return false;
     }
     std::unique_lock<std::mutex> lk(m_mx);
-    bool got = m_cv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [] { return g_pending.done; });
-    g_pending.active = false;
+    bool got = m_cv.wait_for(lk, std::chrono::milliseconds(timeoutMs), [this] { return m_pending.done; });
+    m_pending.active = false;
     if (!got) {
         if (errOut) *errOut = 0xFF;
         return false;
     }
-    if (errOut) *errOut = g_pending.err;
-    if (g_pending.err) return false;
-    if (reply) *reply = g_pending.reply;
+    if (errOut) *errOut = m_pending.err;
+    if (m_pending.err) return false;
+    if (reply) *reply = m_pending.reply;
     return true;
 }
 
@@ -285,6 +274,12 @@ bool Device::call(uint16_t feature, uint8_t fn, std::initializer_list<uint8_t> p
     if (!fi && feature != F_ROOT) return false;
     std::vector<uint8_t> p(params);
     return m_t->request(m_idx, fi, fn, p.data(), (int)p.size(), reply, timeoutMs);
+}
+
+bool Device::callv(uint16_t feature, uint8_t fn, const std::vector<uint8_t>& params, Packet* reply, int timeoutMs) {
+    uint8_t fi = featureIndex(feature);
+    if (!fi && feature != F_ROOT) return false;
+    return m_t->request(m_idx, fi, fn, params.data(), (int)params.size(), reply, timeoutMs);
 }
 
 }  // namespace hidpp

@@ -69,6 +69,12 @@ void sendMouse(int b, bool down) {
             in.mi.dwFlags = MOUSEEVENTF_WHEEL;
             in.mi.mouseData = (DWORD)(b == MBT_WHEEL_UP ? WHEEL_DELTA : -WHEEL_DELTA);
             break;
+        case MBT_WHEEL_LEFT:
+        case MBT_WHEEL_RIGHT:
+            if (!down) return;
+            in.mi.dwFlags = MOUSEEVENTF_HWHEEL;
+            in.mi.mouseData = (DWORD)(b == MBT_WHEEL_RIGHT ? WHEEL_DELTA : -WHEEL_DELTA);
+            break;
         default: return;
     }
     SendInput(1, &in, sizeof(in));

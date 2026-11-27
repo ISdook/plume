@@ -1,5 +1,7 @@
 // Logic tests (run under Wine): DPI parsing/snapping and per-mouse settings carry-over.
 #include "../src/config.h"
+#include "../src/lighting.h"
+#include "../src/devicedb.h"
 #include <windows.h>
 #include <cstdio>
 #include <cstdlib>
@@ -113,6 +115,104 @@ int main() {
     CHECK(modelNameFor({0x40B8}, "PRO X 2 DEX") == "SUPERLIGHT 2 DEX");
     CHECK(modelNameFor({0x409F}, "G502 X LS") == "G502 X LIGHTSPEED");
     CHECK(modelNameFor({0x1234}, "MX Master 3S") == "MX Master 3S");          // unknown: reported name
+    // G502 X: native slot order G4=4, G6 sniper=5, G5=6 ... -> sniper / G7 / G8 / G9 / tilts go to Plume,
+    // G5 is moved to "forward" (5) so Windows sees it
+    {
+        std::vector<uint8_t> id11 = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
+        SpyPlan g = planSpy("G502 X", id11);
+        CHECK((g.table == std::vector<uint8_t>{1, 2, 3, 4, 0, 5, 0, 0, 0, 0, 0}));
+        CHECK(g.buttons.size() == 6 && g.slots.size() == 6);
+        CHECK(g.slots[0].first == 4 && g.slots[0].second == BTN_SLOT_BASE + 4 && g.buttons[0].stock.act == Act::DpiShift);
+        CHECK(g.nameBack == "G4 (back)" && g.nameForward == "G5 (forward)");
+        bool tilt = false;
+        for (auto& b : g.buttons)
+            if (b.name == "Wheel tilt left" && b.stock.act == Act::Mouse && b.stock.mouse == MBT_WHEEL_LEFT) tilt = true;
+        CHECK(tilt);
+        SpyPlan hero = planSpy("G502 HERO", id11);  // same layout for the whole G502 family
+        CHECK(hero.table == g.table);
+        // PRO / SUPERLIGHT-style mice: one extra button = DPI button, Windows buttons untouched
+        SpyPlan pro = planSpy("PRO", {1, 2, 3, 4, 5, 6});
+        CHECK(pro.buttons.size() == 1 && pro.buttons[0].id == BTN_DPI && (pro.table == std::vector<uint8_t>{1, 2, 3, 4, 5, 0}));
+        SpyPlan sl = planSpy("SUPERLIGHT", {1, 2, 3, 4, 5});
+        CHECK(sl.buttons.empty() && sl.slots.empty());
+    }
+    // lighting parameters
+    {
+        LightSetting ls;
+        ls.color = 0x112233;
+        ls.periodMs = 4000;
+        ls.intensity = 80;
+        auto st = lighting::effectParams(FX_STATIC, ls);
+        CHECK(st.size() == 10 && st[0] == 0x11 && st[1] == 0x22 && st[2] == 0x33 && st[3] == 0);
+        auto br = lighting::effectParams(FX_BREATHE, ls);
+        CHECK(br[0] == 0x11 && br[3] == (4000 >> 8) && br[4] == (4000 & 0xFF) && br[6] == 80);
+        auto cy = lighting::effectParams(FX_CYCLE, ls);
+        CHECK(cy[0] == 0 && cy[5] == (4000 >> 8) && cy[6] == (4000 & 0xFF) && cy[7] == 80);
+        LightSettings L;
+        CHECK(!L.touched());
+        L.zones[0].effect = FX_OFF;
+        CHECK(L.touched());
+    }
+    // keyboards, wheels and lighting survive a save
+    {
+        Config c = defaultConfig();
+        KeyboardModel k;
+        k.key = "G915";
+        k.family = "full";
+        k.gkeys = 5;
+        k.mkeys = 3;
+        k.mr = true;
+        k.light.feature = 0x8071;
+        k.light.zones.push_back({0, 1, {0, 1, 3, 10}});
+        k.light.perKey = true;
+        k.light.keyIds = {1, 2, 3};
+        c.keyboards.push_back(k);
+        WheelModel w;
+        w.key = "G29";
+        w.family = "g29";
+        w.range = w.autocenter = w.leds = true;
+        c.wheels.push_back(w);
+        KeyboardSettings& ks = c.keyboardSettings(c.profiles[0], "G915");
+        ks.winLock = true;
+        Binding kb{Act::Key};
+        kb.vk = 'Q';
+        ks.bind[KEY_G_BASE + 2] = kb;
+        ks.light.zones[0] = {FX_BREATHE, 0xABCDEF, 2500, 60};
+        ks.light.perKeyOn = true;
+        ks.light.keys[23] = 0xFF0000;
+        WheelSettings& ws = c.wheelSettings(c.profiles[0], "G29");
+        ws.range = 540;
+        ws.autocenter = 25;
+        ws.leds = 1;
+        Binding wb{Act::Macro};
+        wb.macro = 2;
+        ws.bind[WHEEL_BTN_BASE + 4] = wb;
+        CHECK(saveConfig(c));
+        Config r;
+        CHECK(loadConfig(r));
+        CHECK(r.keyboards.size() == 1 && r.keyboards[0].gkeys == 5 && r.keyboards[0].light.zones.size() == 1 &&
+              r.keyboards[0].light.zones[0].effects.size() == 4 && r.keyboards[0].light.keyIds.size() == 3);
+        CHECK(r.wheels.size() == 1 && r.wheels[0].leds);
+        auto& rk = r.profiles[0].keyboards["G915"];
+        CHECK(rk.winLock && rk.get(KEY_G_BASE + 2).vk == 'Q' && rk.light.zones[0].effect == FX_BREATHE &&
+              rk.light.zones[0].color == 0xABCDEF && rk.light.zones[0].periodMs == 2500 && rk.light.keys[23] == 0xFF0000);
+        auto& rw = r.profiles[0].wheels["G29"];
+        CHECK(rw.range == 540 && rw.autocenter == 25 && rw.leds == 1 && rw.get(WHEEL_BTN_BASE + 4).macro == 2);
+        // a new game profile starts with Desktop's keyboard settings
+        Profile g;
+        g.id = 7;
+        r.profiles.push_back(g);
+        CHECK(r.keyboardSettings(r.profiles.back(), "G915").winLock);
+        DeleteFileW((dir + L"\\config.json").c_str());
+    }
+    // device database
+    CHECK(wheelInfo(0xC24F) && std::string(wheelInfo(0xC24F)->name) == "G29" && wheelInfo(0xC24F)->proto == WheelProto::Lg4ff);
+    CHECK(wheelInfo(0xC262) && wheelInfo(0xC262)->proto == WheelProto::Hidpp);
+    CHECK(realWheelInCompat(0xC294, 0x1350) == wheelInfo(0xC24F));  // G29 in Driving Force mode
+    CHECK(realWheelInCompat(0xC294, 0x1238) == wheelInfo(0xC29B));  // G27
+    CHECK(realWheelInCompat(0xC294, 0x0000) == nullptr);           // a real Driving Force
+    CHECK(mouseFamily("G502 X PLUS") == "g502" && mouseFamily("SUPERLIGHT 2") == "pro" && mouseFamily("MX Master 3S") == "mxmaster");
+    CHECK(keyboardFamily("G915 TKL") == "tkl" && keyboardFamily("G915") == "full" && keyboardFamily("PRO X 60") == "sixty");
     printf("\n%s (%d failures)\n", fails ? "FAILED" : "ALL PASSED", fails);
     return fails;
 }
