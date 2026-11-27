@@ -74,6 +74,11 @@ static void recordEvent(StepKind k, int value) {
 }
 
 static LRESULT CALLBACK kbProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION && app::winLock && !g_recording) {
+        // game mode: the Windows key does nothing (so it can't throw you out of a game)
+        auto* k = (KBDLLHOOKSTRUCT*)lp;
+        if ((k->vkCode == VK_LWIN || k->vkCode == VK_RWIN) && !(k->flags & LLKHF_INJECTED)) return 1;
+    }
     if (code == HC_ACTION && g_recording) {
         auto* k = (KBDLLHOOKSTRUCT*)lp;
         if (!(k->flags & LLKHF_INJECTED) && k->vkCode < 256) {
@@ -145,12 +150,23 @@ static void inputThread() {
     PeekMessageW(&msg, nullptr, WM_USER, WM_USER, PM_NOREMOVE);  // create the queue
     g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, mouseProc, GetModuleHandleW(nullptr), 0);
     applyHotkeys();  // keys published before this thread existed
-    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
-        if (msg.message == MSG_REC_START) {
-            if (!g_kbHook) g_kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, kbProc, GetModuleHandleW(nullptr), 0);
-        } else if (msg.message == MSG_REC_STOP) {
-            if (g_kbHook) UnhookWindowsHookEx(g_kbHook);
+    // the keyboard hook only exists while it's needed (recording a macro, or the Windows-key lock)
+    auto syncKbHook = [] {
+        bool want = g_recording || app::winLock;
+        if (want && !g_kbHook) g_kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, kbProc, GetModuleHandleW(nullptr), 0);
+        if (!want && g_kbHook) {
+            UnhookWindowsHookEx(g_kbHook);
             g_kbHook = nullptr;
+        }
+    };
+    UINT_PTR lockTimer = SetTimer(nullptr, 0, 500, nullptr);
+    while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
+        if (msg.message == WM_TIMER && msg.wParam == lockTimer) {
+            syncKbHook();
+            continue;
+        }
+        if (msg.message == MSG_REC_START || msg.message == MSG_REC_STOP) {
+            syncKbHook();
         } else if (msg.message == MSG_QUIT) {
             break;
         } else if (msg.message == MSG_HOTKEYS) {
@@ -179,6 +195,7 @@ static void inputThread() {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    KillTimer(nullptr, lockTimer);
     if (g_kbHook) UnhookWindowsHookEx(g_kbHook);
     if (g_mouseHook) UnhookWindowsHookEx(g_mouseHook);
     g_kbHook = g_mouseHook = nullptr;

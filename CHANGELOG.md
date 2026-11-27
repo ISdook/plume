@@ -1,3 +1,12 @@
+## 1.7.0
+- **Your devices**: Plume now opens on a screen with all your Logitech mice, keyboards and racing wheels. Click one to set it up
+- **Pictures** of every kind of mouse, keyboard and wheel, drawn by Plume (the Buttons page shows where each button is)
+- **G502 X / X PLUS / LIGHTSPEED / HERO: every button works now**: G4, G5, G6 (sniper), G7, G8, G9 and wheel tilt. Before, the sniper button acted as Forward and G5 did nothing
+- **Keyboards**: G-keys, M-keys and MR can press keys, mouse buttons or start macros; lighting effects, per-key colours (paint the keys), brightness; F-keys or media keys first; report rate; turn the Windows key off in game profiles
+- **Racing wheels**: rotation range, centering spring, force strength, rev lights, a live test of steering, pedals and buttons, and wheel buttons can press keys or start macros. G29 / G27 / DFGT / G25 stuck in compatibility mode can be switched to their full mode
+- **Mouse lighting** for RGB mice
+- Cable-only mice don't show a battery any more
+
 ## 1.6.0
 - **New tray menu**: dark, rounded and in Plume's colors, with a soft shadow
 - Shows the mouse and its battery at the top, your profiles and DPI stages as one-click buttons, and switches for automatic game profiles and the battery icon

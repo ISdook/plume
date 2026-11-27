@@ -9,6 +9,7 @@
 //                  or 0x1B04 Reprogrammable Controls (other mice)
 #include "app.h"
 #include "hidpp.h"
+#include "lighting.h"
 #include <thread>
 #include <condition_variable>
 #include <deque>
@@ -136,7 +137,8 @@ private:
     bool m_extRate = false;
     uint8_t m_connType = 1;  // 0 wired, 1 wireless (for 0x8061)
     // buttons via mouse button spy
-    bool m_spyOn = false;
+    bool m_spyOn = false, m_spyWritten = false;
+    std::vector<uint8_t> m_spyOrig;  // remap table as the mouse had it
     uint8_t m_fiSpy = 0;
     std::vector<std::pair<int, int>> m_spySlots;  // (slot, button id)
     uint16_t m_spyMask = 0;
@@ -149,6 +151,7 @@ private:
     };
     std::vector<Cid> m_cids;
     std::set<uint16_t> m_cidDown;
+    lighting::State m_light;
     // timers
     ULONGLONG m_nextScan = 0, m_nextFind = 0, m_nextBattery = 0;
     int m_batteryFails = 0;
@@ -288,56 +291,34 @@ void Manager::readButtons(MouseModel& m, DeviceStatus& st) {
     m.buttons.clear();
     m_spySlots.clear();
     m_spyOn = false;
+    m_spyWritten = false;
     m_spyMask = 0;
     m_cids.clear();
     m_cidDown.clear();
 
-    // G-series: mouse button spy reports every button "slot" as a bitmask; slots that don't
-    // send a normal mouse button in software mode (mapping 0) are the extra buttons.
+    // G-series: mouse button spy reports every button "slot" as a bitmask (bit n = slot n, the mouse's
+    // button number n+1). Its remap table (fn 3 read / fn 4 write, RAM only, host mode) says which mouse
+    // button number each slot sends to Windows; 0 = it only goes to Plume. Windows only knows buttons
+    // 1-5, so every extra button is set to 0 and handled here, and side buttons are put on 4 (back) and
+    // 5 (forward). On a G502 X the native order is G4=4, G6 (sniper)=5, G5=6 - so without this the
+    // sniper button acted as "forward" and G5 did nothing.
     m_fiSpy = d.featureIndex(F_MOUSE_BUTTON_SPY);
+    m.nameBack.clear();
+    m.nameForward.clear();
     if (m_fiSpy && d.call(F_MOUSE_BUTTON_SPY, 0, {}, &r) && r.size() > 4) {
         int count = std::min<int>(r[4], 16);
-        std::vector<int> mapping(count, 0);
+        std::vector<uint8_t> mapping(count, 0);
         bool haveMap = d.call(F_MOUSE_BUTTON_SPY, 3, {}, &r) && r.size() >= (size_t)(4 + count);
-        for (int i = 0; i < count; ++i) mapping[i] = haveMap ? r[4 + i] : (i < 5 ? i + 1 : 0);
-        std::vector<int> silent;
-        for (int i = 2; i < count; ++i)
-            if (mapping[i] == 0) silent.push_back(i);
-
-        std::string up = upper(m.key);
-        auto add = [&](int slot, int id, const char* name, Binding stock) {
-            m.buttons.push_back({id, name, stock});
-            m_spySlots.push_back({slot, id});
-        };
-        Binding none{};
-        if (up.find("G502") != std::string::npos && count >= 11) {
-            add(5, BTN_SLOT_BASE + 5, "G6 (DPI shift)", Binding{Act::DpiShift});
-            add(6, BTN_SLOT_BASE + 6, "G7 (DPI down)", Binding{Act::DpiDown});
-            add(7, BTN_SLOT_BASE + 7, "G8 (DPI up)", Binding{Act::DpiUp});
-            add(8, BTN_SLOT_BASE + 8, "G9 (profile)", none);
-            add(9, BTN_SLOT_BASE + 9, "Wheel tilt right", none);
-            add(10, BTN_SLOT_BASE + 10, "Wheel tilt left", none);
-        } else if (up.find("G903") != std::string::npos && count >= 11) {
-            Binding b{Act::Mouse};
-            b.mouse = MBT_BACK;
-            add(5, BTN_SLOT_BASE + 5, "G6 (right side back)", b);
-            b.mouse = MBT_FORWARD;
-            add(6, BTN_SLOT_BASE + 6, "G7 (right side forward)", b);
-            add(7, BTN_SLOT_BASE + 7, "G8 (DPI down)", Binding{Act::DpiDown});
-            add(8, BTN_SLOT_BASE + 8, "G9 (DPI up)", Binding{Act::DpiUp});
-            add(9, BTN_SLOT_BASE + 9, "Wheel tilt left", none);
-            add(10, BTN_SLOT_BASE + 10, "Wheel tilt right", none);
-        } else if (silent.size() == 1) {
-            // PRO / SUPERLIGHT / SUPERLIGHT 2 / G305 ...: the one extra button is the DPI button
-            add(silent[0], BTN_DPI, "DPI button", Binding{Act::DpiCycle});
-        } else {
-            for (int s : silent) {
-                std::string n = "G" + std::to_string(s + 1);
-                m.buttons.push_back({BTN_SLOT_BASE + s, n, none});
-                m_spySlots.push_back({s, BTN_SLOT_BASE + s});
-            }
-        }
+        for (int i = 0; i < count; ++i) mapping[i] = haveMap ? r[4 + i] : (uint8_t)(i + 1);
+        m_spyOrig = mapping;
+        SpyPlan plan = planSpy(m.key, mapping);
+        std::vector<uint8_t> table = plan.table;
+        for (auto& eb : plan.buttons) m.buttons.push_back(eb);
+        m_spySlots = plan.slots;
+        m.nameBack = plan.nameBack;
+        m.nameForward = plan.nameForward;
         if (!m_spySlots.empty()) {
+            if (table != mapping && d.callv(F_MOUSE_BUTTON_SPY, 4, table)) m_spyWritten = true;
             m_spyOn = d.call(F_MOUSE_BUTTON_SPY, 1, {});  // startSpy
             st.features += "0x8110 ";
         }
@@ -423,6 +404,10 @@ void Manager::initDevice() {
     readDpiCaps(m, st);
     readRateCaps(m, st);
     readButtons(m, st);
+    st.hasBattery = d.featureIndex(F_UNIFIED_BATTERY) || d.featureIndex(F_BATTERY_VOLTAGE) || d.featureIndex(F_BATTERY_STATUS);
+    m.hasBattery = st.hasBattery;
+    m.light = lighting::read(d);
+    m_light = lighting::State{};
     m_model = m;
 
     {
@@ -551,6 +536,7 @@ void Manager::applyProfile(bool showOsd) {
     setDpi(dpi, showOsd);
     setRate(s.pollHz);
     applyDiversion();
+    if (m_ready && m_dev && m_model.light.any()) lighting::apply(*m_dev, m_model.light, s.light, m_light);
 }
 
 void Manager::handleNotification(const Packet& p) {
@@ -574,6 +560,7 @@ void Manager::handleNotification(const Packet& p) {
     }
     if (!m_ready || !m_dev || p[1] != m_dev->index()) return;
     // Mouse button spy: big-endian 16-bit mask, bit n = button slot n
+    if ((p[3] & 0x0F) != 0) return;  // a reply to someone's request, not an event
     if (m_spyOn && p[2] == m_fiSpy && (p[3] >> 4) == 0) {
         uint16_t mask = (uint16_t)((p[4] << 8) | p[5]);
         for (auto& sl : m_spySlots) {
@@ -603,6 +590,8 @@ void Manager::closeAll(bool restore) {
         for (auto& c : m_cids)
             if (c.diverted)
                 m_dev->call(F_REPROG_CONTROLS_V4, 3, {(uint8_t)(c.cid >> 8), (uint8_t)c.cid, 0x02, 0, 0, 0}, nullptr, 300);
+        if (m_spyWritten) m_dev->callv(F_MOUSE_BUTTON_SPY, 4, m_spyOrig, nullptr, 300);  // buttons back as they were
+        if (m_light.claimed) lighting::release(*m_dev, m_model.light, m_light);
         if (m_spyOn) m_dev->call(F_MOUSE_BUTTON_SPY, 2, {}, nullptr, 300);  // stopSpy
         if (restore && m_dev->featureIndex(F_ONBOARD_PROFILES)) m_dev->call(F_ONBOARD_PROFILES, 1, {0x01}, nullptr, 300);
     }

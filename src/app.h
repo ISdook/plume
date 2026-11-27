@@ -6,10 +6,11 @@
 #include <string>
 #include <vector>
 #include "config.h"
+#include "devicedb.h"
 
 #ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
-#define PLUME_VERSION "1.6.0"
-#define PLUME_VERSION_W L"1.6.0"
+#define PLUME_VERSION "1.7.0"
+#define PLUME_VERSION_W L"1.7.0"
 #endif
 #define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
 #define PLUME_REPO_W L"ISdook/plume"
@@ -25,7 +26,36 @@ struct DeviceStatus {
     int currentHz = 0;
     std::vector<int> rates{125, 250, 500, 1000};
     bool hasDpi = false, hasRate = false, hostMode = false, dpiButton = false;
+    bool hasBattery = true;  // false on cable-only mice: no battery to show
     std::string features;   // HID++ features used, for the Settings page
+};
+
+struct KeyboardStatus {
+    std::string key;           // model key (settings are kept per model)
+    bool connected = false;
+    std::string via;           // "USB cable" / "wireless receiver"
+    int battery = -1;
+    bool charging = false;
+    bool hasBattery = false;
+    bool lightingOwned = false;  // Plume currently drives the lighting
+    std::string features;
+};
+struct WheelStatus {
+    std::string key;
+    bool connected = false;
+    bool compat = false;       // in compatibility mode: offer to switch to the full mode
+    std::string compatName;    // what it really is
+    bool needsDriver = false;  // e.g. a G920 still in Xbox mode
+    std::string note;          // extra info shown on the wheel page
+};
+// live input from a wheel (for the test page and button bindings)
+struct WheelLive {
+    bool ok = false;
+    int axes[6] = {32767, 32767, 32767, 32767, 32767, 32767};  // 0..65535 (X Y Z R U V)
+    int nAxes = 0;
+    uint32_t buttons = 0;  // bit n = button n+1
+    int nButtons = 0;
+    int pov = -1;          // hat switch, hundredths of a degree (-1 centered)
 };
 
 namespace app {
@@ -44,6 +74,9 @@ extern HWND trayHwnd;
 extern HANDLE showEvent, quitEvent;
 extern std::wstring exePath;
 extern std::atomic<bool> showWhatsNew;  // open the "What's new" window when the UI opens
+extern std::vector<KeyboardStatus> keyboards;  // guarded by devMx
+extern std::vector<WheelStatus> wheels;        // guarded by devMx
+extern std::atomic<bool> winLock;              // block the Windows key (a game profile asks for it)
 
 uint64_t packBinding(const Binding& b);
 Binding unpackBinding(uint64_t v);
@@ -54,6 +87,11 @@ MouseSettings activeSettings();  // active profile's settings for the current mo
 MouseModel currentModel();       // capabilities of the current mouse (copy)
 Binding effectiveBinding(int id);  // "Default" replaced by the button's stock action
 void onMouseConnected(const MouseModel& m);
+void onKeyboardConnected(const KeyboardModel& m);
+void onWheelConnected(const WheelModel& m);
+KeyboardSettings keyboardSettings(const std::string& key);  // active profile (copy)
+WheelSettings wheelSettings(const std::string& key);        // active profile (copy)
+void applyAllDevices();  // settings or profile changed: push them to every device
 void publishBindings();
 void setActiveProfile(int id, bool announce);
 void onForegroundExe(const std::string& exeLower);
@@ -72,6 +110,20 @@ void start();
 void stop();  // undiverts, optionally restores onboard memory
 void post(Cmd c, int arg = 0);
 }  // namespace devmgr
+
+namespace kbd {  // keyboards (HID++): lighting, G / M / MR keys, F-keys, report rate
+void start();
+void stop();
+void post(int cmd);  // 0 apply settings, 1 look for keyboards again
+}
+
+namespace wheels {  // racing wheels: range, centering, LEDs, buttons, live test
+void start();
+void stop();
+void post(int cmd);  // 0 apply settings, 1 look again, 2 switch compat-mode wheels to full mode
+WheelLive live(const std::string& key);
+void setTesting(bool on);  // poll fast while the test page is open
+}
 
 namespace actions {
 void start();

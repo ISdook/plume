@@ -218,6 +218,145 @@ MouseSettings& Config::mouseSettings(Profile& p, const std::string& key) {
     return p.mice[key] = ms;
 }
 
+const KeyboardModel* Config::keyboard(const std::string& key) const {
+    for (auto& k : keyboards)
+        if (k.key == key) return &k;
+    return nullptr;
+}
+const WheelModel* Config::wheel(const std::string& key) const {
+    for (auto& w : wheels)
+        if (w.key == key) return &w;
+    return nullptr;
+}
+KeyboardSettings& Config::keyboardSettings(Profile& p, const std::string& key) {
+    auto it = p.keyboards.find(key);
+    if (it != p.keyboards.end()) return it->second;
+    KeyboardSettings ks;
+    if (!profiles.empty() && &profiles[0] != &p) {  // a new game profile starts like Desktop
+        auto d = profiles[0].keyboards.find(key);
+        if (d != profiles[0].keyboards.end()) ks = d->second;
+    }
+    return p.keyboards[key] = ks;
+}
+WheelSettings& Config::wheelSettings(Profile& p, const std::string& key) {
+    auto it = p.wheels.find(key);
+    if (it != p.wheels.end()) return it->second;
+    WheelSettings ws;
+    if (!profiles.empty() && &profiles[0] != &p) {
+        auto d = profiles[0].wheels.find(key);
+        if (d != profiles[0].wheels.end()) ws = d->second;
+    }
+    if (const WheelModel* w = wheel(key)) ws.range = std::clamp(ws.range, w->minRange, w->maxRange);
+    return p.wheels[key] = ws;
+}
+
+bool LightSettings::touched() const {
+    if (perKeyOn || brightness >= 0) return true;
+    for (auto& kv : zones)
+        if (kv.second.effect >= 0) return true;
+    return false;
+}
+
+const char* effectName(int fx) {
+    switch (fx) {
+        case FX_OFF: return "Off";
+        case FX_STATIC: return "Fixed colour";
+        case FX_PULSE: return "Pulse";
+        case FX_CYCLE: return "Colour cycle";
+        case FX_WAVE: return "Colour wave";
+        case FX_BREATHE: return "Breathing";
+        case FX_RIPPLE: return "Ripple";
+        case 8: return "Startup effect";
+        case 9: return "Demo";
+        default: return "Effect";
+    }
+}
+
+std::string zoneName(int location) {
+    switch (location) {
+        case 1: return "Main lighting";
+        case 2: return "Logo";
+        case 3: return "Left side";
+        case 4: return "Right side";
+        case 5: return "Combined";
+        case 6: return "Primary 1";
+        case 7: return "Primary 2";
+        case 8: return "Primary 3";
+        case 9: return "Primary 4";
+        case 10: return "Primary 5";
+        case 11: return "Primary 6";
+        default: return "Zone " + std::to_string(location);
+    }
+}
+
+std::string keyName(int id) {
+    if (id >= KEY_G_BASE && id < KEY_M_BASE) return "G" + std::to_string(id - KEY_G_BASE);
+    if (id >= KEY_M_BASE && id < KEY_MR) return "M" + std::to_string(id - KEY_M_BASE);
+    if (id == KEY_MR) return "MR (macro record)";
+    if (id >= WHEEL_BTN_BASE && id < WHEEL_BTN_END) return "Button " + std::to_string(id - WHEEL_BTN_BASE + 1);
+    return "Key";
+}
+
+
+SpyPlan planSpy(const std::string& modelKey, const std::vector<uint8_t>& mapping) {
+    SpyPlan out;
+    std::vector<uint8_t> table = mapping;
+    int count = (int)mapping.size();
+    Binding none{};
+    auto extra = [&](int slot, int id, const std::string& name, Binding stock) {
+        if (slot >= count) return;
+        out.buttons.push_back({id, name, stock});
+        out.slots.push_back({slot, id});
+        table[slot] = 0;
+    };
+    auto native = [&](int slot, int number) {
+        if (slot < count) table[slot] = (uint8_t)number;
+    };
+    Binding tiltL{Act::Mouse}, tiltR{Act::Mouse};
+    tiltL.mouse = MBT_WHEEL_LEFT;
+    tiltR.mouse = MBT_WHEEL_RIGHT;
+    std::string up = modelKey;
+    for (auto& ch : up) ch = (char)toupper((unsigned char)ch);
+    if (up.find("G502") != std::string::npos && count >= 11) {
+        // G502 / G502 HERO / LIGHTSPEED / X / X PLUS (measured on a G502 X LIGHTSPEED)
+        native(2, 3);
+        native(3, 4);
+        native(5, 5);
+        out.nameBack = "G4 (back)";
+        out.nameForward = "G5 (forward)";
+        extra(4, BTN_SLOT_BASE + 4, "G6 (sniper)", Binding{Act::DpiShift});
+        extra(6, BTN_SLOT_BASE + 6, "Wheel tilt left", tiltL);
+        extra(7, BTN_SLOT_BASE + 7, "Wheel tilt right", tiltR);
+        extra(8, BTN_SLOT_BASE + 8, "G9 (behind the wheel)", Binding{Act::DpiCycle});
+        extra(9, BTN_SLOT_BASE + 9, "G8 (DPI up)", Binding{Act::DpiUp});
+        extra(10, BTN_SLOT_BASE + 10, "G7 (DPI down)", Binding{Act::DpiDown});
+    } else if (up.find("G903") != std::string::npos && count >= 11) {
+        Binding b{Act::Mouse};
+        b.mouse = MBT_BACK;
+        extra(5, BTN_SLOT_BASE + 5, "G6 (right side back)", b);
+        b.mouse = MBT_FORWARD;
+        extra(6, BTN_SLOT_BASE + 6, "G7 (right side forward)", b);
+        extra(7, BTN_SLOT_BASE + 7, "G8 (DPI down)", Binding{Act::DpiDown});
+        extra(8, BTN_SLOT_BASE + 8, "G9 (DPI up)", Binding{Act::DpiUp});
+        extra(9, BTN_SLOT_BASE + 9, "Wheel tilt left", tiltL);
+        extra(10, BTN_SLOT_BASE + 10, "Wheel tilt right", tiltR);
+    } else {
+        // any other mouse: buttons Windows understands (middle / back / forward) stay as they are,
+        // everything else is an extra button
+        std::vector<int> ex;
+        for (int i = 2; i < count; ++i)
+            if (mapping[i] < 3 || mapping[i] > 5) ex.push_back(i);
+        if (ex.size() == 1) {
+            // PRO / G305 / G703 ...: the one extra button is the DPI button
+            extra(ex[0], BTN_DPI, "DPI button", Binding{Act::DpiCycle});
+        } else {
+            for (int sl : ex) extra(sl, BTN_SLOT_BASE + sl, "Button " + std::to_string(sl + 1), none);
+        }
+    }
+    out.table = table;
+    return out;
+}
+
 Config defaultConfig() {
     Config c;
     Profile d;
@@ -327,15 +466,98 @@ static Binding bindFromJ(const json& j) {
     b.macro = j.value("macro", -1);
     return b;
 }
-static json toJ(const MouseSettings& s) {
+static json bindsToJ(const std::map<int, Binding>& m) {
     json jb = json::array();
-    for (auto& kv : s.bind)
+    for (auto& kv : m)
         if (kv.second.act != Act::Default) {
             json b = toJ(kv.second);
             b["id"] = kv.first;
             jb.push_back(b);
         }
-    return json{{"stages", s.stages}, {"defaultStage", s.defaultStage}, {"shiftDpi", s.shiftDpi}, {"pollHz", s.pollHz}, {"bind", jb}};
+    return jb;
+}
+static void bindsFromJ(const json& jb, std::map<int, Binding>& out) {
+    if (!jb.is_array()) return;
+    for (auto& x : jb) {
+        Binding b = bindFromJ(x);
+        int id = x.value("id", -1);
+        if (id >= 0 && b.act != Act::Default) out[id] = b;
+    }
+}
+static json toJ(const LightCaps& c) {
+    json z = json::array();
+    for (auto& zn : c.zones) z.push_back({{"i", zn.index}, {"loc", zn.location}, {"fx", zn.effects}});
+    return json{{"f", c.feature}, {"zones", z}, {"perKey", c.perKey}, {"keyIds", c.keyIds}, {"bmax", c.brightnessMax}, {"bmin", c.brightnessMin}};
+}
+static LightCaps capsFromJ(const json& j) {
+    LightCaps c;
+    if (!j.is_object()) return c;
+    c.feature = j.value("f", 0);
+    for (auto& z : j.value("zones", json::array())) {
+        LightZone zn;
+        zn.index = z.value("i", 0);
+        zn.location = z.value("loc", 1);
+        zn.effects = z.value("fx", std::vector<int>{});
+        c.zones.push_back(zn);
+    }
+    c.perKey = j.value("perKey", false);
+    c.keyIds = j.value("keyIds", std::vector<int>{});
+    c.brightnessMax = j.value("bmax", 0);
+    c.brightnessMin = j.value("bmin", 0);
+    return c;
+}
+static json toJ(const LightSettings& l) {
+    json z = json::array(), k = json::array();
+    for (auto& kv : l.zones)
+        z.push_back({{"i", kv.first}, {"fx", kv.second.effect}, {"c", kv.second.color}, {"p", kv.second.periodMs}, {"n", kv.second.intensity}});
+    for (auto& kv : l.keys) k.push_back({kv.first, kv.second});
+    return json{{"zones", z}, {"perKeyOn", l.perKeyOn}, {"base", l.perKeyBase}, {"keys", k}, {"bright", l.brightness}};
+}
+static LightSettings lightFromJ(const json& j) {
+    LightSettings l;
+    if (!j.is_object()) return l;
+    for (auto& z : j.value("zones", json::array())) {
+        LightSetting s;
+        s.effect = z.value("fx", -1);
+        s.color = z.value("c", 0x7C5CFFu);
+        s.periodMs = std::clamp(z.value("p", 3000), 500, 20000);
+        s.intensity = std::clamp(z.value("n", 100), 1, 100);
+        l.zones[z.value("i", 0)] = s;
+    }
+    l.perKeyOn = j.value("perKeyOn", false);
+    l.perKeyBase = j.value("base", 0xFFFFFFu);
+    for (auto& k : j.value("keys", json::array()))
+        if (k.is_array() && k.size() == 2) l.keys[k[0].get<int>()] = k[1].get<uint32_t>();
+    l.brightness = j.value("bright", -1);
+    return l;
+}
+static json toJ(const MouseSettings& s) {
+    return json{{"stages", s.stages}, {"defaultStage", s.defaultStage}, {"shiftDpi", s.shiftDpi}, {"pollHz", s.pollHz},
+                {"bind", bindsToJ(s.bind)}, {"light", toJ(s.light)}};
+}
+static json toJ(const KeyboardSettings& s) {
+    return json{{"bind", bindsToJ(s.bind)}, {"winLock", s.winLock}, {"fnInvert", s.fnInvert}, {"pollHz", s.pollHz}, {"light", toJ(s.light)}};
+}
+static KeyboardSettings kbFromJ(const json& j) {
+    KeyboardSettings s;
+    bindsFromJ(j.value("bind", json::array()), s.bind);
+    s.winLock = j.value("winLock", false);
+    s.fnInvert = j.value("fnInvert", -1);
+    s.pollHz = j.value("pollHz", 0);
+    s.light = lightFromJ(j.value("light", json::object()));
+    return s;
+}
+static json toJ(const WheelSettings& s) {
+    return json{{"bind", bindsToJ(s.bind)}, {"range", s.range}, {"autocenter", s.autocenter}, {"gain", s.gain}, {"leds", s.leds}};
+}
+static WheelSettings wheelFromJ(const json& j) {
+    WheelSettings s;
+    bindsFromJ(j.value("bind", json::array()), s.bind);
+    s.range = std::clamp(j.value("range", 900), 40, 2700);
+    s.autocenter = std::clamp(j.value("autocenter", -1), -1, 100);
+    s.gain = std::clamp(j.value("gain", 100), 0, 100);
+    s.leds = std::clamp(j.value("leds", 0), 0, 2);
+    return s;
 }
 static MouseSettings settingsFromJ(const json& j, bool oldFormat) {
     MouseSettings s;
@@ -351,6 +573,7 @@ static MouseSettings settingsFromJ(const json& j, bool oldFormat) {
         int id = oldFormat ? (int)i : jb[i].value("id", -1);  // v1 stored [middle, back, forward, dpi]
         if (id >= 0 && b.act != Act::Default) s.bind[id] = b;
     }
+    s.light = lightFromJ(j.value("light", json::object()));
     return s;
 }
 
@@ -369,15 +592,27 @@ bool saveConfig(const Config& c) {
     for (auto& p : c.profiles) {
         json mice = json::object();
         for (auto& kv : p.mice) mice[kv.first] = toJ(kv.second);
-        j["profiles"].push_back({{"id", p.id}, {"name", p.name}, {"exes", p.exes}, {"mice", mice}});
+        json kbs = json::object(), whs = json::object();
+        for (auto& kv : p.keyboards) kbs[kv.first] = toJ(kv.second);
+        for (auto& kv : p.wheels) whs[kv.first] = toJ(kv.second);
+        j["profiles"].push_back({{"id", p.id}, {"name", p.name}, {"exes", p.exes}, {"mice", mice}, {"keyboards", kbs}, {"wheels", whs}});
     }
     j["models"] = json::array();
     for (auto& m : c.models) {
         json dpi = json::array(), btns = json::array();
         for (auto& r : m.dpi) dpi.push_back({r.from, r.to, r.step});
         for (auto& b : m.buttons) btns.push_back({{"id", b.id}, {"name", b.name}, {"stock", toJ(b.stock)}});
-        j["models"].push_back({{"key", m.key}, {"dpi", dpi}, {"rates", m.rates}, {"buttons", btns}});
+        j["models"].push_back({{"key", m.key}, {"dpi", dpi}, {"rates", m.rates}, {"buttons", btns}, {"nameBack", m.nameBack},
+                               {"nameForward", m.nameForward}, {"battery", m.hasBattery}, {"light", toJ(m.light)}});
     }
+    j["keyboardModels"] = json::array();
+    for (auto& k : c.keyboards)
+        j["keyboardModels"].push_back({{"key", k.key}, {"family", k.family}, {"gkeys", k.gkeys}, {"mkeys", k.mkeys}, {"mr", k.mr},
+                                       {"fnInvert", k.fnInvert}, {"battery", k.hasBattery}, {"rates", k.rates}, {"light", toJ(k.light)}});
+    j["wheelModels"] = json::array();
+    for (auto& w : c.wheels)
+        j["wheelModels"].push_back({{"key", w.key}, {"family", w.family}, {"min", w.minRange}, {"max", w.maxRange}, {"range", w.range},
+                                    {"autocenter", w.autocenter}, {"leds", w.leds}, {"gain", w.gain}, {"buttons", w.buttons}, {"axes", w.axes}});
     j["macros"] = json::array();
     for (auto& m : c.macros) {
         json js = json::array();
@@ -447,6 +682,10 @@ bool loadConfig(Config& c) {
             } else if (jp.contains("stages")) {
                 p.mice[""] = settingsFromJ(jp, true);  // version 1 file: becomes the template for any mouse
             }
+            if (jp.contains("keyboards") && jp["keyboards"].is_object())
+                for (auto& kv : jp["keyboards"].items()) p.keyboards[kv.key()] = kbFromJ(kv.value());
+            if (jp.contains("wheels") && jp["wheels"].is_object())
+                for (auto& kv : jp["wheels"].items()) p.wheels[kv.key()] = wheelFromJ(kv.value());
             n.profiles.push_back(p);
         }
         for (auto& jm : j.value("models", json::array())) {
@@ -459,7 +698,38 @@ bool loadConfig(Config& c) {
             m.rates = jm.value("rates", std::vector<int>{125, 250, 500, 1000});
             for (auto& jb : jm.value("buttons", json::array()))
                 m.buttons.push_back({jb.value("id", 0), jb.value("name", std::string("Button")), bindFromJ(jb.value("stock", json::object()))});
+            m.nameBack = jm.value("nameBack", "");
+            m.nameForward = jm.value("nameForward", "");
+            m.hasBattery = jm.value("battery", true);
+            m.light = capsFromJ(jm.value("light", json::object()));
             if (!m.key.empty()) n.models.push_back(m);
+        }
+        for (auto& jk : j.value("keyboardModels", json::array())) {
+            KeyboardModel k;
+            k.key = jk.value("key", "");
+            k.family = jk.value("family", "full");
+            k.gkeys = std::clamp(jk.value("gkeys", 0), 0, 32);
+            k.mkeys = std::clamp(jk.value("mkeys", 0), 0, 8);
+            k.mr = jk.value("mr", false);
+            k.fnInvert = jk.value("fnInvert", false);
+            k.hasBattery = jk.value("battery", false);
+            k.rates = jk.value("rates", std::vector<int>{});
+            k.light = capsFromJ(jk.value("light", json::object()));
+            if (!k.key.empty()) n.keyboards.push_back(k);
+        }
+        for (auto& jw : j.value("wheelModels", json::array())) {
+            WheelModel w;
+            w.key = jw.value("key", "");
+            w.family = jw.value("family", "g29");
+            w.minRange = jw.value("min", 40);
+            w.maxRange = jw.value("max", 900);
+            w.range = jw.value("range", false);
+            w.autocenter = jw.value("autocenter", false);
+            w.leds = jw.value("leds", false);
+            w.gain = jw.value("gain", false);
+            w.buttons = jw.value("buttons", 0);
+            w.axes = jw.value("axes", 0);
+            if (!w.key.empty()) n.wheels.push_back(w);
         }
         for (auto& jm : j.value("macros", json::array())) {
             Macro m;
@@ -533,7 +803,7 @@ const char* actName(Act a) {
     }
 }
 const char* mouseBtnName(int b) {
-    static const char* n[] = {"Left click", "Right click", "Middle click", "Back", "Forward", "Scroll up", "Scroll down"};
+    static const char* n[] = {"Left click", "Right click", "Middle click", "Back", "Forward", "Scroll up", "Scroll down", "Scroll left", "Scroll right"};
     return (b >= 0 && b < MBT_COUNT) ? n[b] : "?";
 }
 const char* stepKindName(StepKind k) {
@@ -639,8 +909,8 @@ std::string bindingSummary(const Binding& b, const Config& c) {
 std::string buttonName(int id, const MouseModel* m) {
     switch (id) {
         case BTN_MIDDLE: return "Middle click (wheel)";
-        case BTN_BACK: return "Back (side button)";
-        case BTN_FORWARD: return "Forward (side button)";
+        case BTN_BACK: return m && !m->nameBack.empty() ? m->nameBack : "Back (side button)";
+        case BTN_FORWARD: return m && !m->nameForward.empty() ? m->nameForward : "Forward (side button)";
     }
     if (m)
         if (auto* b = m->button(id)) return b->name;
