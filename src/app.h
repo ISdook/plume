@@ -8,8 +8,8 @@
 #include "config.h"
 
 #ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
-#define PLUME_VERSION "1.5.0"
-#define PLUME_VERSION_W L"1.5.0"
+#define PLUME_VERSION "1.6.0"
+#define PLUME_VERSION_W L"1.6.0"
 #endif
 #define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
 #define PLUME_REPO_W L"ISdook/plume"
@@ -103,6 +103,16 @@ bool hotkeyTaken(int macroId);                      // another app already uses 
 
 namespace tray {
 void runThread();  // creates tray icon + OSD, owns a message loop
+// tray menu commands: 1 open, 3 auto-switch, 4 battery icon, 5 update, 6 check, 9 exit,
+// 1000+i profile i, 2000+i DPI stage i. quiet: no on-screen popup (the flyout shows the change itself)
+void command(int cmd, bool quiet = false);
+}
+
+// the dark tray menu (Direct2D), runs on the tray thread
+namespace flyout {
+bool toggle(POINT anchor);  // false if it couldn't be shown (then use the classic menu)
+void refresh();             // state changed: redraw if open
+void close();
 }
 
 namespace ui {
