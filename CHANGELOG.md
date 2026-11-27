@@ -1,3 +1,10 @@
+## 1.6.0
+- **New tray menu**: dark, rounded and in Plume's colors, with a soft shadow
+- Shows the mouse and its battery at the top, your profiles and DPI stages as one-click buttons, and switches for automatic game profiles and the battery icon
+- Pick a profile or DPI and the menu stays open so you can see the change; **Open Plume** and **Exit** at the bottom
+- Update button turns purple when a new version is out, with download progress
+- Works with the keyboard: arrows, Enter and Esc
+
 ## 1.5.0
 - **Skip dialogues (gacha)** is now built in: it can't be deleted by accident (if you deleted it, it's back)
 - Explains what it's for: gacha games with long conversations and no Skip button

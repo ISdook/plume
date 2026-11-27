@@ -1,0 +1,845 @@
+// The tray menu: a dark flyout in Plume's style, drawn with Direct2D into a per-pixel-alpha window
+// (rounded corners and a soft shadow on Windows 10 and 11). Everything runs on the tray thread.
+// The drawing resources only exist while it is open.
+#include "app.h"
+#include "updater.h"
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wincodec.h>
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace flyout {
+using namespace app;
+
+namespace {
+
+// palette (same as the main window)
+enum : uint32_t {
+    BG = 0x13151E, PANEL = 0x1A1D2A, HOVER = 0x242840, PRESS = 0x2E2858, LINE = 0x262A3B, EDGE = 0x2E3348,
+    TEXT = 0xE8EAF2, MUTED = 0x8A91A6, DIM = 0x5C6378, ACCENT = 0x7C5CFF, ACCENT_HI = 0x9479FF, CHIP = 0x1F2333,
+    GREEN = 0x34D399, AMBER = 0xFBBF24, RED = 0xF87171, WHITE = 0xFFFFFF,
+};
+// Segoe Fluent Icons / Segoe MDL2 Assets
+const wchar_t IC_DESKTOP = 0xE7F4, IC_GAME = 0xE7FC, IC_CHECK = 0xE73E, IC_MORE = 0xE712, IC_AUTO = 0xE8AB,
+              IC_BATTERY = 0xE83F, IC_DOWNLOAD = 0xE896, IC_SYNC = 0xE895, IC_OPEN = 0xE8A7, IC_POWER = 0xE7E8,
+              IC_BOLT = 0xE945;
+
+enum Kind { K_NONE, K_HEADER, K_PROFILE, K_MORE, K_STAGE, K_AUTO, K_BATT, K_UPDATE, K_CHECK, K_OPEN, K_EXIT };
+struct Item {
+    Kind kind;
+    int arg;
+    D2D1_RECT_F r;
+};
+
+struct Snap {
+    struct P {
+        int id;
+        std::wstring name;
+    };
+    std::vector<P> profiles;
+    int activeId = 1;
+    std::vector<int> stages;
+    int stage = 0, dpi = 0;
+    bool autoSwitch = true, trayBattery = false;
+    DeviceStatus::State devState = DeviceStatus::NotFound;
+    std::wstring devName, via;
+    int battery = -1;
+    bool charging = false;
+    updater::Status up;
+};
+
+const int MAX_PROFILES = 6;
+const float W = 304, MARGIN = 20;  // panel width and shadow margin (DIPs)
+
+HWND g_wnd = nullptr;
+ID2D1Factory* g_d2d = nullptr;
+IDWriteFactory* g_dw = nullptr;
+IWICImagingFactory* g_wic = nullptr;
+ID2D1DCRenderTarget* g_rt = nullptr;
+ID2D1SolidColorBrush* g_br = nullptr;
+ID2D1Bitmap* g_logo = nullptr;
+std::map<int, IDWriteTextFormat*> g_fmt;  // size*10 + weight flag
+IDWriteInlineObject* g_ellipsis = nullptr;
+std::wstring g_textFont = L"Segoe UI", g_iconFont;
+HDC g_mem = nullptr;
+HBITMAP g_dib = nullptr, g_oldBmp = nullptr;
+int g_dibW = 0, g_dibH = 0;
+
+float s = 1;                // DPI scale
+POINT g_panelPos{};         // top-left of the panel on screen (pixels)
+int g_dir = 1;              // taskbar side the panel slides away from: 0 top, 1 bottom, 2 left, 3 right
+float g_height = 400;       // panel height (DIPs)
+std::vector<Item> g_items;
+int g_hot = -1, g_pressed = -1, g_focus = -1;
+bool g_kbd = false, g_tracking = false;
+float g_appear = 0, g_tAuto = 0, g_tBatt = 0;
+ULONGLONG g_openedAt = 0, g_lastFrame = 0, g_closedAt = 0;
+int g_pendStage = -1;
+ULONGLONG g_pendUntil = 0;
+Snap g_snap;
+
+enum { TIMER_REFRESH = 1, TIMER_ANIM = 2 };
+
+template <class T> void release(T*& p) {
+    if (p) p->Release();
+    p = nullptr;
+}
+
+D2D1_COLOR_F col(uint32_t c, float a = 1) {
+    return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a);
+}
+D2D1_RECT_F rc(float x, float y, float w, float h) { return D2D1::RectF(x * s, y * s, (x + w) * s, (y + h) * s); }
+bool inside(const D2D1_RECT_F& r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
+float ease(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
+
+bool hasFamily(const wchar_t* name) {
+    IDWriteFontCollection* fc = nullptr;
+    if (FAILED(g_dw->GetSystemFontCollection(&fc, FALSE)) || !fc) return false;
+    UINT32 i;
+    BOOL ok = FALSE;
+    fc->FindFamilyName(name, &i, &ok);
+    fc->Release();
+    return ok;
+}
+
+bool initFactories() {
+    if (g_d2d) return true;
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr, (void**)&g_d2d))) return false;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), (IUnknown**)&g_dw))) {
+        release(g_d2d);
+        return false;
+    }
+    CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic));  // optional (logo)
+    if (hasFamily(L"Segoe UI Variable Text")) g_textFont = L"Segoe UI Variable Text";
+    if (hasFamily(L"Segoe Fluent Icons")) g_iconFont = L"Segoe Fluent Icons";
+    else if (hasFamily(L"Segoe MDL2 Assets")) g_iconFont = L"Segoe MDL2 Assets";
+    return true;
+}
+
+// weight: 0 regular, 1 semibold, 2 icon font
+IDWriteTextFormat* fmt(float size, int weight) {
+    int key = (int)std::lround(size * 10) * 4 + weight;
+    auto it = g_fmt.find(key);
+    if (it != g_fmt.end()) return it->second;
+    IDWriteTextFormat* f = nullptr;
+    const wchar_t* fam = weight == 2 ? g_iconFont.c_str() : g_textFont.c_str();
+    g_dw->CreateTextFormat(fam, nullptr, weight == 1 ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                           DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * s, L"en-us", &f);
+    if (f) {
+        f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
+        if (weight != 2) {
+            if (!g_ellipsis) g_dw->CreateEllipsisTrimmingSign(f, &g_ellipsis);
+            DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+            f->SetTrimming(&tr, g_ellipsis);
+        }
+    }
+    g_fmt[key] = f;
+    return f;
+}
+
+void releaseDrawing() {
+    for (auto& kv : g_fmt)
+        if (kv.second) kv.second->Release();
+    g_fmt.clear();
+    release(g_ellipsis);
+    release(g_logo);
+    release(g_br);
+    release(g_rt);
+    if (g_mem) {
+        SelectObject(g_mem, g_oldBmp);
+        DeleteObject(g_dib);
+        DeleteDC(g_mem);
+    }
+    g_mem = nullptr;
+    g_dib = nullptr;
+    g_dibW = g_dibH = 0;
+}
+
+bool ensureTarget() {
+    if (g_rt) return true;
+    D2D1_RENDER_TARGET_PROPERTIES p = D2D1::RenderTargetProperties(
+        D2D1_RENDER_TARGET_TYPE_DEFAULT, D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    if (FAILED(g_d2d->CreateDCRenderTarget(&p, &g_rt))) return false;
+    g_rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);  // ClearType needs an opaque target
+    g_rt->CreateSolidColorBrush(col(WHITE), &g_br);
+    // the app icon for the header
+    if (g_wic) {
+        int px = (int)std::lround(30 * s);
+        HICON ic = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
+        IWICBitmap* wb = nullptr;
+        IWICFormatConverter* cv = nullptr;
+        if (ic && SUCCEEDED(g_wic->CreateBitmapFromHICON(ic, &wb)) && SUCCEEDED(g_wic->CreateFormatConverter(&cv)) &&
+            SUCCEEDED(cv->Initialize(wb, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
+            g_rt->CreateBitmapFromWicBitmap(cv, nullptr, &g_logo);
+        release(cv);
+        release(wb);
+        if (ic) DestroyIcon(ic);
+    }
+    return g_br != nullptr;
+}
+
+bool ensureDib(int w, int h) {
+    if (g_mem && w == g_dibW && h == g_dibH) return true;
+    if (g_mem) {
+        SelectObject(g_mem, g_oldBmp);
+        DeleteObject(g_dib);
+        DeleteDC(g_mem);
+        g_mem = nullptr;
+    }
+    BITMAPINFO bi{};
+    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+    bi.bmiHeader.biWidth = w;
+    bi.bmiHeader.biHeight = -h;
+    bi.bmiHeader.biPlanes = 1;
+    bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr;
+    HDC screen = GetDC(nullptr);
+    g_mem = CreateCompatibleDC(screen);
+    ReleaseDC(nullptr, screen);
+    g_dib = CreateDIBSection(g_mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    if (!g_mem || !g_dib) return false;
+    g_oldBmp = (HBITMAP)SelectObject(g_mem, g_dib);
+    g_dibW = w;
+    g_dibH = h;
+    return true;
+}
+
+Snap takeSnap() {
+    Snap n;
+    {
+        std::lock_guard<std::recursive_mutex> lk(cfgMx);
+        for (auto& p : cfg.profiles) n.profiles.push_back({p.id, toWide(p.name)});
+        n.autoSwitch = cfg.s.autoSwitch;
+        n.trayBattery = cfg.s.trayBattery;
+    }
+    n.activeId = activeProfileId;
+    MouseSettings ms = activeSettings();
+    n.stages = ms.stages;
+    n.stage = currentStage;
+    {
+        std::lock_guard<std::mutex> lk(devMx);
+        n.devState = dev.state;
+        n.devName = toWide(dev.name);
+        n.via = toWide(dev.via);
+        n.battery = dev.battery;
+        n.charging = dev.charging;
+        n.dpi = dev.state == DeviceStatus::Connected ? dev.currentDpi : 0;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (g_pendStage >= 0) {
+        if (now < g_pendUntil && n.stage != g_pendStage) n.stage = g_pendStage;
+        else g_pendStage = -1;
+    }
+    if (n.stage >= 0 && n.stage < (int)n.stages.size() && (g_pendStage >= 0 || !n.dpi)) n.dpi = n.stages[n.stage];
+    n.up = updater::status();
+    return n;
+}
+
+// ---------------------------------------------------------------- drawing helpers
+void fill(const D2D1_RECT_F& r, float rad, uint32_t c, float a = 1) {
+    g_br->SetColor(col(c, a));
+    g_rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br);
+}
+void stroke(const D2D1_RECT_F& r, float rad, uint32_t c, float a = 1, float w = 1) {
+    g_br->SetColor(col(c, a));
+    g_rt->DrawRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br, w * s);
+}
+void text(const std::wstring& t, float size, int weight, const D2D1_RECT_F& r, uint32_t c,
+          DWRITE_TEXT_ALIGNMENT al = DWRITE_TEXT_ALIGNMENT_LEADING, float a = 1) {
+    IDWriteTextFormat* f = fmt(size, weight);
+    if (!f) return;
+    f->SetTextAlignment(al);
+    g_br->SetColor(col(c, a));
+    g_rt->DrawText(t.c_str(), (UINT32)t.size(), f, r, g_br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
+}
+float textWidth(const std::wstring& t, float size, int weight) {
+    IDWriteTextLayout* l = nullptr;
+    IDWriteTextFormat* f = fmt(size, weight);
+    if (!f || FAILED(g_dw->CreateTextLayout(t.c_str(), (UINT32)t.size(), f, 4000, 100, &l)) || !l) return 0;
+    DWRITE_TEXT_METRICS m{};
+    l->GetMetrics(&m);
+    l->Release();
+    return m.widthIncludingTrailingWhitespace / s;
+}
+void icon(wchar_t g, float size, float cx, float cy, uint32_t c, float a = 1) {
+    if (g_iconFont.empty()) return;
+    text(std::wstring(1, g), size, 2, rc(cx - 12, cy - 12, 24, 24), c, DWRITE_TEXT_ALIGNMENT_CENTER, a);
+}
+void line(float x0, float y, float x1) {
+    g_br->SetColor(col(LINE));
+    g_rt->DrawLine(D2D1::Point2F(x0 * s, (y + 0.5f) * s), D2D1::Point2F(x1 * s, (y + 0.5f) * s), g_br, 1 * s);
+}
+void sectionLabel(float y, const wchar_t* left, const std::wstring& right) {
+    text(left, 10.5f, 1, rc(20, y, 150, 20), DIM);
+    if (!right.empty()) text(right, 11.5f, 0, rc(W - 170, y, 150, 20), MUTED, DWRITE_TEXT_ALIGNMENT_TRAILING);
+}
+void toggleSwitch(float x, float y, float t) {  // 36 x 20, t = 0 off .. 1 on
+    D2D1_COLOR_F off = col(0x343A50), on = col(ACCENT);
+    D2D1_COLOR_F m{off.r + (on.r - off.r) * t, off.g + (on.g - off.g) * t, off.b + (on.b - off.b) * t, 1};
+    g_br->SetColor(m);
+    g_rt->FillRoundedRectangle(D2D1::RoundedRect(rc(x, y, 36, 20), 10 * s, 10 * s), g_br);
+    g_br->SetColor(col(WHITE));
+    float cx = x + 10 + t * 16;
+    g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx * s, (y + 10) * s), 7 * s, 7 * s), g_br);
+}
+void battery(float x, float y, int pct, uint32_t c) {  // 20 x 10 body + nub
+    stroke(rc(x, y, 18, 10), 2.5f, c, 0.9f, 1.3f);
+    fill(rc(x + 18.5f, y + 3, 2, 4), 1, c, 0.9f);
+    float w = 14 * std::max(0, std::min(100, pct)) / 100.f;
+    if (w > 0.5f) fill(rc(x + 2, y + 2, w, 6), 1.2f, c);
+}
+
+// ---------------------------------------------------------------- layout + paint (one pass)
+// With draw=false it only computes g_items and the panel height.
+void build(const Snap& n, bool draw) {
+    g_items.clear();
+    auto add = [&](Kind k, int arg, D2D1_RECT_F r) {
+        g_items.push_back({k, arg, r});
+        return (int)g_items.size() - 1;
+    };
+    auto rowBg = [&](int idx, float rad, uint32_t base = 0, float baseA = 0) {
+        if (!draw) return;
+        const Item& it = g_items[idx];
+        bool hot = idx == g_hot, pressed = idx == g_pressed && hot;
+        if (pressed) fill(it.r, rad, PRESS);
+        else if (hot) fill(it.r, rad, HOVER);
+        else if (baseA > 0) fill(it.r, rad, base, baseA);
+        if (g_kbd && idx == g_focus) stroke(it.r, rad, ACCENT_HI, 1, 1.5f);
+    };
+    float y = 8;
+
+    // header: logo, name, mouse, battery
+    {
+        int i = add(K_HEADER, 0, rc(8, y, W - 16, 58));
+        rowBg(i, 10, PANEL, 1);
+        if (draw) {
+            if (g_logo) g_rt->DrawBitmap(g_logo, rc(20, y + 14, 30, 30));
+            else fill(rc(20, y + 14, 30, 30), 8, ACCENT);
+            std::wstring sub;
+            uint32_t subC = MUTED;
+            if (n.devState == DeviceStatus::Connected) {
+                sub = n.devName.empty() ? L"Logitech mouse" : n.devName;
+            } else if (n.devState == DeviceStatus::Waiting) {
+                sub = L"Waiting for the mouse…", subC = AMBER;
+            } else {
+                sub = L"No mouse connected", subC = DIM;
+            }
+            float right = W - 20;
+            if (n.devState == DeviceStatus::Connected && n.battery >= 0) {
+                uint32_t bc = n.charging ? 0x22D3EE : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : GREEN;
+                std::wstring pct = std::to_wstring(n.battery) + L"%";
+                float tw = textWidth(pct, 12, 1);
+                float pw = tw + 42 + (n.charging && !g_iconFont.empty() ? 12 : 0);
+                float px = right - pw, py = y + 17;
+                fill(rc(px, py, pw, 24), 12, bc, 0.14f);
+                battery(px + 10, py + 7, n.battery, bc);
+                float tx = px + 34;
+                if (n.charging && !g_iconFont.empty()) {
+                    icon(IC_BOLT, 10, tx + 4, py + 12, bc);
+                    tx += 12;
+                }
+                text(pct, 12, 1, rc(tx, py, tw + 4, 24), bc);
+                right = px - 8;
+            }
+            text(L"Plume", 15, 1, rc(60, y + 9, right - 60, 22), TEXT);
+            text(sub, 11.5f, 0, rc(60, y + 30, right - 60, 18), subC);
+        }
+        y += 58 + 10;
+    }
+
+    // profiles
+    if (draw) sectionLabel(y, L"PROFILE", n.autoSwitch ? L"switches with your games" : L"");
+    y += 22;
+    int shown = (int)n.profiles.size() > MAX_PROFILES ? MAX_PROFILES - 1 : (int)n.profiles.size();
+    // keep the active profile visible when the list is cut
+    std::vector<int> order;
+    for (int i = 0; i < (int)n.profiles.size(); ++i) order.push_back(i);
+    if (shown < (int)n.profiles.size()) {
+        for (int i = shown; i < (int)n.profiles.size(); ++i)
+            if (n.profiles[i].id == n.activeId) std::swap(order[shown - 1], order[i]);
+    }
+    for (int k = 0; k < shown; ++k) {
+        int pi = order[k];
+        const auto& p = n.profiles[pi];
+        bool act = p.id == n.activeId;
+        int i = add(K_PROFILE, pi, rc(8, y, W - 16, 34));
+        rowBg(i, 8, ACCENT, act ? 0.12f : 0);
+        if (draw) {
+            if (act) fill(rc(8, y + 9, 3, 16), 1.5f, ACCENT);
+            icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 14, 32, y + 17, act ? ACCENT_HI : MUTED);
+            text(p.name, 13, act ? 1 : 0, rc(52, y, W - 52 - 44, 34), act ? TEXT : 0xC9CEDC);
+            if (act) icon(IC_CHECK, 13, W - 30, y + 17, ACCENT_HI);
+        }
+        y += 34 + 2;
+    }
+    if (shown < (int)n.profiles.size()) {
+        int i = add(K_MORE, 0, rc(8, y, W - 16, 34));
+        rowBg(i, 8);
+        if (draw) {
+            icon(IC_MORE, 14, 32, y + 17, MUTED);
+            text(L"All " + std::to_wstring(n.profiles.size()) + L" profiles…", 13, 0, rc(52, y, W - 96, 34), MUTED);
+        }
+        y += 34 + 2;
+    }
+    y += 8;
+
+    // DPI stages
+    if (!n.stages.empty()) {
+        if (draw) sectionLabel(y, L"DPI", n.dpi ? std::to_wstring(n.dpi) + L" DPI" : L"");
+        y += 24;
+        int cnt = (int)n.stages.size();
+        int perRow = std::min(cnt, 5);
+        float gap = 6, cw = (W - 16 - gap * (perRow - 1)) / perRow;
+        for (int k = 0; k < cnt; ++k) {
+            int r = k / perRow, c = k % perRow;
+            int i = add(K_STAGE, k, rc(8 + c * (cw + gap), y + r * (34 + gap), cw, 34));
+            if (draw) {
+                bool sel = k == n.stage, hot = i == g_hot;
+                const D2D1_RECT_F& rr = g_items[i].r;
+                if (sel) fill(rr, 8, hot ? ACCENT_HI : ACCENT);
+                else fill(rr, 8, i == g_pressed && hot ? PRESS : hot ? HOVER : CHIP);
+                if (g_kbd && i == g_focus) stroke(rr, 8, sel ? WHITE : ACCENT_HI, 1, 1.5f);
+                D2D1_RECT_F tr = rr;
+                tr.left /= s, tr.top /= s, tr.right /= s, tr.bottom /= s;
+                text(std::to_wstring(n.stages[k]), 13, sel ? 1 : 0, rc(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top),
+                     sel ? WHITE : 0xC9CEDC, DWRITE_TEXT_ALIGNMENT_CENTER);
+            }
+        }
+        y += ((cnt + perRow - 1) / perRow) * (34 + gap) - gap + 12;
+    }
+
+    if (draw) line(16, y, W - 16);
+    y += 8;
+
+    // switches
+    auto toggleRow = [&](Kind k, wchar_t ic, const wchar_t* label, float t) {
+        int i = add(k, 0, rc(8, y, W - 16, 36));
+        rowBg(i, 8);
+        if (draw) {
+            icon(ic, 14, 32, y + 18, MUTED);
+            text(label, 13, 0, rc(52, y, W - 52 - 64, 36), TEXT);
+            toggleSwitch(W - 20 - 36, y + 8, t);
+        }
+        y += 36 + 2;
+    };
+    toggleRow(K_AUTO, IC_AUTO, L"Automatic game profiles", g_tAuto);
+    toggleRow(K_BATT, IC_BATTERY, L"Battery % in tray icon", g_tBatt);
+    y += 6;
+    if (draw) line(16, y, W - 16);
+    y += 8;
+
+    // updates
+    {
+        using updater::State;
+        const auto& u = n.up;
+        bool busy = u.state == State::Checking || u.state == State::Downloading || u.state == State::Installing;
+        Kind k = u.state == State::Available ? K_UPDATE : busy ? K_NONE : K_CHECK;
+        int i = add(k, 0, rc(8, y, W - 16, 36));
+        if (k != K_NONE) rowBg(i, 8, ACCENT, k == K_UPDATE ? 0.14f : 0);
+        if (draw) {
+            if (u.state == State::Available) {
+                icon(IC_DOWNLOAD, 14, 32, y + 18, ACCENT_HI);
+                text(L"Update to Plume " + toWide(u.latest), 13, 1, rc(52, y, W - 52 - 70, 36), TEXT);
+                fill(rc(W - 20 - 40, y + 9, 40, 18), 9, ACCENT);
+                text(L"New", 10.5f, 1, rc(W - 20 - 40, y + 9, 40, 18), WHITE, DWRITE_TEXT_ALIGNMENT_CENTER);
+            } else if (busy) {
+                icon(u.state == State::Checking ? IC_SYNC : IC_DOWNLOAD, 14, 32, y + 18, MUTED);
+                std::wstring t = u.state == State::Checking ? L"Checking for updates…"
+                                 : u.state == State::Installing ? L"Installing the update…"
+                                                                : L"Downloading the update…";
+                text(t, 13, 0, rc(52, y, W - 52 - 60, 36), MUTED);
+                if (u.state == State::Downloading) {
+                    text(std::to_wstring(u.progress) + L"%", 12, 1, rc(W - 80, y, 60, 36), ACCENT_HI, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    fill(rc(52, y + 30, W - 52 - 20, 3), 1.5f, CHIP);
+                    fill(rc(52, y + 30, (W - 52 - 20) * std::max(0, std::min(100, u.progress)) / 100.f, 3), 1.5f, ACCENT);
+                }
+            } else {
+                icon(IC_SYNC, 14, 32, y + 18, MUTED);
+                text(L"Check for updates", 13, 0, rc(52, y, W - 52 - 100, 36), TEXT);
+                if (u.state == State::UpToDate)
+                    text(L"Up to date", 11.5f, 0, rc(W - 120, y, 100, 36), GREEN, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                else if (u.state == State::Error)
+                    text(L"Couldn't check", 11.5f, 0, rc(W - 130, y, 110, 36), RED, DWRITE_TEXT_ALIGNMENT_TRAILING, 0.9f);
+            }
+        }
+        y += 36 + 8;
+    }
+
+    // footer: Open Plume + Exit
+    {
+        float exitW = 92, gap = 6, openW = W - 16 - exitW - gap;
+        int i = add(K_OPEN, 0, rc(8, y, openW, 38));
+        if (draw) {
+            bool hot = i == g_hot;
+            fill(g_items[i].r, 9, i == g_pressed && hot ? 0x6A4BEB : hot ? ACCENT_HI : ACCENT);
+            if (g_kbd && i == g_focus) stroke(g_items[i].r, 9, WHITE, 1, 1.5f);
+            float tw = textWidth(L"Open Plume", 13, 1) + (g_iconFont.empty() ? 0 : 22);
+            float x0 = 8 + (openW - tw) / 2;
+            if (!g_iconFont.empty()) icon(IC_OPEN, 13, x0 + 7, y + 19, WHITE), x0 += 22;
+            text(L"Open Plume", 13, 1, rc(x0, y, openW, 38), WHITE);
+        }
+        int e = add(K_EXIT, 0, rc(8 + openW + gap, y, exitW, 38));
+        if (draw) {
+            bool hot = e == g_hot;
+            fill(g_items[e].r, 9, e == g_pressed && hot ? 0x3A2230 : hot ? 0x2C2030 : CHIP);
+            if (g_kbd && e == g_focus) stroke(g_items[e].r, 9, ACCENT_HI, 1, 1.5f);
+            float tw = textWidth(L"Exit", 13, 0) + (g_iconFont.empty() ? 0 : 22);
+            float x0 = 8 + openW + gap + (exitW - tw) / 2;
+            uint32_t c = hot ? RED : TEXT;
+            if (!g_iconFont.empty()) icon(IC_POWER, 13, x0 + 7, y + 19, c), x0 += 22;
+            text(L"Exit", 13, 0, rc(x0, y, exitW, 38), c);
+        }
+        y += 38 + 8;
+    }
+    g_height = y;
+}
+
+// ---------------------------------------------------------------- window
+POINT framePos() {  // window top-left including the shadow margin and the slide-in offset
+    float off = (1 - ease(g_appear)) * 10 * s;
+    float dx = g_dir == 2 ? -off : g_dir == 3 ? off : 0, dy = g_dir == 0 ? -off : g_dir == 1 ? off : 0;
+    return {g_panelPos.x - (LONG)std::lround(MARGIN * s) + (LONG)dx, g_panelPos.y - (LONG)std::lround(MARGIN * s) + (LONG)dy};
+}
+
+void render() {
+    if (!g_wnd) return;
+    if (!ensureTarget()) return;
+    build(g_snap, false);
+    float m = MARGIN * s;
+    int w = (int)std::ceil(W * s + 2 * m), h = (int)std::ceil(g_height * s + 2 * m);
+    if (!ensureDib(w, h)) return;
+    RECT r{0, 0, w, h};
+    if (FAILED(g_rt->BindDC(g_mem, &r))) return;
+    g_rt->BeginDraw();
+    g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+    // soft shadow: stacked rounded rects fading outwards
+    D2D1_RECT_F panel = D2D1::RectF(m, m, m + W * s, m + g_height * s);
+    for (int i = 10; i >= 1; --i) {
+        float k = i / 10.f, grow = k * (MARGIN - 4) * s;
+        D2D1_RECT_F sr = D2D1::RectF(panel.left - grow, panel.top - grow + 4 * s, panel.right + grow, panel.bottom + grow + 4 * s);
+        g_br->SetColor(D2D1::ColorF(0, 0, 0, 0.035f * (1 - k) + 0.006f));
+        g_rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 14 * s + grow, 14 * s + grow), g_br);
+    }
+    g_br->SetColor(col(BG));
+    g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, 14 * s, 14 * s), g_br);
+    g_br->SetColor(col(EDGE));
+    D2D1_RECT_F edge = D2D1::RectF(panel.left + 0.5f, panel.top + 0.5f, panel.right - 0.5f, panel.bottom - 0.5f);
+    g_rt->DrawRoundedRectangle(D2D1::RoundedRect(edge, 14 * s, 14 * s), g_br, 1);
+    g_rt->SetTransform(D2D1::Matrix3x2F::Translation(m, m));
+    build(g_snap, true);
+    g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    if (g_rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) {
+        releaseDrawing();
+        return;
+    }
+    POINT pos = framePos(), zero{0, 0};
+    SIZE sz{w, h};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, (BYTE)std::lround(255 * ease(g_appear)), AC_SRC_ALPHA};
+    HDC screen = GetDC(nullptr);
+    UpdateLayeredWindow(g_wnd, screen, &pos, &sz, g_mem, &zero, 0, &bf, ULW_ALPHA);
+    ReleaseDC(nullptr, screen);
+}
+
+bool animating() {
+    return g_appear < 1 || std::fabs(g_tAuto - (g_snap.autoSwitch ? 1.f : 0.f)) > 0.001f ||
+           std::fabs(g_tBatt - (g_snap.trayBattery ? 1.f : 0.f)) > 0.001f;
+}
+void startAnim() {
+    g_lastFrame = GetTickCount64();
+    SetTimer(g_wnd, TIMER_ANIM, 10, nullptr);
+}
+void stepAnim() {
+    ULONGLONG now = GetTickCount64();
+    float dt = std::min(0.05f, (now - g_lastFrame) / 1000.f);
+    g_lastFrame = now;
+    auto approach = [&](float& v, float target, float speed) {
+        if (v < target) v = std::min(target, v + dt * speed);
+        else v = std::max(target, v - dt * speed);
+    };
+    approach(g_appear, 1, 1 / 0.16f);
+    approach(g_tAuto, g_snap.autoSwitch ? 1.f : 0.f, 1 / 0.14f);
+    approach(g_tBatt, g_snap.trayBattery ? 1.f : 0.f, 1 / 0.14f);
+    render();
+    if (!animating()) KillTimer(g_wnd, TIMER_ANIM);
+}
+
+void destroy(bool byDeactivate) {
+    if (!g_wnd) return;
+    HWND w = g_wnd;
+    g_wnd = nullptr;
+    if (GetCapture() == w) ReleaseCapture();
+    DestroyWindow(w);
+    releaseDrawing();
+    g_closedAt = byDeactivate ? GetTickCount64() : 0;
+}
+
+void activate(int idx) {
+    if (idx < 0 || idx >= (int)g_items.size()) return;
+    Item it = g_items[idx];
+    switch (it.kind) {
+        case K_HEADER:
+        case K_OPEN:
+        case K_MORE:
+            destroy(false);
+            tray::command(1);
+            return;
+        case K_EXIT:
+            destroy(false);
+            tray::command(9);
+            return;
+        case K_PROFILE: tray::command(1000 + it.arg, true); break;
+        case K_STAGE:
+            g_pendStage = it.arg;
+            g_pendUntil = GetTickCount64() + 1500;
+            tray::command(2000 + it.arg, true);
+            break;
+        case K_AUTO: tray::command(3, true); break;
+        case K_BATT: tray::command(4, true); break;
+        case K_UPDATE: tray::command(5, true); break;
+        case K_CHECK: tray::command(6, true); break;
+        default: return;
+    }
+    g_snap = takeSnap();  // (the updater changes its state on its own thread; the refresh timer picks that up)
+    render();
+    if (animating()) startAnim();
+}
+
+int hitTest(int x, int y) {
+    float px = x - MARGIN * s, py = y - MARGIN * s;
+    for (int i = 0; i < (int)g_items.size(); ++i)
+        if (g_items[i].kind != K_NONE && inside(g_items[i].r, px, py)) return i;
+    return -1;
+}
+bool inPanel(int x, int y) {
+    float px = x - MARGIN * s, py = y - MARGIN * s;
+    return px >= 0 && py >= 0 && px < W * s && py < g_height * s;
+}
+
+void moveFocus(int dir) {
+    std::vector<int> nav;
+    for (int i = 0; i < (int)g_items.size(); ++i)
+        if (g_items[i].kind != K_NONE) nav.push_back(i);
+    if (nav.empty()) return;
+    int pos = -1;
+    for (int i = 0; i < (int)nav.size(); ++i)
+        if (nav[i] == g_focus) pos = i;
+    if (pos < 0) pos = dir > 0 ? 0 : (int)nav.size() - 1;
+    else pos = (pos + dir + (int)nav.size()) % (int)nav.size();
+    g_focus = nav[pos];
+}
+
+LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (h != g_wnd && msg != WM_NCCREATE && msg != WM_CREATE) return DefWindowProcW(h, msg, wp, lp);
+    switch (msg) {
+        case WM_MOUSEMOVE: {
+            if (!g_tracking) {
+                TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, h, 0};
+                TrackMouseEvent(&tme);
+                g_tracking = true;
+            }
+            int hot = hitTest((short)LOWORD(lp), (short)HIWORD(lp));
+            if (hot != g_hot || g_kbd) {
+                g_hot = hot;
+                g_kbd = false;
+                if (hot >= 0) g_focus = hot;
+                render();
+            }
+            return 0;
+        }
+        case WM_MOUSELEAVE:
+            g_tracking = false;
+            if (g_hot != -1) {
+                g_hot = -1;
+                render();
+            }
+            return 0;
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN: {
+            int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
+            if (!inPanel(x, y)) {  // the shadow counts as outside (it can overlap the tray icon: don't reopen)
+                destroy(true);
+                return 0;
+            }
+            g_pressed = hitTest(x, y);
+            SetCapture(h);
+            render();
+            return 0;
+        }
+        case WM_LBUTTONUP:
+        case WM_RBUTTONUP: {
+            if (GetCapture() == h) ReleaseCapture();
+            int hit = hitTest((short)LOWORD(lp), (short)HIWORD(lp));
+            int p = g_pressed;
+            g_pressed = -1;
+            if (p >= 0 && hit == p) activate(p);
+            else render();
+            return 0;
+        }
+        case WM_KEYDOWN:
+            switch (wp) {
+                case VK_ESCAPE: destroy(false); return 0;
+                case VK_DOWN:
+                case VK_TAB:
+                    moveFocus(wp == VK_TAB && (GetKeyState(VK_SHIFT) & 0x8000) ? -1 : 1);
+                    break;
+                case VK_UP: moveFocus(-1); break;
+                case VK_LEFT:
+                case VK_RIGHT: {
+                    int d = wp == VK_RIGHT ? 1 : -1;
+                    if (g_focus >= 0 && g_focus < (int)g_items.size() && g_items[g_focus].kind == K_STAGE) {
+                        int n = g_focus + d;
+                        if (n >= 0 && n < (int)g_items.size() && g_items[n].kind == K_STAGE) g_focus = n;
+                    } else if (g_focus >= 0 && g_items[g_focus].kind == K_OPEN && d > 0) {
+                        g_focus++;
+                    } else if (g_focus >= 0 && g_items[g_focus].kind == K_EXIT && d < 0) {
+                        g_focus--;
+                    }
+                    break;
+                }
+                case VK_RETURN:
+                case VK_SPACE:
+                    if (g_focus >= 0) activate(g_focus);
+                    return 0;
+                default: return 0;
+            }
+            g_kbd = true;
+            g_hot = -1;
+            render();
+            return 0;
+        case WM_TIMER:
+            if (wp == TIMER_ANIM) stepAnim();
+            else if (wp == TIMER_REFRESH) {
+                // lost the foreground without a deactivate message (e.g. Windows refused to give it to us): close
+                if (GetForegroundWindow() != h && GetTickCount64() - g_openedAt > 600) {
+                    destroy(true);
+                    return 0;
+                }
+                g_snap = takeSnap();
+                render();
+                if (animating()) startAnim();
+            }
+            return 0;
+        case WM_ACTIVATE:
+            if (LOWORD(wp) == WA_INACTIVE) destroy(true);
+            return 0;
+        case WM_MOUSEACTIVATE: return MA_ACTIVATE;
+        case WM_SETCURSOR:
+            SetCursor(LoadCursor(nullptr, IDC_ARROW));
+            return TRUE;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+
+UINT monitorDpi(HMONITOR mon) {
+    using Fn = HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*);
+    static Fn fn = [] {
+        HMODULE m = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return m ? (Fn)GetProcAddress(m, "GetDpiForMonitor") : nullptr;
+    }();
+    UINT x = 96, y = 96;
+    if (fn && SUCCEEDED(fn(mon, 0, &x, &y)) && x) return x;
+    HDC dc = GetDC(nullptr);
+    x = GetDeviceCaps(dc, LOGPIXELSX);
+    ReleaseDC(nullptr, dc);
+    return x ? x : 96;
+}
+
+}  // namespace
+
+bool toggle(POINT anchor) {
+    if (g_wnd) {
+        destroy(false);
+        return true;
+    }
+    if (g_closedAt && GetTickCount64() - g_closedAt < 350) {  // a click on the tray icon closed it: keep it closed
+        g_closedAt = 0;
+        return true;
+    }
+    if (!initFactories()) return false;
+    static bool registered = false;
+    HINSTANCE inst = GetModuleHandleW(nullptr);
+    if (!registered) {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = proc;
+        wc.hInstance = inst;
+        wc.lpszClassName = L"PlumeTrayFlyout";
+        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+        if (!RegisterClassW(&wc)) return false;
+        registered = true;
+    }
+    HMONITOR mon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    s = monitorDpi(mon) / 96.f;
+
+    g_hot = g_pressed = g_focus = -1;
+    g_kbd = g_tracking = false;
+    g_appear = 0;
+    g_snap = takeSnap();
+    g_tAuto = g_snap.autoSwitch ? 1.f : 0.f;
+    g_tBatt = g_snap.trayBattery ? 1.f : 0.f;
+    for (auto& kv : g_fmt)
+        if (kv.second) kv.second->Release();
+    g_fmt.clear();
+    release(g_ellipsis);
+    // measure (text sizes need the factories only)
+    g_d2d->ReloadSystemMetrics();
+    build(g_snap, false);
+
+    // place it next to the taskbar, like Windows' own flyouts
+    RECT wk = mi.rcWork, mn = mi.rcMonitor;
+    int pw = (int)std::lround(W * s), ph = (int)std::lround(g_height * s), gap = (int)std::lround(12 * s);
+    int x = anchor.x - pw / 2, y;
+    if (anchor.y >= wk.bottom || (wk.bottom < mn.bottom && anchor.y > wk.bottom - 4)) g_dir = 1;
+    else if (anchor.y < wk.top || (wk.top > mn.top && anchor.y < wk.top + 4)) g_dir = 0;
+    else if (anchor.x < wk.left) g_dir = 2;
+    else if (anchor.x >= wk.right) g_dir = 3;
+    else g_dir = anchor.y > (wk.top + wk.bottom) / 2 ? 1 : 0;  // auto-hide taskbar: open towards the middle
+    if (g_dir == 1) y = std::min((int)anchor.y, (int)wk.bottom) - ph - gap;
+    else if (g_dir == 0) y = std::max((int)anchor.y, (int)wk.top) + gap;
+    else {
+        y = anchor.y - ph + gap * 2;
+        x = g_dir == 2 ? wk.left + gap : wk.right - pw - gap;
+    }
+    x = std::max((int)wk.left + gap, std::min(x, (int)wk.right - pw - gap));
+    y = std::max((int)wk.top + gap, std::min(y, (int)wk.bottom - ph - gap));
+    g_panelPos = {x, y};
+
+    POINT fp = framePos();
+    int m = (int)std::lround(MARGIN * s);
+    g_wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"PlumeTrayFlyout", L"Plume", WS_POPUP, fp.x, fp.y,
+                            pw + 2 * m, ph + 2 * m, trayHwnd, nullptr, inst, nullptr);
+    if (!g_wnd) return false;
+    render();
+    if (!g_rt) {  // Direct2D didn't work here: let the caller show the classic menu
+        HWND w = g_wnd;
+        g_wnd = nullptr;
+        DestroyWindow(w);
+        releaseDrawing();
+        return false;
+    }
+    ShowWindow(g_wnd, SW_SHOW);
+    SetForegroundWindow(g_wnd);
+    SetFocus(g_wnd);
+    g_openedAt = GetTickCount64();
+    SetTimer(g_wnd, TIMER_REFRESH, 500, nullptr);
+    startAnim();
+    return true;
+}
+
+void refresh() {
+    if (!g_wnd) return;
+    g_snap = takeSnap();
+    render();
+    if (animating()) startAnim();
+}
+
+void close() { destroy(false); }
+
+}  // namespace flyout

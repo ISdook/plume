@@ -402,7 +402,64 @@ static void updateTip() {
     Shell_NotifyIconW(NIM_MODIFY, &g_nid);
 }
 
-static void showMenu(HWND h) {
+void command(int cmd, bool quiet) {
+    if (cmd == 1) SetEvent(showEvent);
+    else if (cmd == 9) requestQuit();
+    else if (cmd == 3) {
+        bool on;
+        {
+            std::lock_guard<std::recursive_mutex> lk(cfgMx);
+            on = cfg.s.autoSwitch = !cfg.s.autoSwitch;
+        }
+        markDirty();
+        if (on) onForegroundExe(foregroundExe());
+    } else if (cmd == 5) {
+        updater::installNow();
+        if (!quiet) osd(L"Downloading the update\u2026");
+    } else if (cmd == 6) {
+        updater::checkNow();
+    } else if (cmd == 4) {
+        {
+            std::lock_guard<std::recursive_mutex> lk(cfgMx);
+            cfg.s.trayBattery = !cfg.s.trayBattery;
+        }
+        markDirty();
+        updateTip();
+    } else if (cmd >= 1000 && cmd < 2000) {
+        int id = -1;
+        {
+            std::lock_guard<std::recursive_mutex> lk(cfgMx);
+            if (cmd - 1000 < (int)cfg.profiles.size()) id = cfg.profiles[cmd - 1000].id;
+        }
+        if (id >= 0) {
+            manualOverride = true;
+            setActiveProfile(id, !quiet);
+        }
+    } else if (cmd >= 2000 && cmd < 2010) {
+        MouseSettings ams = activeSettings();
+        devmgr::post(devmgr::Cmd::StageSet, cmd - 2000);
+        if (!quiet && cmd - 2000 < (int)ams.stages.size()) osd(std::to_wstring(ams.stages[cmd - 2000]) + L" DPI");
+    }
+}
+
+// Windows 10 1903+ / 11: dark classic menus for this process (undocumented uxtheme exports, checked at runtime)
+static void darkClassicMenus() {
+    static bool done = false;
+    if (done) return;
+    done = true;
+    HMODULE ux = LoadLibraryExW(L"uxtheme.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!ux) return;
+    using SetMode = int(WINAPI*)(int);
+    using Flush = void(WINAPI*)();
+    auto set = (SetMode)GetProcAddress(ux, MAKEINTRESOURCEA(135));
+    auto flush = (Flush)GetProcAddress(ux, MAKEINTRESOURCEA(136));
+    if (set) set(2);  // ForceDark
+    if (flush) flush();
+}
+
+// fallback when the flyout can't be drawn
+static void classicMenu(HWND h, POINT pt) {
+    darkClassicMenus();
     HMENU m = CreatePopupMenu();
     HMENU mp = CreatePopupMenu();
     HMENU md = CreatePopupMenu();
@@ -431,48 +488,17 @@ static void showMenu(HWND h) {
     else
         AppendMenuW(m, MF_STRING, 6, L"Check for updates");
     AppendMenuW(m, MF_STRING, 9, L"Exit");
-    POINT pt;
-    GetCursorPos(&pt);
     SetForegroundWindow(h);
     int cmd = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, h, nullptr);
     PostMessageW(h, WM_NULL, 0, 0);
     DestroyMenu(m);
-    if (cmd == 1) SetEvent(showEvent);
-    else if (cmd == 9) requestQuit();
-    else if (cmd == 3) {
-        bool on;
-        {
-            std::lock_guard<std::recursive_mutex> lk(cfgMx);
-            on = cfg.s.autoSwitch = !cfg.s.autoSwitch;
-        }
-        markDirty();
-        if (on) onForegroundExe(foregroundExe());
-    } else if (cmd == 5) {
-        updater::installNow();
-        osd(L"Downloading the update\u2026");
-    } else if (cmd == 6) {
-        updater::checkNow();
-    } else if (cmd == 4) {
-        {
-            std::lock_guard<std::recursive_mutex> lk(cfgMx);
-            cfg.s.trayBattery = !cfg.s.trayBattery;
-        }
-        markDirty();
-        updateTip();
-    } else if (cmd >= 1000 && cmd < 2000) {
-        int id = -1;
-        {
-            std::lock_guard<std::recursive_mutex> lk(cfgMx);
-            if (cmd - 1000 < (int)cfg.profiles.size()) id = cfg.profiles[cmd - 1000].id;
-        }
-        if (id >= 0) {
-            manualOverride = true;
-            setActiveProfile(id, true);
-        }
-    } else if (cmd >= 2000 && cmd < 2010) {
-        devmgr::post(devmgr::Cmd::StageSet, cmd - 2000);
-        if (cmd - 2000 < (int)ams.stages.size()) osd(std::to_wstring(ams.stages[cmd - 2000]) + L" DPI");
-    }
+    if (cmd) command(cmd);
+}
+
+static void showMenu(HWND h, WPARAM anchor) {
+    POINT pt{(short)LOWORD(anchor), (short)HIWORD(anchor)};
+    if (!anchor) GetCursorPos(&pt);
+    if (!flyout::toggle(pt)) classicMenu(h, pt);
 }
 
 // ---- OSD: a small rounded popup near the bottom of the screen ----
@@ -577,10 +603,13 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 case NIN_SELECT:
                 case NIN_KEYSELECT:
                 case WM_LBUTTONDBLCLK: SetEvent(showEvent); break;
-                case WM_CONTEXTMENU: showMenu(h); break;
+                case WM_CONTEXTMENU: showMenu(h, wp); break;
             }
             return 0;
-        case WM_TRAY_REFRESH: updateTip(); return 0;
+        case WM_TRAY_REFRESH:
+            updateTip();
+            flyout::refresh();
+            return 0;
         case WM_SETTINGCHANGE: updateTip(); return 0;  // light/dark taskbar switch
         case WM_TRAY_OSD: {
             auto* s = (std::wstring*)lp;
@@ -617,6 +646,7 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         case WM_APP + 30:  // internal: main thread finished cleanup
             Shell_NotifyIconW(NIM_DELETE, &g_nid);
+            flyout::close();
             if (g_osd) DestroyWindow(g_osd);
             DestroyWindow(h);
             return 0;

@@ -1,7 +1,7 @@
 # 🪶 Plume · Mouse settings without G HUB
 
 A tiny Windows app for Logitech mice: **DPI, polling rate, button remapping, macros and automatic game profiles**.
-One 1.4 MB exe that sits in the tray, uses ~0% CPU, and talks to the mouse directly. No G HUB, no extra drivers.
+One 1.5 MB exe that sits in the tray, uses ~0% CPU, and talks to the mouse directly. No G HUB, no extra drivers.
 
 ```
 Logitech mouse ──HID++──▶ Plume.exe (tray) ──▶ DPI · polling rate · buttons · macros
@@ -35,7 +35,8 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 | `src/ui.cpp` | The window (Dear ImGui + DirectX 11). Only draws when something changes. |
 | `CHANGELOG.md` | Version history, built into the app's *What's new* window. |
 | `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
-| `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), tray menu, on-screen DPI popup, start with Windows. |
+| `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), on-screen DPI popup, start with Windows. |
+| `src/trayflyout.cpp` | The dark tray menu (right-click the tray icon), drawn with Direct2D. |
 | `installer.nsi` | The setup wizard (NSIS). |
 | `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release whenever the version number changes. |
 | `tests/` | Logic tests (DPI parsing, per-mouse settings) and a tray-icon render test. |
@@ -55,6 +56,8 @@ Plume reads the limits from your mouse, so a PRO X SUPERLIGHT 2 shows up to 32,0
 ### 4. Add your games
 **Game profiles → New profile → Add running program** (start the game first) or **Browse for .exe**.
 When the game is in focus Plume switches to its profile, and the DPI & Speed page follows along. Leave the game and it goes back to **Desktop**.
+
+**Tray menu**: right-click the tray icon for a dark quick menu: battery, profiles, DPI stages, the two tray switches, updates, Open Plume and Exit. It works with the keyboard too (arrows, Enter, Esc).
 
 ### 5. Buttons and macros
 **Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up/down/cycle or DPI shift.
