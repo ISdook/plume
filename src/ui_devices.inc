@@ -106,13 +106,84 @@ static void forgetDevice(const DevCard& c) {
 
 static const char* kindWord(DevKind k) { return k == DevKind::Mouse ? "Mouse" : k == DevKind::Keyboard ? "Keyboard" : "Racing wheel"; }
 
+// Filter chips above the cards: All, Mice, Keyboards, Wheels, Headsets, Mics, each with a count.
+static const char* kFilterNames[] = {"All", "Mice", "Keyboards", "Racing wheels", "Headsets", "Mics"};
+static bool inFilter(const DevCard& c, int f) {
+    if (f == 0) return true;
+    if (f == 1) return c.kind == DevKind::Mouse;
+    if (f == 2) return c.kind == DevKind::Keyboard;
+    if (f == 3) return c.kind == DevKind::Wheel;
+    return false;  // headsets and mics: no supported devices yet
+}
+
+static void filterChips(const std::vector<DevCard>& all, int* sel) {
+    ImDrawList* dl = DL();
+    ImGui::PushFont(fSmall);
+    float h = 32 * s, padX = 14 * s, gap = 8 * s;
+    float rowW = ImGui::GetContentRegionAvail().x, x = 0;
+    for (int f = 0; f < 6; ++f) {
+        int n = 0;
+        for (auto& c : all) n += inFilter(c, f);
+        char cnt[16];
+        snprintf(cnt, sizeof cnt, "%d", n);
+        ImVec2 ts = ImGui::CalcTextSize(kFilterNames[f]), cs = ImGui::CalcTextSize(cnt);
+        float w = padX * 2 + ts.x + 8 * s + cs.x + 12 * s;
+        if (f) {
+            if (x + gap + w > rowW) x = 0;  // wrap on narrow windows
+            else ImGui::SameLine(0, gap), x += gap;
+        }
+        x += w;
+        ImGui::PushID(f);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##chip", ImVec2(w, h));
+        bool on = *sel == f, hov = ImGui::IsItemHovered();
+        if (ImGui::IsItemClicked() && !on) *sel = f, app::cfg.s.homeFilter = f, g_dirty = true;
+        dl->AddRectFilled(p, p + ImVec2(w, h), on ? C(ACCENT) : C(hov ? CARD_HI : CARD), h * 0.5f);
+        if (!on) dl->AddRect(p, p + ImVec2(w, h), C(0xFFFFFF, hov ? 40 : 18), h * 0.5f, 0, 1.0f * s);
+        float ty = p.y + (h - ts.y) * 0.5f;
+        dl->AddText(ImVec2(p.x + padX, ty), on ? C(0xFFFFFF) : C(n ? TEXT : MUTED), kFilterNames[f]);
+        // count bubble
+        ImVec2 bp(p.x + padX + ts.x + 8 * s, p.y + (h - 20 * s) * 0.5f), bs(cs.x + 12 * s, 20 * s);
+        dl->AddRectFilled(bp, bp + bs, on ? C(0xFFFFFF, 50) : C(0xFFFFFF, 14), 10 * s);
+        dl->AddText(ImVec2(bp.x + 6 * s, bp.y + (bs.y - cs.y) * 0.5f), on ? C(0xFFFFFF) : C(MUTED), cnt);
+        if (hov && f >= 4) ImGui::SetTooltip("Coming in Plume 2");
+        ImGui::PopID();
+    }
+    ImGui::PopFont();
+}
+
 static void pageHome(const DeviceStatus& d) {
     ImGui::PushFont(fTitle);
     ImGui::TextUnformatted("Your devices");
     ImGui::PopFont();
     muted("Choose a device to customize it. Plume finds Logitech mice, keyboards and racing wheels by itself.");
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    auto all = deviceCards(d);
+    static int filter = -1;
+    if (filter < 0) filter = std::clamp(app::cfg.s.homeFilter, 0, 5);
+    filterChips(all, &filter);
     ImGui::Dummy(ImVec2(0, 10 * s));
-    auto cards = deviceCards(d);
+    std::vector<DevCard> cards;
+    for (auto& c : all)
+        if (inFilter(c, filter)) cards.push_back(c);
+    if (cards.empty()) {
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float w = ImGui::GetContentRegionAvail().x, h = 150 * s;
+        DL()->AddRectFilled(p, p + ImVec2(w, h), C(CARD), 16 * s);
+        ImGui::Dummy(ImVec2(0, 34 * s));
+        ImGui::Indent(24 * s);
+        ImGui::PushFont(fSemi);
+        if (filter >= 4) ImGui::Text("%s aren't supported yet", kFilterNames[filter]);
+        else ImGui::Text("No %s yet", filter == 1 ? "mice" : filter == 2 ? "keyboards" : "racing wheels");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(0, 4 * s));
+        if (filter >= 4) muted("Support for gaming headsets and USB microphones is coming in Plume 2. They'll show up here by themselves.");
+        else muted("Plug one in, switch it on or move it to wake it up; it shows up here by itself.");
+        ImGui::Unindent(24 * s);
+        ImGui::SetCursorScreenPos(p + ImVec2(0, h));
+        ImGui::Dummy(ImVec2(0, 1));
+        return;
+    }
     float avail = ImGui::GetContentRegionAvail().x;
     float gap = 16 * s, cw = 250 * s, ch = 262 * s;
     int cols = std::max(1, (int)((avail + gap) / (cw + gap)));
