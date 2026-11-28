@@ -10,6 +10,7 @@
 // Automatic mode checks every 6 hours and only installs while no game profile is active.
 #include "app.h"
 #include "updater.h"
+#include "log.h"
 #include <winhttp.h>
 #include <bcrypt.h>
 #include <shellapi.h>
@@ -42,6 +43,7 @@ static void setState(State s, const std::string& msg = {}) {
         std::lock_guard<std::mutex> lk(g_mx);
         g_st.state = s;
         if (s == State::Error) g_st.error = msg;
+        if (s == State::Error) plog::error("updater: %s", msg.c_str());
         if (s != State::Downloading) g_st.progress = 0;
     }
     app::refreshTray();
