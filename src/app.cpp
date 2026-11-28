@@ -1,5 +1,7 @@
 #include "app.h"
 #include "updater.h"
+#include "periph.h"
+#include "log.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <thread>
@@ -276,7 +278,7 @@ void markDirty() {
 }
 void saveNow() {
     std::lock_guard<std::recursive_mutex> lk(cfgMx);
-    saveConfig(cfg);
+    if (!saveConfig(cfg)) plog::error("config: saving config.json failed, error %lu", GetLastError());
 }
 
 void osd(const std::wstring& text) {
@@ -699,6 +701,7 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 devmgr::post(devmgr::Cmd::Rescan);
                 kbd::post(1);
                 wheels::post(1);
+                periph::rescan();
             }
             return 0;
         case WM_DEVICECHANGE:
