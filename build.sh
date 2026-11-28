@@ -1,5 +1,6 @@
 #!/bin/sh
-# Cross-compiles Plume.exe (single static exe) with MinGW-w64
+# Builds Plume.exe (single static exe) with MinGW-w64
+# Linux: sh build.sh   Windows (MinGW-w64 g++ on PATH, e.g. WinLibs or MSYS2): CXX=g++ WINDRES=windres sh build.sh
 set -e
 cd "$(dirname "$0")"
 # Dear ImGui is downloaded on the first build
@@ -29,7 +30,7 @@ for f in $SRCS; do
   OBJS="$OBJS $o"
 done
 wait
-x86_64-w64-mingw32-windres -I res res/plume.rc -O coff -o build/obj/res.o
+${WINDRES:-x86_64-w64-mingw32-windres} -I res res/plume.rc -O coff -o build/obj/res.o
 $CXX -o build/Plume.exe $OBJS build/obj/res.o -static -s -mwindows -municode -Wl,--gc-sections \
   -ld3d11 -ld3dcompiler_47 -ldxgi -ldwmapi -lhid -lsetupapi -lwinmm -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -luser32 -ladvapi32 -limm32 -lwinhttp -lbcrypt -ld2d1 -ldwrite -lwindowscodecs
 ls -la build/Plume.exe
