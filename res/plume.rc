@@ -2,8 +2,8 @@
 1 ICON "plume.ico"
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "plume.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,7,1,0
-PRODUCTVERSION 1,7,1,0
+FILEVERSION 1,7,2,0
+PRODUCTVERSION 1,7,2,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -13,11 +13,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Plume"
       VALUE "FileDescription", "Plume - Logitech device control"
-      VALUE "FileVersion", "1.7.1"
+      VALUE "FileVersion", "1.7.2"
       VALUE "InternalName", "Plume"
       VALUE "OriginalFilename", "Plume.exe"
       VALUE "ProductName", "Plume"
-      VALUE "ProductVersion", "1.7.1"
+      VALUE "ProductVersion", "1.7.2"
       VALUE "LegalCopyright", "MIT License"
     END
   END

@@ -1,6 +1,5 @@
-## 1.7.1
-- **Filter on Your devices**: chips at the top show All, Mice, Keyboards, Racing wheels, Headsets and Mics, each with how many you have. Click one to see only those devices; Plume remembers your choice
-- Headsets and Mics are there for Plume 2 and show a "not supported yet" note for now
+## 1.7.2
+- **Your devices** is one simple list again with all your mice, keyboards and racing wheels; the filter chips from 1.7.1 are gone
 
 ## 1.7.0
 - **Your devices**: Plume now opens on a screen with all your Logitech mice, keyboards and racing wheels. Click one to set it up

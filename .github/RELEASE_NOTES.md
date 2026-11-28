@@ -2,16 +2,15 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-1.7.1.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-1.7.1.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-1.7.2.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-1.7.2.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.7.1
-- **Filter on Your devices**: All · Mice · Keyboards · Racing wheels · Headsets · Mics, each with a count. Plume remembers your choice
-- Headsets and Mics are ready for Plume 2 (they show a "not supported yet" note for now)
+## What's new in 1.7.2
+- **Your devices** is one simple list again with all your mice, keyboards and racing wheels; the filter chips from 1.7.1 are gone
 
 ## Also new in 1.7.0
 - **Your devices**: Plume opens on a screen with all your Logitech mice, keyboards and racing wheels; click one to set it up

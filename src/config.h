@@ -221,7 +221,6 @@ struct Settings {
     bool closeToTray = true;
     bool trayBattery = true;  // tray icon shows the battery % instead of the app icon
     bool autoUpdate = true;   // install new GitHub releases automatically (only outside games)
-    int homeFilter = 0;       // home screen: 0 All, 1 Mice, 2 Keyboards, 3 Wheels, 4 Headsets, 5 Mics
 };
 
 struct Config {
