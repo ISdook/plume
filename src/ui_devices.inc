@@ -11,7 +11,76 @@ struct DevCard {
     bool charging = false, hasBattery = false;
     bool editable = true;
     std::string via, note;
+    int devType = 0;  // keyboard list entry that is really a headset / speaker / ... (lighting only)
 };
+
+// name of a lighting-only Logitech device by its HID++ device type
+static const char* lightTypeName(int t, const std::string& name) {
+    std::string u = name;
+    for (auto& c : u) c = (char)toupper((unsigned char)c);
+    if (u.find("POWERPLAY") != std::string::npos || u.find("PAD") != std::string::npos) return "Mouse pad";
+    switch (t) {
+        case 8: return "Headset";
+        case 9: return "Webcam";
+        case 14: return "Speakers";
+        case 15: return "Microphone";
+        case 16: return "Light";
+        case 13: return "Dock";
+        default: return "Accessory";
+    }
+}
+
+// simple vector pictures for the lighting-only devices
+static void lightDevPicture(ImDrawList* dl, ImVec2 c, float r, const char* kind, bool on) {
+    ImU32 body = C(on ? 0xD6D9E4 : 0x8A8FA0), dark = C(0x2A2E3A), acc = C(ACCENT, on ? 255 : 120);
+    float t = r * 0.06f;
+    std::string k = kind;
+    if (k == "Headset") {
+        dl->PathArcTo(ImVec2(c.x, c.y + r * 0.05f), r * 0.68f, 1.05f * IM_PI, 1.95f * IM_PI, 32);
+        dl->PathStroke(body, 0, t * 1.6f);
+        for (int sd = -1; sd <= 1; sd += 2) {
+            ImVec2 cc(c.x + sd * r * 0.66f, c.y + r * 0.25f);
+            dl->AddRectFilled(cc - ImVec2(r * 0.17f, r * 0.34f), cc + ImVec2(r * 0.17f, r * 0.34f), body, r * 0.16f);
+            dl->AddRectFilled(cc - ImVec2(r * 0.05f, r * 0.2f), cc + ImVec2(r * 0.05f, r * 0.2f), acc, r * 0.05f);
+        }
+        dl->AddBezierQuadratic(ImVec2(c.x - r * 0.6f, c.y + r * 0.55f), ImVec2(c.x - r * 0.5f, c.y + r * 0.88f),
+                               ImVec2(c.x - r * 0.12f, c.y + r * 0.82f), body, t, 16);
+        dl->AddCircleFilled(ImVec2(c.x - r * 0.1f, c.y + r * 0.82f), r * 0.06f, body);
+    } else if (k == "Microphone") {
+        ImVec2 h0(c.x - r * 0.26f, c.y - r * 0.95f), h1(c.x + r * 0.26f, c.y + r * 0.15f);
+        dl->AddRectFilled(h0, h1, body, r * 0.26f);
+        for (int i = 1; i < 6; ++i) {
+            float y = h0.y + (h1.y - h0.y) * i / 6.0f;
+            dl->AddLine(ImVec2(h0.x + r * 0.07f, y), ImVec2(h1.x - r * 0.07f, y), dark, t * 0.6f);
+        }
+        dl->AddRectFilled(ImVec2(c.x - r * 0.26f, c.y - r * 0.1f), ImVec2(c.x + r * 0.26f, c.y + r * 0.0f), acc);
+        dl->PathArcTo(ImVec2(c.x, c.y - r * 0.2f), r * 0.42f, 0.15f * IM_PI, 0.85f * IM_PI, 24);
+        dl->PathStroke(body, 0, t);
+        dl->AddLine(ImVec2(c.x, c.y + r * 0.22f), ImVec2(c.x, c.y + r * 0.72f), body, t);
+        dl->AddRectFilled(ImVec2(c.x - r * 0.42f, c.y + r * 0.7f), ImVec2(c.x + r * 0.42f, c.y + r * 0.84f), body, r * 0.07f);
+    } else if (k == "Speakers") {
+        for (int sd = -1; sd <= 1; sd += 2) {
+            ImVec2 cc(c.x + sd * r * 0.5f, c.y);
+            dl->AddRectFilled(cc - ImVec2(r * 0.3f, r * 0.7f), cc + ImVec2(r * 0.3f, r * 0.7f), body, r * 0.08f);
+            dl->AddCircleFilled(cc + ImVec2(0, r * 0.22f), r * 0.2f, dark, 24);
+            dl->AddCircleFilled(cc - ImVec2(0, r * 0.35f), r * 0.09f, dark, 16);
+            dl->AddRectFilled(cc + ImVec2(-r * 0.3f, r * 0.62f), cc + ImVec2(r * 0.3f, r * 0.7f), acc);
+        }
+    } else if (k == "Mouse pad") {
+        ImVec2 a(c.x - r * 0.95f, c.y - r * 0.55f), b(c.x + r * 0.95f, c.y + r * 0.6f);
+        dl->AddRectFilled(a, b, C(0x1C1F2A), r * 0.12f);
+        dl->AddRect(a, b, acc, r * 0.12f, 0, t);
+        dl->AddRectFilled(ImVec2(a.x + r * 0.1f, a.y + r * 0.08f), ImVec2(a.x + r * 0.4f, a.y + r * 0.16f), body, r * 0.04f);
+    } else if (k == "Light") {
+        dl->AddRectFilled(ImVec2(c.x - r * 0.75f, c.y - r * 0.6f), ImVec2(c.x + r * 0.75f, c.y - r * 0.2f), body, r * 0.1f);
+        dl->AddRectFilled(ImVec2(c.x - r * 0.65f, c.y - r * 0.52f), ImVec2(c.x + r * 0.65f, c.y - r * 0.28f), acc, r * 0.06f);
+        dl->AddLine(ImVec2(c.x, c.y - r * 0.2f), ImVec2(c.x, c.y + r * 0.7f), body, t);
+        dl->AddRectFilled(ImVec2(c.x - r * 0.4f, c.y + r * 0.68f), ImVec2(c.x + r * 0.4f, c.y + r * 0.8f), body, r * 0.06f);
+    } else {
+        dl->AddRectFilled(c - ImVec2(r * 0.6f, r * 0.6f), c + ImVec2(r * 0.6f, r * 0.6f), body, r * 0.18f);
+        for (int i = 0; i < 3; ++i) dl->AddCircleFilled(ImVec2(c.x - r * 0.3f + i * r * 0.3f, c.y), r * 0.08f, acc);
+    }
+}
 
 static std::vector<DevCard> deviceCards(const DeviceStatus& d) {
     std::vector<DevCard> v;
@@ -43,6 +112,7 @@ static std::vector<DevCard> deviceCards(const DeviceStatus& d) {
         c.kind = DevKind::Keyboard;
         c.key = k.key;
         c.family = k.family;
+        c.devType = k.devType;
         c.hasBattery = k.hasBattery;
         for (auto& st : g_kbStatus)
             if (st.key == k.key) {
@@ -84,7 +154,7 @@ static void openDevice(const DevCard& c) {
     if (c.kind == DevKind::Mouse) g_editMouse = c.key;
     if (c.kind == DevKind::Keyboard) g_editKbd = c.key;
     if (c.kind == DevKind::Wheel) g_editWheel = c.key;
-    g_page = firstPage(c.kind);
+    g_page = c.kind == DevKind::Keyboard && c.devType ? P_KLIGHT : firstPage(c.kind);
     g_capture = {};
 }
 
@@ -110,7 +180,8 @@ static void pageHome(const DeviceStatus& d) {
     ImGui::PushFont(fTitle);
     ImGui::TextUnformatted("Your devices");
     ImGui::PopFont();
-    muted("Choose a device to customize it. Plume finds Logitech mice, keyboards and racing wheels by itself.");
+    muted("Choose a device to customize it. Plume finds Logitech mice, keyboards and racing wheels by itself, "
+          "and the lighting of Logitech headsets, speakers, POWERPLAY and other RGB gear.");
     ImGui::Dummy(ImVec2(0, 10 * s));
     auto cards = deviceCards(d);
     float avail = ImGui::GetContentRegionAvail().x;
@@ -139,11 +210,12 @@ static void pageHome(const DeviceStatus& d) {
         if (c.connected) dl->AddCircleFilled(ip + is * 0.5f, is.y * 0.42f, C(ACCENT, 18), 48);
         ImGui::PushFont(fSmall);
         float pad = c.kind == DevKind::Keyboard ? 10 * s : 16 * s;
-        art::thumb(dl, ip + ImVec2(pad, pad), is - ImVec2(pad, pad) * 2, c.kind, c.family, s);
+        if (c.devType) lightDevPicture(dl, ip + is * 0.5f, is.y * 0.4f, lightTypeName(c.devType, c.key), c.connected);
+        else art::thumb(dl, ip + ImVec2(pad, pad), is - ImVec2(pad, pad) * 2, c.kind, c.family, s);
         ImGui::PopFont();
         // kind chip
         ImGui::PushFont(fSmall);
-        dl->AddText(p + ImVec2(20 * s, 178 * s), C(DIM), kindWord(c.kind));
+        dl->AddText(p + ImVec2(20 * s, 178 * s), C(DIM), c.devType ? lightTypeName(c.devType, c.key) : kindWord(c.kind));
         ImGui::PopFont();
         ImGui::PushFont(fSemi);
         dl->PushClipRect(p, p + ImVec2(cw - 16 * s, ch), true);
@@ -391,7 +463,7 @@ static void kbdBanner() {
     float w = ImGui::GetContentRegionAvail().x, h = 44 * s;
     DL()->AddRectFilled(p, p + ImVec2(w, h), C(MUTED, 22), 10 * s);
     DL()->AddText(p + ImVec2(14 * s, (h - ImGui::GetFontSize()) / 2), C(TEXT),
-                  I_INFO "   Keyboard not connected. Changes are saved and applied when it connects.");
+                  I_INFO "   Not connected. Changes are saved and applied when it connects.");
     ImGui::Dummy(ImVec2(w, h + 6 * s));
 }
 
@@ -544,14 +616,14 @@ static void pageKbKeys() {
 }
 
 static void pageKbLight() {
-    profileHeader("Lighting", "Colours and effects for your keyboard.", false);
+    const KeyboardModel* km = editKbdModel();
+    profileHeader("Lighting", km && km->lightOnly() ? "Colours and effects for this device." : "Colours and effects for your keyboard.", false);
     kbdBanner();
     Profile& p = *app::profileById(g_editId);
-    const KeyboardModel* km = editKbdModel();
     if (!km) return;
     KeyboardSettings& ks = editKbd(p);
     if (!km->light.any()) {
-        muted("This keyboard has no lighting Plume can change.");
+        muted("This device has no lighting Plume can change.");
         return;
     }
     float avail = ImGui::GetContentRegionAvail().x;
