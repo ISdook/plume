@@ -47,6 +47,7 @@ static std::string shortName(std::string n) {
 struct Session {
     std::unique_ptr<Device> d;
     uint8_t idx = 0;
+    int devType = 0;  // HID++ device type (0 keyboard; others: lighting only)
     bool ready = false;
     KeyboardModel model;
     std::string via;
@@ -116,7 +117,16 @@ void Manager::probe(Port& port, uint8_t idx) {
     auto d = std::make_unique<Device>(port.t.get(), idx);
     if (!d->ping()) return;
     Packet r;
-    if (!d->call(F_DEVICE_NAME, 2, {}, &r) || r.size() < 5 || r[4] != 0) return;  // device type 0 = keyboard
+    if (!d->call(F_DEVICE_NAME, 2, {}, &r) || r.size() < 5) return;
+    int type = r[4];  // 0 keyboard
+    if (type != 0) {
+        // Any other Logitech device with RGB (headsets, speakers, POWERPLAY, mics, lights ...) gets its lighting
+        // here. Mice, trackballs, touchpads and receivers belong to the mouse thread; wheels and pedals to the
+        // wheel thread.
+        static const int notHere[] = {3, 4, 5, 7, 10, 18};
+        if (std::find(std::begin(notHere), std::end(notHere), type) != std::end(notHere)) return;
+        if (!d->featureIndex(lighting::F_COLOR_LED_EFFECTS) && !d->featureIndex(lighting::F_RGB_EFFECTS)) return;
+    }
     Session* s = nullptr;
     for (auto& x : port.sessions)
         if (x->idx == idx) s = x.get();
@@ -125,6 +135,7 @@ void Manager::probe(Port& port, uint8_t idx) {
         s = port.sessions.back().get();
     }
     s->idx = idx;
+    s->devType = type;
     s->d = std::move(d);
     initSession(port, *s);
 }
@@ -146,7 +157,9 @@ bool Manager::initSession(Port& port, Session& s) {
     }
     KeyboardModel m;
     m.key = shortName(name);
-    m.family = keyboardFamily(m.key);
+    m.devType = s.devType;
+    if (m.lightOnly() && name.empty()) m.key = "Logitech device";
+    m.family = m.lightOnly() ? "" : keyboardFamily(m.key);
     s.fiG = d.featureIndex(F_GKEYS);
     s.fiM = d.featureIndex(F_MKEYS);
     s.fiMR = d.featureIndex(F_MR);
@@ -267,7 +280,7 @@ void Manager::notification(Transport* from, const Packet& p) {
         if (x->t.get() == from) port = x.get();
     if (!port) return;
     // receiver: a device connected / disconnected
-    if (p[0] == REPORT_SHORT && p[2] == 0x41 && p[1] >= 1 && p[1] <= 6) {
+    if (p[0] == REPORT_SHORT && p[2] == 0x41 && p[1] >= 1 && p[1] <= 7) {
         bool linkUp = !(p[4] & 0x40);
         if (linkUp) {
             Sleep(150);
@@ -356,7 +369,8 @@ void Manager::scan() {
         if (port->receiver) {
             uint8_t reg[7] = {REPORT_SHORT, 0xFF, 0x80, 0x00, 0x00, 0x01, 0x00};  // report connections
             port->t->writeShort(reg);
-            for (uint8_t i = 1; i <= 6; ++i) probe(*port, i);
+            // slots 1-6; the POWERPLAY mat answers on 7 of its LIGHTSPEED receiver
+            for (uint8_t i = 1; i <= (port->pid == 0xC53A ? 7 : 6); ++i) probe(*port, i);
             m_ports.push_back(std::move(port));  // stays open: a keyboard may connect later
         } else {
             probe(*port, 0xFF);

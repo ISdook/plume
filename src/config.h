@@ -140,6 +140,10 @@ struct KeyboardModel {
     bool hasBattery = false;
     std::vector<int> rates;     // polling rates (empty = fixed)
     LightCaps light;
+    // HID++ device type. 0 = keyboard. Anything else is another Logitech device with RGB that Plume only
+    // lights (8 headset, 14 speaker, 15 microphone, 16 light, POWERPLAY ...); it lives in this list too.
+    int devType = 0;
+    bool lightOnly() const { return devType != 0; }
 };
 struct KeyboardSettings {
     std::map<int, Binding> bind;  // KEY_G_BASE + n (G1 = n 1), KEY_M_BASE + n, KEY_MR

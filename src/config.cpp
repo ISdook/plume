@@ -608,7 +608,7 @@ bool saveConfig(const Config& c) {
     j["keyboardModels"] = json::array();
     for (auto& k : c.keyboards)
         j["keyboardModels"].push_back({{"key", k.key}, {"family", k.family}, {"gkeys", k.gkeys}, {"mkeys", k.mkeys}, {"mr", k.mr},
-                                       {"fnInvert", k.fnInvert}, {"battery", k.hasBattery}, {"rates", k.rates}, {"light", toJ(k.light)}});
+                                       {"fnInvert", k.fnInvert}, {"battery", k.hasBattery}, {"rates", k.rates}, {"light", toJ(k.light)}, {"devType", k.devType}});
     j["wheelModels"] = json::array();
     for (auto& w : c.wheels)
         j["wheelModels"].push_back({{"key", w.key}, {"family", w.family}, {"min", w.minRange}, {"max", w.maxRange}, {"range", w.range},
@@ -714,6 +714,7 @@ bool loadConfig(Config& c) {
             k.fnInvert = jk.value("fnInvert", false);
             k.hasBattery = jk.value("battery", false);
             k.rates = jk.value("rates", std::vector<int>{});
+            k.devType = std::clamp(jk.value("devType", 0), 0, 255);
             k.light = capsFromJ(jk.value("light", json::object()));
             if (!k.key.empty()) n.keyboards.push_back(k);
         }

@@ -1,3 +1,7 @@
+## 1.7.3
+- **RGB for all your Logitech gear**: headsets, speakers, the POWERPLAY mouse pad, microphones, lights and any other Logitech device with RGB now show up on Your devices with a **Lighting** page (colours, effects, brightness), next to the mice and keyboards that already had it
+- Like before, Plume only takes the lighting over when you turn on "Plume controls the lighting"; otherwise the device keeps its own
+
 ## 1.7.2
 - **Your devices** is one simple list again with all your mice, keyboards and racing wheels; the filter chips from 1.7.1 are gone
 

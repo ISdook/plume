@@ -639,9 +639,13 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
             if (mm && mm->light.any() && navItem(I_COLOR, "Lighting", g_page == P_MLIGHT)) go(P_MLIGHT);
         } else if (g_devKind == DevKind::Keyboard) {
             const KeyboardModel* km = app::cfg.keyboard(g_editKbd);
-            if (navItem(I_KEYBOARD, "Keys", g_page == P_KKEYS)) go(P_KKEYS);
-            if ((!km || km->light.any()) && navItem(I_COLOR, "Lighting", g_page == P_KLIGHT)) go(P_KLIGHT);
-            if (navItem(I_GEAR, "Keyboard settings", g_page == P_KSET)) go(P_KSET);
+            if (km && km->lightOnly()) {  // headset, speakers, POWERPLAY ...: lighting only
+                if (navItem(I_COLOR, "Lighting", g_page == P_KLIGHT)) go(P_KLIGHT);
+            } else {
+                if (navItem(I_KEYBOARD, "Keys", g_page == P_KKEYS)) go(P_KKEYS);
+                if ((!km || km->light.any()) && navItem(I_COLOR, "Lighting", g_page == P_KLIGHT)) go(P_KLIGHT);
+                if (navItem(I_GEAR, "Keyboard settings", g_page == P_KSET)) go(P_KSET);
+            }
         } else {
             if (navItem(I_CAR, "Wheel", g_page == P_WHEEL)) go(P_WHEEL);
             if (navItem(I_GAME, "Buttons", g_page == P_WBUTTONS)) go(P_WBUTTONS);
