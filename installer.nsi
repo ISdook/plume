@@ -5,7 +5,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Plume"
-!define VERSION "1.7.0"
+!define VERSION "1.7.1"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Plume"
 
 Name "${APPNAME}"
@@ -15,7 +15,7 @@ InstallDirRegKey HKLM "${UNINSTKEY}" "InstallLocation"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 BrandingText "Plume ${VERSION}"
-VIProductVersion "1.7.0.0"
+VIProductVersion "1.7.1.0"
 VIAddVersionKey "ProductName" "Plume"
 VIAddVersionKey "FileDescription" "Plume Setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
