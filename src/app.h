@@ -9,8 +9,8 @@
 #include "devicedb.h"
 
 #ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
-#define PLUME_VERSION "1.7.3"
-#define PLUME_VERSION_W L"1.7.3"
+#define PLUME_VERSION "1.7.4"
+#define PLUME_VERSION_W L"1.7.4"
 #endif
 #define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
 #define PLUME_REPO_W L"ISdook/plume"
