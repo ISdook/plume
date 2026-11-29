@@ -1,5 +1,4 @@
 #include "config.h"
-#include "log.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -588,8 +587,7 @@ bool saveConfig(const Config& c) {
     j["settings"] = {{"startWithWindows", c.s.startWithWindows}, {"runAsAdmin", c.s.runAsAdmin},
                      {"autoSwitch", c.s.autoSwitch},             {"restoreOnboard", c.s.restoreOnboard},
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
-                     {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate},
-                     {"homeSort", c.s.homeSort}};
+                     {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -673,8 +671,6 @@ bool loadConfig(Config& c) {
             n.s.closeToTray = s.value("closeToTray", true);
             n.s.trayBattery = s.value("trayBattery", true);
             n.s.autoUpdate = s.value("autoUpdate", true);
-            n.s.homeSort = s.value("homeSort", 0);
-            if (n.s.homeSort < 0 || n.s.homeSort > 3) n.s.homeSort = 0;
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;
@@ -783,13 +779,7 @@ bool loadConfig(Config& c) {
         }
         c = n;
         return true;
-    } catch (const std::exception& e) {
-        plog::error("config: %ls is broken (%s), kept as config.json.broken, starting fresh", path.c_str(), e.what());
-        CopyFileW(path.c_str(), (path + L".broken").c_str(), FALSE);
-        c = defaultConfig();
-        return false;
     } catch (...) {
-        plog::error("config: %ls is broken, kept as config.json.broken, starting fresh", path.c_str());
         // keep a copy of the broken file and start fresh
         CopyFileW(path.c_str(), (path + L".broken").c_str(), FALSE);
         c = defaultConfig();

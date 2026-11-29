@@ -221,7 +221,6 @@ struct Settings {
     bool closeToTray = true;
     bool trayBattery = true;  // tray icon shows the battery % instead of the app icon
     bool autoUpdate = true;   // install new GitHub releases automatically (only outside games)
-    int homeSort = 0;         // order of the "Your devices" cards: 0 connected first, 1 name, 2 type, 3 battery
 };
 
 struct Config {

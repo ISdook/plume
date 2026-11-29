@@ -13,34 +13,6 @@ struct DevCard {
     std::string via, note;
 };
 
-static std::string lowerName(const std::string& s) {
-    std::string r = s;
-    for (auto& c : r) c = (char)tolower((unsigned char)c);
-    return r;
-}
-// 0 connected first, 1 name A-Z, 2 type (mice, keyboards, wheels), 3 battery (lowest first)
-static void sortCards(std::vector<DevCard>& v, int mode) {
-    auto byName = [](const DevCard& a, const DevCard& b) { return lowerName(a.key) < lowerName(b.key); };
-    switch (mode) {
-        case 1: std::stable_sort(v.begin(), v.end(), byName); break;
-        case 2:
-            std::stable_sort(v.begin(), v.end(), [&](const DevCard& a, const DevCard& b) {
-                return a.kind != b.kind ? (int)a.kind < (int)b.kind : byName(a, b);
-            });
-            break;
-        case 3:
-            std::stable_sort(v.begin(), v.end(), [&](const DevCard& a, const DevCard& b) {
-                bool ha = a.battery >= 0, hb = b.battery >= 0;  // no battery reading: at the end
-                if (ha != hb) return ha;
-                if (ha && a.battery != b.battery) return a.battery < b.battery;
-                return byName(a, b);
-            });
-            break;
-        default:
-            std::stable_sort(v.begin(), v.end(), [](const DevCard& a, const DevCard& b) { return a.connected > b.connected; });
-    }
-}
-
 static std::vector<DevCard> deviceCards(const DeviceStatus& d) {
     std::vector<DevCard> v;
     for (auto& m : app::cfg.models) {
@@ -100,7 +72,7 @@ static std::vector<DevCard> deviceCards(const DeviceStatus& d) {
             c.note = "In Xbox mode";
             v.push_back(c);
         }
-    sortCards(v, app::cfg.s.homeSort);
+    std::stable_sort(v.begin(), v.end(), [](const DevCard& a, const DevCard& b) { return a.connected > b.connected; });
     return v;
 }
 
@@ -139,17 +111,6 @@ static void pageHome(const DeviceStatus& d) {
     ImGui::TextUnformatted("Your devices");
     ImGui::PopFont();
     muted("Choose a device to customize it. Plume finds Logitech mice, keyboards and racing wheels by itself.");
-    ImGui::Dummy(ImVec2(0, 4 * s));
-    {
-        ImGui::AlignTextToFramePadding();
-        muted("Sort by");
-        ImGui::SameLine(0, 10 * s);
-        int sort = app::cfg.s.homeSort;
-        if (segmented("##homesort", {"Connected", "Name", "Type", "Battery"}, &sort, 360 * s)) {
-            app::cfg.s.homeSort = sort;
-            g_dirty = true;
-        }
-    }
     ImGui::Dummy(ImVec2(0, 10 * s));
     auto cards = deviceCards(d);
     float avail = ImGui::GetContentRegionAvail().x;
