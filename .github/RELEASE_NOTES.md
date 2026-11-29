@@ -2,14 +2,17 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-1.7.6.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-1.7.6.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-1.7.7.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-1.7.7.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.7.6
+## What's new in 1.7.7
+- **Start minimized** (Settings → Startup): Plume opens straight to the tray
+
+## Also new in 1.7.6
 - **Bigger charging icon**: large, sharp battery number filling the tray icon's height, with a full-height lightning bolt on its right
 
 ## Also new in 1.7.5

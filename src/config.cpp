@@ -585,6 +585,7 @@ bool saveConfig(const Config& c) {
     j["addedSkipper"] = c.addedSkipper;
     j["lastVersion"] = c.lastVersion;
     j["settings"] = {{"startWithWindows", c.s.startWithWindows}, {"runAsAdmin", c.s.runAsAdmin},
+                     {"startMinimized", c.s.startMinimized},
                      {"autoSwitch", c.s.autoSwitch},             {"restoreOnboard", c.s.restoreOnboard},
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
                      {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate}};
@@ -665,6 +666,7 @@ bool loadConfig(Config& c) {
             auto& s = j["settings"];
             n.s.startWithWindows = s.value("startWithWindows", true);
             n.s.runAsAdmin = s.value("runAsAdmin", false);
+            n.s.startMinimized = s.value("startMinimized", false);
             n.s.autoSwitch = s.value("autoSwitch", true);
             n.s.restoreOnboard = s.value("restoreOnboard", true);
             n.s.osd = s.value("osd", true);

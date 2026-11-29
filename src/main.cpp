@@ -100,10 +100,17 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
         if (hadConfig && app::cfg.lastVersion != PLUME_VERSION) justUpdated = true;
         app::cfg.lastVersion = PLUME_VERSION;
     }
+    bool startMinimized;
+    {
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+        startMinimized = app::cfg.s.startMinimized;
+    }
     app::saveNow();
+    // "Start minimized": straight to the tray (except "Restart as administrator", clicked from the open window)
+    if (startMinimized && (!restarting || justUpdated)) startInTray = true;
     if (justUpdated) {
-        app::showWhatsNew = true;
-        startInTray = false;
+        app::showWhatsNew = true;  // shown the next time the window opens
+        if (!startMinimized) startInTray = false;
         app::osd(L"Plume updated to " PLUME_VERSION_W);
     }
 
