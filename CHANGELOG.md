@@ -1,3 +1,6 @@
+## 1.7.5
+- **Cleaner charging icon**: the battery number next to the lightning bolt is solid and easy to read again, and the bolt is bolder and smooth instead of thin and jagged
+
 ## 1.7.4
 - **Live battery while charging**: plug in your mouse or keyboard and Plume checks the battery every 5 seconds, so the % climbs as it charges (every minute otherwise, like before)
 - Plume notices the cable going in or out right away when the device reports it, without waiting for the next check
