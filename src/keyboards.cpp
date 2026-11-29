@@ -185,10 +185,25 @@ bool Manager::initSession(Port& port, Session& s) {
     s.batteryFails = 0;
     app::onKeyboardConnected(m);
     readBattery(s);
-    s.nextBattery = GetTickCount64() + 60000;
     apply(s);
     publish();
     return true;
+}
+
+// Battery replies and battery events share one layout (parameters from byte 4).
+static bool parseBattery(uint16_t feature, const Packet& r, int& pct, bool& charging) {
+    if (r.size() <= 6) return false;
+    if (feature == F_UNIFIED_BATTERY) pct = r[4], charging = r[6] >= 1 && r[6] <= 3;
+    else if (feature == F_BATTERY_VOLTAGE) pct = voltPct((r[4] << 8) | r[5]), charging = r[6] & 0x80;
+    else if (feature == F_BATTERY_STATUS) pct = r[4], charging = r[6] >= 1 && r[6] <= 4;
+    else return false;
+    return true;
+}
+
+static uint16_t batteryFeature(Device& d) {
+    for (uint16_t f : {F_UNIFIED_BATTERY, F_BATTERY_VOLTAGE, F_BATTERY_STATUS})
+        if (d.featureIndex(f)) return f;
+    return 0;
 }
 
 void Manager::readBattery(Session& s) {
@@ -196,16 +211,10 @@ void Manager::readBattery(Session& s) {
     Device& d = *s.d;
     Packet r;
     bool ok = false;
-    if (d.featureIndex(F_UNIFIED_BATTERY)) {
-        if ((ok = d.call(F_UNIFIED_BATTERY, 1, {}, &r) && r.size() > 6)) s.battery = r[4], s.charging = r[6] >= 1 && r[6] <= 3;
-    } else if (d.featureIndex(F_BATTERY_VOLTAGE)) {
-        if ((ok = d.call(F_BATTERY_VOLTAGE, 0, {}, &r) && r.size() > 6))
-            s.battery = voltPct((r[4] << 8) | r[5]), s.charging = r[6] & 0x80;
-    } else if (d.featureIndex(F_BATTERY_STATUS)) {
-        if ((ok = d.call(F_BATTERY_STATUS, 0, {}, &r) && r.size() > 6)) s.battery = r[4], s.charging = r[6] >= 1 && r[6] <= 4;
-    }
+    if (uint16_t f = batteryFeature(d)) ok = d.call(f, f == F_UNIFIED_BATTERY ? 1 : 0, {}, &r) && parseBattery(f, r, s.battery, s.charging);
     if (!ok && ++s.batteryFails >= 2) s.ready = false;  // asleep / off
     if (ok) s.batteryFails = 0;
+    s.nextBattery = GetTickCount64() + (s.charging ? BATTERY_POLL_CHARGING_MS : BATTERY_POLL_MS);
 }
 
 void Manager::apply(Session& s) {
@@ -295,6 +304,14 @@ void Manager::notification(Transport* from, const Packet& p) {
     for (auto& sp : port->sessions) {
         Session& s = *sp;
         if (!s.ready || p[1] != s.idx || p[3] != 0) continue;  // events: function 0, software id 0
+        // battery event: cable in / out or a new level, sent by the keyboard itself
+        if (uint16_t bf = s.model.hasBattery ? batteryFeature(*s.d) : 0; bf && p[2] == s.d->featureIndex(bf)) {
+            if (parseBattery(bf, p, s.battery, s.charging)) {
+                s.nextBattery = GetTickCount64() + (s.charging ? BATTERY_POLL_CHARGING_MS : BATTERY_POLL_MS);
+                publish();
+            }
+            return;
+        }
         if (s.fiG && p[2] == s.fiG) {
             uint32_t mask = p[4] | (p[5] << 8) | (p[6] << 16) | ((uint32_t)(p.size() > 7 ? p[7] : 0) << 24);
             for (int i = 0; i < 32; ++i) {
@@ -427,8 +444,7 @@ void Manager::run() {
         for (auto& p : m_ports)
             for (auto& s : p->sessions)
                 if (s->ready && now >= s->nextBattery) {
-                    readBattery(*s);
-                    s->nextBattery = now + 60000;
+                    readBattery(*s);  // every 5 s while charging, every minute otherwise
                     publish();
                 }
     }

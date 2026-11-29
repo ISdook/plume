@@ -25,6 +25,8 @@ constexpr uint16_t F_DEVICE_NAME = 0x0005;
 constexpr uint16_t F_BATTERY_STATUS = 0x1000;
 constexpr uint16_t F_BATTERY_VOLTAGE = 0x1001;
 constexpr uint16_t F_UNIFIED_BATTERY = 0x1004;
+// How often a battery is read: every 5 s while charging (the % climbs live), every minute otherwise
+constexpr unsigned BATTERY_POLL_MS = 60000, BATTERY_POLL_CHARGING_MS = 5000;
 constexpr uint16_t F_REPROG_CONTROLS_V4 = 0x1B04;
 constexpr uint16_t F_ADJUSTABLE_DPI = 0x2201;
 constexpr uint16_t F_REPORT_RATE = 0x8060;

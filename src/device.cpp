@@ -115,6 +115,7 @@ private:
     void closeAll(bool restore);
     void markWaiting();
     void readBattery();
+    void setBattery(int pct, bool charging);  // stores it and plans the next read
     void readDpiCaps(MouseModel& m, DeviceStatus& st);
     void readRateCaps(MouseModel& m, DeviceStatus& st);
     void readButtons(MouseModel& m, DeviceStatus& st);
@@ -421,9 +422,39 @@ void Manager::initDevice() {
     m_lastDpi = 0;
     app::onMouseConnected(m);  // creates this mouse's settings in every profile if new
     readBattery();
-    m_nextBattery = GetTickCount64() + 60000;
     applyProfile(false);
     app::refreshTray();
+}
+
+// Battery replies and battery events share one layout (parameters from byte 4).
+static bool parseBattery(uint16_t feature, const Packet& r, int& pct, bool& charging) {
+    if (r.size() <= 6) return false;
+    if (feature == F_UNIFIED_BATTERY) {
+        pct = r[4];
+        charging = r[6] == 1 || r[6] == 2 || r[6] == 3;
+    } else if (feature == F_BATTERY_VOLTAGE) {
+        pct = voltageToPercent((r[4] << 8) | r[5]);
+        charging = r[6] & 0x80;
+    } else if (feature == F_BATTERY_STATUS) {
+        pct = r[4];
+        charging = r[6] >= 1 && r[6] <= 4;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+static uint16_t batteryFeature(Device& d) {
+    for (uint16_t f : {F_UNIFIED_BATTERY, F_BATTERY_VOLTAGE, F_BATTERY_STATUS})
+        if (d.featureIndex(f)) return f;
+    return 0;
+}
+
+void Manager::setBattery(int pct, bool charging) {
+    m_nextBattery = GetTickCount64() + (charging ? BATTERY_POLL_CHARGING_MS : BATTERY_POLL_MS);
+    std::lock_guard<std::mutex> lk(app::devMx);
+    app::dev.battery = pct;
+    app::dev.charging = charging;
 }
 
 void Manager::readBattery() {
@@ -432,33 +463,22 @@ void Manager::readBattery() {
     Packet r;
     int pct = -1;
     bool charging = false, ok = false;
-    if (d.featureIndex(F_UNIFIED_BATTERY)) {
-        if ((ok = d.call(F_UNIFIED_BATTERY, 1, {}, &r) && r.size() > 6)) {
-            pct = r[4];
-            charging = r[6] == 1 || r[6] == 2 || r[6] == 3;
-        }
-    } else if (d.featureIndex(F_BATTERY_VOLTAGE)) {
-        if ((ok = d.call(F_BATTERY_VOLTAGE, 0, {}, &r) && r.size() > 6)) {
-            int mv = (r[4] << 8) | r[5];
-            pct = voltageToPercent(mv);
-            charging = r[6] & 0x80;
-        }
-    } else if (d.featureIndex(F_BATTERY_STATUS)) {
-        if ((ok = d.call(F_BATTERY_STATUS, 0, {}, &r) && r.size() > 6)) {
-            pct = r[4];
-            charging = r[6] >= 1 && r[6] <= 4;
-        }
-    } else {
+    if (uint16_t f = batteryFeature(d))
+        ok = d.call(f, f == F_UNIFIED_BATTERY ? 1 : 0, {}, &r) && parseBattery(f, r, pct, charging);
+    else
         ok = d.ping();
-    }
     if (!ok) {
+        bool wasCharging;
+        {
+            std::lock_guard<std::mutex> lk(app::devMx);
+            wasCharging = app::dev.charging;
+        }
+        m_nextBattery = GetTickCount64() + (wasCharging ? BATTERY_POLL_CHARGING_MS : BATTERY_POLL_MS);
         if (++m_batteryFails >= 2) markWaiting();  // went to sleep / switched off
         return;
     }
     m_batteryFails = 0;
-    std::lock_guard<std::mutex> lk(app::devMx);
-    app::dev.battery = pct;
-    app::dev.charging = charging;
+    setBattery(pct, charging);
 }
 
 static int stageDpi(const MouseSettings& s, int stage) {
@@ -559,8 +579,18 @@ void Manager::handleNotification(const Packet& p) {
         return;
     }
     if (!m_ready || !m_dev || p[1] != m_dev->index()) return;
-    // Mouse button spy: big-endian 16-bit mask, bit n = button slot n
     if ((p[3] & 0x0F) != 0) return;  // a reply to someone's request, not an event
+    // Battery event: the mouse tells us itself when the cable goes in / out or the level changes
+    if (uint16_t bf = batteryFeature(*m_dev); bf && p[2] == m_dev->featureIndex(bf) && (p[3] >> 4) == 0) {
+        int pct = -1;
+        bool charging = false;
+        if (parseBattery(bf, p, pct, charging)) {
+            setBattery(pct, charging);
+            app::refreshTray();
+        }
+        return;
+    }
+    // Mouse button spy: big-endian 16-bit mask, bit n = button slot n
     if (m_spyOn && p[2] == m_fiSpy && (p[3] >> 4) == 0) {
         uint16_t mask = (uint16_t)((p[4] << 8) | p[5]);
         for (auto& sl : m_spySlots) {
@@ -658,8 +688,7 @@ void Manager::run() {
         }
 
         if (m_ready && now >= m_nextBattery) {
-            readBattery();
-            m_nextBattery = now + 60000;
+            readBattery();  // every 5 s while charging, every minute otherwise
             app::refreshTray();
         }
         if (!have) continue;
