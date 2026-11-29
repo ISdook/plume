@@ -1,3 +1,8 @@
+## 1.7.4
+- **Live battery while charging**: plug in your mouse or keyboard and Plume checks the battery every 5 seconds, so the % climbs as it charges (every minute otherwise, like before)
+- Plume notices the cable going in or out right away when the device reports it, without waiting for the next check
+- **Lightning bolt in the tray icon**: while charging, a small bolt sits on the right of the battery number
+
 ## 1.7.3
 - **RGB for all your Logitech gear**: headsets, speakers, the POWERPLAY mouse pad, microphones, lights and any other Logitech device with RGB now show up on Your devices with a **Lighting** page (colours, effects, brightness), next to the mice and keyboards that already had it
 - Like before, Plume only takes the lighting over when you turn on "Plume controls the lighting"; otherwise the device keeps its own
