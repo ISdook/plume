@@ -8,7 +8,6 @@
 #include "backends/imgui_impl_dx11.h"
 #include "misc/cpp/imgui_stdlib.h"
 #include "updater.h"
-#include "log.h"
 #include "art.h"
 #include <d3d11.h>
 #include <dwmapi.h>
@@ -147,10 +146,7 @@ static bool createDevice(HWND h) {
     if (hr == DXGI_ERROR_UNSUPPORTED)  // no GPU driver: software rasterizer
         hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, fls, 3, D3D11_SDK_VERSION, &sd,
                                            &g_sc, &g_dev, &fl, &g_ctx);
-    if (FAILED(hr)) {
-        plog::error("ui: Direct3D 11 device not created (hr 0x%08lX)", (unsigned long)hr);
-        return false;
-    }
+    if (FAILED(hr)) return false;
     createRT();
     return true;
 }
@@ -2114,11 +2110,6 @@ static void pageSettings(const DeviceStatus& d) {
     if (ImGui::Button(I_FOLDER "  Open settings folder")) {
         std::wstring dir = configDir();
         ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button(I_FOLDER "  Open logs folder")) {
-        std::wstring dir = plog::dir();
-        if (!dir.empty()) ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }
     ImGui::SameLine();
     if (dangerButton(I_POWER "  Exit Plume")) app::requestQuit();

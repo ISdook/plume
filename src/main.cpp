@@ -1,6 +1,4 @@
 #include "app.h"
-#include "log.h"
-#include "periph.h"
 #include "updater.h"
 #include <shellapi.h>
 #include <thread>
@@ -17,7 +15,6 @@ static bool checkElevated() {
 }
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
-    plog::init();  // error log + crash reports (%APPDATA%\\Plume\\logs)
     std::wstring args = cmdLine ? cmdLine : L"";
     bool startInTray = args.find(L"--tray") != std::wstring::npos;
     bool restarting = args.find(L"--restart") != std::wstring::npos;
@@ -94,7 +91,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     devmgr::start();
     kbd::start();
     wheels::start();
-    periph::start();
     hooks::start();
     updater::start();
     // first start of a new version (self-update, installer or manual): open Plume and show "What's new"
@@ -110,8 +106,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
         startInTray = false;
         app::osd(L"Plume updated to " PLUME_VERSION_W);
     }
-
-    if (plog::crashedLastTime()) app::osd(L"Plume closed unexpectedly last time. A crash report was saved (Settings \u2192 Open logs folder).");
 
     if (!startInTray) SetEvent(app::showEvent);
 
@@ -137,7 +131,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     devmgr::stop();
     kbd::stop();
     wheels::stop();
-    periph::stop();
     app::saveNow();
     if (app::trayHwnd) PostMessageW(app::trayHwnd, WM_APP + 30, 0, 0);
     if (trayThread.joinable()) trayThread.join();
