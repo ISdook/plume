@@ -2047,6 +2047,9 @@ static void pageSettings(const DeviceStatus& d) {
         g_dirty = true;
         app::applyAutostart();
     }
+    if (toggleRow("Start minimized", "Opening Plume puts it straight in the tray. Click the tray icon to open the window.",
+                  &st.startMinimized))
+        g_dirty = true;
     if (toggleRow("Start with administrator rights",
                   "Needed for button remaps and macros inside games that run as administrator. Windows asks for permission once.",
                   &st.runAsAdmin)) {

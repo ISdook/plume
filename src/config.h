@@ -218,6 +218,7 @@ std::string hotkeyName(int vk, int mods);
 
 struct Settings {
     bool startWithWindows = true;
+    bool startMinimized = false;  // opening Plume by hand also goes straight to the tray
     bool runAsAdmin = false;
     bool autoSwitch = true;
     bool restoreOnboard = true;

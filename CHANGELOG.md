@@ -1,3 +1,6 @@
+## 1.7.7
+- **Start minimized**: new switch in Settings → Startup. When it's on, opening Plume puts it straight in the tray instead of opening the window; click the tray icon to open it
+
 ## 1.7.6
 - **Bigger charging icon**: while charging, the battery number fills the whole height of the tray icon with sharp, bold digits, and the lightning bolt runs top to bottom on its right
 - At 100% on the cable the icon shows a big cyan "100"
