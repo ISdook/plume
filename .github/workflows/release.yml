@@ -28,8 +28,13 @@ jobs:
       - name: Run logic tests (compile only; they run on Windows)
         run: |
           x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DUNICODE -D_UNICODE -DNOMINMAX -D_WIN32_WINNT=0x0A00 \
-            tests/test_logic.cpp src/config.cpp src/devicedb.cpp src/lighting.cpp src/hidpp.cpp -o build/test_logic.exe \
+            tests/test_logic.cpp src/config.cpp src/devicedb.cpp src/lighting.cpp src/hidpp.cpp src/theme.cpp -o build/test_logic.exe \
             -static -lole32 -lshell32 -luuid -lhid -lsetupapi
+
+      - name: Run theme tests (contrast of every theme and accent; runs here)
+        run: |
+          g++ -std=c++17 -Wall tests/test_theme.cpp src/theme.cpp -o build/test_theme
+          ./build/test_theme
 
       - name: Build installer
         run: makensis installer.nsi
