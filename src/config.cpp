@@ -1,4 +1,5 @@
 #include "config.h"
+#include "theme.h"
 #include <windows.h>
 #include <shlobj.h>
 #include <algorithm>
@@ -588,7 +589,8 @@ bool saveConfig(const Config& c) {
                      {"startMinimized", c.s.startMinimized},
                      {"autoSwitch", c.s.autoSwitch},             {"restoreOnboard", c.s.restoreOnboard},
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
-                     {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate}};
+                     {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate},
+                     {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -673,6 +675,9 @@ bool loadConfig(Config& c) {
             n.s.closeToTray = s.value("closeToTray", true);
             n.s.trayBattery = s.value("trayBattery", true);
             n.s.autoUpdate = s.value("autoUpdate", true);
+            n.s.theme = theme::modeFromName(s.value("theme", std::string(theme::modeName(theme::kDefaultMode))));
+            if (!s.contains("accent") || !s["accent"].is_string() || !theme::parseHex(s["accent"].get<std::string>(), &n.s.accent))
+                n.s.accent = theme::kDefaultAccent;
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;

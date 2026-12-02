@@ -35,6 +35,7 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 | `src/wheels.cpp` | Racing wheels: rotation range, centering spring, force strength, rev lights, buttons, live test. |
 | `src/devicedb.cpp`, `src/art.cpp` | Which picture each device gets, and Plume's own drawings of mice, keyboards and wheels. |
 | `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
+| `src/theme.cpp` | Themes (System / Light / Dark / OLED) and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
 | `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
 | `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
 | `src/ui.cpp`, `src/ui_devices.inc` | The window (Dear ImGui + DirectX 11): your devices, then each device's pages. Only draws when something changes. |

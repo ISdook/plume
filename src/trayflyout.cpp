@@ -3,6 +3,7 @@
 // The drawing resources only exist while it is open.
 #include "app.h"
 #include "updater.h"
+#include "theme.h"
 #include <d2d1.h>
 #include <dwrite.h>
 #include <wincodec.h>
@@ -17,12 +18,23 @@ using namespace app;
 
 namespace {
 
-// palette (same as the main window)
-enum : uint32_t {
-    BG = 0x13151E, PANEL = 0x1A1D2A, HOVER = 0x242840, PRESS = 0x2E2858, LINE = 0x262A3B, EDGE = 0x2E3348,
-    TEXT = 0xE8EAF2, MUTED = 0x8A91A6, DIM = 0x5C6378, ACCENT = 0x7C5CFF, ACCENT_HI = 0x9479FF, CHIP = 0x1F2333,
-    GREEN = 0x34D399, AMBER = 0xFBBF24, RED = 0xF87171, WHITE = 0xFFFFFF,
-};
+// palette: the main window's theme (theme.h), loaded every time the flyout is laid out
+uint32_t BG, PANEL, HOVER, PRESS, LINE, EDGE, TEXT, TEXT_SOFT, MUTED, DIM, CHIP, GREEN, AMBER, RED, CYAN, TOGGLE_OFF;
+uint32_t ACCENT,   // accent fill
+    ACCENT_HI,     // accent fill, hovered
+    ACCENT_DOWN,   // accent fill, pressed
+    ACCENT_TX,     // accent as text / icons / focus outline
+    ON_ACCENT,     // text on an accent fill
+    EXIT_HOT, EXIT_DOWN;
+const uint32_t WHITE = 0xFFFFFF;
+void loadPalette() {
+    theme::Palette t = theme::current();
+    BG = t.light ? t.card : t.bg, PANEL = t.light ? t.bg : t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
+    LINE = t.divider, EDGE = t.border, TEXT = t.text, TEXT_SOFT = t.textSoft, MUTED = t.muted, DIM = t.dim, CHIP = t.frame;
+    GREEN = t.green, AMBER = t.amber, RED = t.red, CYAN = t.cyan, TOGGLE_OFF = t.toggleOff;
+    ACCENT = t.accent, ACCENT_HI = t.accentHover, ACCENT_DOWN = t.accentActive, ACCENT_TX = t.accentText, ON_ACCENT = t.onAccent;
+    EXIT_HOT = t.dangerBg, EXIT_DOWN = t.dangerHover;
+}
 // Segoe Fluent Icons / Segoe MDL2 Assets
 const wchar_t IC_DESKTOP = 0xE7F4, IC_GAME = 0xE7FC, IC_CHECK = 0xE73E, IC_MORE = 0xE712, IC_AUTO = 0xE8AB,
               IC_BATTERY = 0xE83F, IC_DOWNLOAD = 0xE896, IC_SYNC = 0xE895, IC_OPEN = 0xE8A7, IC_POWER = 0xE7E8,
@@ -280,11 +292,11 @@ void sectionLabel(float y, const wchar_t* left, const std::wstring& right) {
     if (!right.empty()) text(right, 11.5f, 0, rc(W - 170, y, 150, 20), MUTED, DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 void toggleSwitch(float x, float y, float t) {  // 36 x 20, t = 0 off .. 1 on
-    D2D1_COLOR_F off = col(0x343A50), on = col(ACCENT);
+    D2D1_COLOR_F off = col(TOGGLE_OFF), on = col(ACCENT);
     D2D1_COLOR_F m{off.r + (on.r - off.r) * t, off.g + (on.g - off.g) * t, off.b + (on.b - off.b) * t, 1};
     g_br->SetColor(m);
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(rc(x, y, 36, 20), 10 * s, 10 * s), g_br);
-    g_br->SetColor(col(WHITE));
+    g_br->SetColor(col(theme::mix(WHITE, ON_ACCENT, t)));
     float cx = x + 10 + t * 16;
     g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx * s, (y + 10) * s), 7 * s, 7 * s), g_br);
 }
@@ -298,6 +310,7 @@ void battery(float x, float y, int pct, uint32_t c) {  // 20 x 10 body + nub
 // ---------------------------------------------------------------- layout + paint (one pass)
 // With draw=false it only computes g_items and the panel height.
 void build(const Snap& n, bool draw) {
+    loadPalette();
     g_items.clear();
     auto add = [&](Kind k, int arg, D2D1_RECT_F r) {
         g_items.push_back({k, arg, r});
@@ -310,7 +323,7 @@ void build(const Snap& n, bool draw) {
         if (pressed) fill(it.r, rad, PRESS);
         else if (hot) fill(it.r, rad, HOVER);
         else if (baseA > 0) fill(it.r, rad, base, baseA);
-        if (g_kbd && idx == g_focus) stroke(it.r, rad, ACCENT_HI, 1, 1.5f);
+        if (g_kbd && idx == g_focus) stroke(it.r, rad, ACCENT_TX, 1, 1.5f);
     };
     float y = 8;
 
@@ -332,7 +345,7 @@ void build(const Snap& n, bool draw) {
             }
             float right = W - 20;
             if (n.devState == DeviceStatus::Connected && n.battery >= 0) {
-                uint32_t bc = n.charging ? 0x22D3EE : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : GREEN;
+                uint32_t bc = n.charging ? CYAN : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : GREEN;
                 std::wstring pct = std::to_wstring(n.battery) + L"%";
                 float tw = textWidth(pct, 12, 1);
                 float pw = tw + 42 + (n.charging && !g_iconFont.empty() ? 12 : 0);
@@ -371,10 +384,10 @@ void build(const Snap& n, bool draw) {
         int i = add(K_PROFILE, pi, rc(8, y, W - 16, 34));
         rowBg(i, 8, ACCENT, act ? 0.12f : 0);
         if (draw) {
-            if (act) fill(rc(8, y + 9, 3, 16), 1.5f, ACCENT);
-            icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 14, 32, y + 17, act ? ACCENT_HI : MUTED);
-            text(p.name, 13, act ? 1 : 0, rc(52, y, W - 52 - 44, 34), act ? TEXT : 0xC9CEDC);
-            if (act) icon(IC_CHECK, 13, W - 30, y + 17, ACCENT_HI);
+            if (act) fill(rc(8, y + 9, 3, 16), 1.5f, ACCENT_TX);
+            icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 14, 32, y + 17, act ? ACCENT_TX : MUTED);
+            text(p.name, 13, act ? 1 : 0, rc(52, y, W - 52 - 44, 34), act ? TEXT : TEXT_SOFT);
+            if (act) icon(IC_CHECK, 13, W - 30, y + 17, ACCENT_TX);
         }
         y += 34 + 2;
     }
@@ -404,11 +417,11 @@ void build(const Snap& n, bool draw) {
                 const D2D1_RECT_F& rr = g_items[i].r;
                 if (sel) fill(rr, 8, hot ? ACCENT_HI : ACCENT);
                 else fill(rr, 8, i == g_pressed && hot ? PRESS : hot ? HOVER : CHIP);
-                if (g_kbd && i == g_focus) stroke(rr, 8, sel ? WHITE : ACCENT_HI, 1, 1.5f);
+                if (g_kbd && i == g_focus) stroke(rr, 8, sel ? ON_ACCENT : ACCENT_TX, 1, 1.5f);
                 D2D1_RECT_F tr = rr;
                 tr.left /= s, tr.top /= s, tr.right /= s, tr.bottom /= s;
                 text(std::to_wstring(n.stages[k]), 13, sel ? 1 : 0, rc(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top),
-                     sel ? WHITE : 0xC9CEDC, DWRITE_TEXT_ALIGNMENT_CENTER);
+                     sel ? ON_ACCENT : TEXT_SOFT, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
         }
         y += ((cnt + perRow - 1) / perRow) * (34 + gap) - gap + 12;
@@ -444,10 +457,10 @@ void build(const Snap& n, bool draw) {
         if (k != K_NONE) rowBg(i, 8, ACCENT, k == K_UPDATE ? 0.14f : 0);
         if (draw) {
             if (u.state == State::Available) {
-                icon(IC_DOWNLOAD, 14, 32, y + 18, ACCENT_HI);
+                icon(IC_DOWNLOAD, 14, 32, y + 18, ACCENT_TX);
                 text(L"Update to Plume " + toWide(u.latest), 13, 1, rc(52, y, W - 52 - 70, 36), TEXT);
                 fill(rc(W - 20 - 40, y + 9, 40, 18), 9, ACCENT);
-                text(L"New", 10.5f, 1, rc(W - 20 - 40, y + 9, 40, 18), WHITE, DWRITE_TEXT_ALIGNMENT_CENTER);
+                text(L"New", 10.5f, 1, rc(W - 20 - 40, y + 9, 40, 18), ON_ACCENT, DWRITE_TEXT_ALIGNMENT_CENTER);
             } else if (busy) {
                 icon(u.state == State::Checking ? IC_SYNC : IC_DOWNLOAD, 14, 32, y + 18, MUTED);
                 std::wstring t = u.state == State::Checking ? L"Checking for updates…"
@@ -455,7 +468,7 @@ void build(const Snap& n, bool draw) {
                                                                 : L"Downloading the update…";
                 text(t, 13, 0, rc(52, y, W - 52 - 60, 36), MUTED);
                 if (u.state == State::Downloading) {
-                    text(std::to_wstring(u.progress) + L"%", 12, 1, rc(W - 80, y, 60, 36), ACCENT_HI, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    text(std::to_wstring(u.progress) + L"%", 12, 1, rc(W - 80, y, 60, 36), ACCENT_TX, DWRITE_TEXT_ALIGNMENT_TRAILING);
                     fill(rc(52, y + 30, W - 52 - 20, 3), 1.5f, CHIP);
                     fill(rc(52, y + 30, (W - 52 - 20) * std::max(0, std::min(100, u.progress)) / 100.f, 3), 1.5f, ACCENT);
                 }
@@ -477,18 +490,18 @@ void build(const Snap& n, bool draw) {
         int i = add(K_OPEN, 0, rc(8, y, openW, 38));
         if (draw) {
             bool hot = i == g_hot;
-            fill(g_items[i].r, 9, i == g_pressed && hot ? 0x6A4BEB : hot ? ACCENT_HI : ACCENT);
-            if (g_kbd && i == g_focus) stroke(g_items[i].r, 9, WHITE, 1, 1.5f);
+            fill(g_items[i].r, 9, i == g_pressed && hot ? ACCENT_DOWN : hot ? ACCENT_HI : ACCENT);
+            if (g_kbd && i == g_focus) stroke(g_items[i].r, 9, ON_ACCENT, 1, 1.5f);
             float tw = textWidth(L"Open Plume", 13, 1) + (g_iconFont.empty() ? 0 : 22);
             float x0 = 8 + (openW - tw) / 2;
-            if (!g_iconFont.empty()) icon(IC_OPEN, 13, x0 + 7, y + 19, WHITE), x0 += 22;
-            text(L"Open Plume", 13, 1, rc(x0, y, openW, 38), WHITE);
+            if (!g_iconFont.empty()) icon(IC_OPEN, 13, x0 + 7, y + 19, ON_ACCENT), x0 += 22;
+            text(L"Open Plume", 13, 1, rc(x0, y, openW, 38), ON_ACCENT);
         }
         int e = add(K_EXIT, 0, rc(8 + openW + gap, y, exitW, 38));
         if (draw) {
             bool hot = e == g_hot;
-            fill(g_items[e].r, 9, e == g_pressed && hot ? 0x3A2230 : hot ? 0x2C2030 : CHIP);
-            if (g_kbd && e == g_focus) stroke(g_items[e].r, 9, ACCENT_HI, 1, 1.5f);
+            fill(g_items[e].r, 9, e == g_pressed && hot ? EXIT_DOWN : hot ? EXIT_HOT : CHIP);
+            if (g_kbd && e == g_focus) stroke(g_items[e].r, 9, ACCENT_TX, 1, 1.5f);
             float tw = textWidth(L"Exit", 13, 0) + (g_iconFont.empty() ? 0 : 22);
             float x0 = 8 + openW + gap + (exitW - tw) / 2;
             uint32_t c = hot ? RED : TEXT;

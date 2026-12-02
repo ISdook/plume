@@ -104,6 +104,13 @@ int main() {
     CHECK(saveConfig(d));
     Config e;
     CHECK(loadConfig(e) && e.macros.size() == 2 && e.macros[0].builtIn && !e.macros[0].enabled && e.macros[1].enabled);
+    // theme + accent survive a save / load; older configs (no "theme") get the defaults
+    CHECK(e.s.theme == 2 && e.s.accent == 0x7C5CFF);
+    e.s.theme = 3;
+    e.s.accent = 0x1A1A2E;
+    CHECK(saveConfig(e));
+    Config th;
+    CHECK(loadConfig(th) && th.s.theme == 3 && th.s.accent == 0x1A1A2E);
     DeleteFileW((dir + L"\\config.json").c_str());
     // model names from product IDs: SUPERLIGHT v1 vs v2, no "PRO X"
     CHECK(modelNameFor({0x4093}, "PRO X Wireless") == "SUPERLIGHT");

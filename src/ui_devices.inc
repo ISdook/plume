@@ -32,7 +32,7 @@ static const char* lightTypeName(int t, const std::string& name) {
 
 // simple vector pictures for the lighting-only devices
 static void lightDevPicture(ImDrawList* dl, ImVec2 c, float r, const char* kind, bool on) {
-    ImU32 body = C(on ? 0xD6D9E4 : 0x8A8FA0), dark = C(0x2A2E3A), acc = C(ACCENT, on ? 255 : 120);
+    ImU32 body = C(on ? T.artBody : T.artBodyOff), dark = C(T.artDark), acc = C(ACCENT_TEXT, on ? 255 : 120);
     float t = r * 0.06f;
     std::string k = kind;
     if (k == "Headset") {
@@ -68,7 +68,7 @@ static void lightDevPicture(ImDrawList* dl, ImVec2 c, float r, const char* kind,
         }
     } else if (k == "Mouse pad") {
         ImVec2 a(c.x - r * 0.95f, c.y - r * 0.55f), b(c.x + r * 0.95f, c.y + r * 0.6f);
-        dl->AddRectFilled(a, b, C(0x1C1F2A), r * 0.12f);
+        dl->AddRectFilled(a, b, C(T.artPad), r * 0.12f);
         dl->AddRect(a, b, acc, r * 0.12f, 0, t);
         dl->AddRectFilled(ImVec2(a.x + r * 0.1f, a.y + r * 0.08f), ImVec2(a.x + r * 0.4f, a.y + r * 0.16f), body, r * 0.04f);
     } else if (k == "Light") {
@@ -203,10 +203,11 @@ static void pageHome(const DeviceStatus& d) {
         }
         ImDrawList* dl = DL();
         dl->AddRectFilled(p, p + ImVec2(cw, ch), C(hov ? CARD_HI : CARD), 16 * s);
-        if (hov) dl->AddRect(p, p + ImVec2(cw, ch), C(ACCENT, 160), 16 * s, 0, 1.5f * s);
+        if (hov) dl->AddRect(p, p + ImVec2(cw, ch), C(ACCENT_TEXT, 200), 16 * s, 0, 1.5f * s);
+        else dl->AddRect(p, p + ImVec2(cw, ch), C(BORDER), 16 * s, 0, 1.f);
         // picture
         ImVec2 ip = p + ImVec2(20 * s, 18 * s), is(cw - 40 * s, 150 * s);
-        dl->AddRectFilled(ip, ip + is, C(0x13151E), 12 * s);
+        dl->AddRectFilled(ip, ip + is, C(WELL), 12 * s);
         if (c.connected) dl->AddCircleFilled(ip + is * 0.5f, is.y * 0.42f, C(ACCENT, 18), 48);
         ImGui::PushFont(fSmall);
         float pad = c.kind == DevKind::Keyboard ? 10 * s : 16 * s;
@@ -300,13 +301,13 @@ static void mouseArt(ImVec2 size, const MouseModel& mm, const std::vector<int>& 
         for (auto* b : col) b->at.x = x;
     }
     for (auto& b : bs) {
-        DL()->AddLine(b.from, b.at, C(g_selBtn == b.id ? ACCENT : 0x3A4160), 1 * s);
-        DL()->AddCircleFilled(b.at, 10 * s, C(g_selBtn == b.id ? ACCENT : 0x2A2F45), 20);
+        DL()->AddLine(b.from, b.at, C(g_selBtn == b.id ? ACCENT_TEXT : BADGE_LINE), 1 * s);
+        DL()->AddCircleFilled(b.at, 10 * s, C(g_selBtn == b.id ? ACCENT : BADGE), 20);
         char t[4];
         snprintf(t, sizeof t, "%d", b.num);
         ImGui::PushFont(fSmall);
         ImVec2 ts = ImGui::CalcTextSize(t);
-        DL()->AddText(b.at - ts / 2, C(0xFFFFFF), t);
+        DL()->AddText(b.at - ts / 2, C(g_selBtn == b.id ? ON_ACCENT : TEXT), t);
         ImGui::PopFont();
     }
 }
@@ -329,7 +330,7 @@ static bool swatches(uint32_t* rgb) {
         ImGui::InvisibleButton("##sw", ImVec2(r * 2, r * 2));
         if (ImGui::IsItemClicked()) *rgb = sw[i], ch = true;
         DL()->AddCircleFilled(p + ImVec2(r, r), r - 1, C(sw[i] ? sw[i] : 0x0B0C10), 20);
-        DL()->AddCircle(p + ImVec2(r, r), r, C(*rgb == sw[i] ? 0xFFFFFF : 0x3A4160), 20, (*rgb == sw[i] ? 2 : 1) * s);
+        DL()->AddCircle(p + ImVec2(r, r), r, C(*rgb == sw[i] ? TEXT : BADGE_LINE), 20, (*rgb == sw[i] ? 2 : 1) * s);
         if (ImGui::IsItemHovered()) ImGui::SetTooltip(sw[i] ? "Colour" : "Off (black)");
         ImGui::PopID();
         ImGui::SameLine(0, 6 * s);
@@ -594,16 +595,16 @@ static void pageKbKeys() {
         if (ImGui::IsItemClicked()) g_selKey = id;
         ImGui::PushFont(fSemi);
         std::string nm = keyName(id);
-        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), C(sel ? ACCENT : 0x2A2F45), 8 * s);
+        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), C(sel ? ACCENT : BADGE), 8 * s);
         std::string sh = id == KEY_MR ? "MR" : nm;
         ImVec2 ts = ImGui::CalcTextSize(sh.c_str());
-        DL()->AddText(rp + ImVec2(17 * s, 20 * s) - ts / 2, C(0xFFFFFF), sh.c_str());
+        DL()->AddText(rp + ImVec2(17 * s, 20 * s) - ts / 2, C(sel ? ON_ACCENT : TEXT), sh.c_str());
         DL()->AddText(rp + ImVec2(48 * s, 1 * s), C(TEXT), nm.c_str());
         ImGui::PopFont();
         Binding cb = ks.get(id);
         ImGui::PushFont(fSmall);
         std::string sum = cb.act == Act::Default ? "Normal" : bindingSummary(cb, app::cfg);
-        DL()->AddText(rp + ImVec2(48 * s, 22 * s), C(cb.act == Act::Default ? MUTED : ACCENT_HI), sum.c_str());
+        DL()->AddText(rp + ImVec2(48 * s, 22 * s), C(cb.act == Act::Default ? MUTED : ACCENT_TEXT), sum.c_str());
         ImGui::PopFont();
         if (sel) {
             ImGui::Dummy(ImVec2(0, 4 * s));
@@ -901,13 +902,13 @@ static void pageWheelButtons() {
         bool down = (lv.buttons >> i) & 1;
         bool bound = ws.get(id).act != Act::Default;
         if (down) g_selWheelBtn = id;
-        DL()->AddRectFilled(q, q + ImVec2(cell, cell * 0.8f), C(down ? ACCENT : g_selWheelBtn == id ? 0x2F3550 : 0x222738), 8 * s);
+        DL()->AddRectFilled(q, q + ImVec2(cell, cell * 0.8f), C(down ? ACCENT : g_selWheelBtn == id ? BTN_HI : FRAME), 8 * s);
         if (bound) DL()->AddCircleFilled(q + ImVec2(cell - 7 * s, 7 * s), 3 * s, C(ACCENT2), 10);
         char t[8];
         snprintf(t, sizeof t, "%d", i + 1);
         ImGui::PushFont(fSemi);
         ImVec2 ts = ImGui::CalcTextSize(t);
-        DL()->AddText(q + ImVec2(cell, cell * 0.8f) / 2 - ts / 2, C(0xFFFFFF), t);
+        DL()->AddText(q + ImVec2(cell, cell * 0.8f) / 2 - ts / 2, C(down ? ON_ACCENT : TEXT), t);
         ImGui::PopFont();
         ImGui::PopID();
     }
@@ -969,7 +970,7 @@ static void pageWheelTest() {
         ImGui::SameLine(120 * s);
         ImVec2 q = ImGui::GetCursorScreenPos();
         float bw = ImGui::GetContentRegionAvail().x - 70 * s;
-        DL()->AddRectFilled(q + ImVec2(0, 5 * s), q + ImVec2(bw, 13 * s), C(0x222738), 4 * s);
+        DL()->AddRectFilled(q + ImVec2(0, 5 * s), q + ImVec2(bw, 13 * s), C(FRAME), 4 * s);
         DL()->AddRectFilled(q + ImVec2(0, 5 * s), q + ImVec2(bw * t, 13 * s), C(ACCENT), 4 * s);
         ImGui::Dummy(ImVec2(bw, 18 * s));
         ImGui::SameLine();
@@ -979,6 +980,6 @@ static void pageWheelTest() {
     int pressed = 0;
     for (int i = 0; i < 32; ++i)
         if ((lv.buttons >> i) & 1) pressed = i + 1;
-    if (pressed) textColored(fBody, ACCENT_HI, "Button %d is pressed", pressed);
+    if (pressed) textColored(fBody, ACCENT_TEXT, "Button %d is pressed", pressed);
     endCard();
 }

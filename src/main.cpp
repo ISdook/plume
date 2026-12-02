@@ -1,5 +1,6 @@
 #include "app.h"
 #include "updater.h"
+#include "theme.h"
 #include <shellapi.h>
 #include <thread>
 #include <algorithm>
@@ -55,6 +56,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
             app::cfg.s.startWithWindows = false;
         app::saveNow();
     }
+    theme::set(app::cfg.s.theme, app::cfg.s.accent);  // before any window exists, so nothing flashes the wrong theme
     {
         auto& p = app::cfg.profiles[0];
         app::activeProfileId = p.id;
