@@ -1,5 +1,6 @@
 #include "app.h"
 #include "updater.h"
+#include "theme.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <thread>
@@ -581,16 +582,18 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             HDC dc = BeginPaint(h, &ps);
             RECT rc;
             GetClientRect(h, &rc);
-            HBRUSH bg = CreateSolidBrush(RGB(22, 24, 34));
+            theme::Palette tp = theme::current();
+            auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
+            HBRUSH bg = CreateSolidBrush(ref(tp.light ? tp.card : tp.popup));
             FillRect(dc, &rc, bg);
             DeleteObject(bg);
             int s = rc.bottom;  // height
             RECT bar = {s / 4, s / 3, s / 4 + s / 14 + 1, s - s / 3};
-            HBRUSH ac = CreateSolidBrush(RGB(124, 92, 255));
+            HBRUSH ac = CreateSolidBrush(ref(tp.accentText));
             FillRect(dc, &bar, ac);
             DeleteObject(ac);
             SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, RGB(236, 238, 245));
+            SetTextColor(dc, ref(tp.text));
             HGDIOBJ old = SelectObject(dc, g_osdFont);
             RECT tr = rc;
             tr.left += s / 4 + s / 14 + s / 5;
@@ -682,7 +685,11 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             updateTip();
             flyout::refresh();
             return 0;
-        case WM_SETTINGCHANGE: updateTip(); return 0;  // light/dark taskbar switch
+        case WM_SETTINGCHANGE:  // light/dark taskbar or apps switch
+            updateTip();
+            theme::systemChanged();  // "System" theme follows Windows (the main window also picks this up)
+            flyout::refresh();
+            return 0;
         case WM_TRAY_OSD: {
             auto* s = (std::wstring*)lp;
             showOsd(*s);

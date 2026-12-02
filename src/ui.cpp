@@ -9,6 +9,7 @@
 #include "misc/cpp/imgui_stdlib.h"
 #include "updater.h"
 #include "art.h"
+#include "theme.h"
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <commdlg.h>
@@ -25,11 +26,32 @@ namespace ui {
 // ---------------------------------------------------------------- palette
 static ImU32 C(uint32_t rgb, int a = 255) { return IM_COL32((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, a); }
 static ImVec4 V(uint32_t rgb, float a = 1.f) { return ImGui::ColorConvertU32ToFloat4(C(rgb, (int)(a * 255))); }
-enum : uint32_t {
-    BG = 0x0E1016, SIDEBAR = 0x12141C, CARD = 0x181B26, CARD_HI = 0x1F2331, BORDER = 0x252A3A, FRAME = 0x222738,
-    TEXT = 0xE8EAF2, MUTED = 0x8A91A6, DIM = 0x5C6378, ACCENT = 0x7C5CFF, ACCENT_HI = 0x9479FF, ACCENT2 = 0x22D3EE,
-    GREEN = 0x34D399, AMBER = 0xFBBF24, RED = 0xF87171,
-};
+// Theme tokens (theme.h). Filled by loadTheme() from the current palette; switching the theme only
+// changes these values and ImGui's style colours, so the next frame simply draws with the new ones.
+static theme::Palette T;
+static uint32_t g_themeGen = 0;
+static uint32_t BG, SIDEBAR, CARD, CARD_HI, BORDER, FRAME, TEXT, MUTED, DIM, GREEN, AMBER, RED;
+static uint32_t ACCENT,   // accent fill
+    ACCENT_HI,            // accent fill, hovered
+    ACCENT2,              // cyan status colour (charging, key-up steps)
+    ON_ACCENT,            // text / icons on an accent fill
+    ACCENT_TEXT,          // accent used as text, icons and outlines
+    ACCENT_SUBTLE, ACCENT_BORDER;
+static uint32_t POPUP, WELL, DIVIDER, TEXT_SOFT, TEXT_NAV, ICON_LINE, HOVER_OVL, TOGGLE_OFF, TOGGLE_OFF_HI, BADGE, BADGE_LINE,
+    BTN_DIM, BTN_HI, DANGER_BG, DANGER_HI, DANGER_TEXT;
+static int HOVER_A = 10;
+static void loadTheme() {
+    T = theme::current();
+    BG = T.bg, SIDEBAR = T.sidebar, CARD = T.card, CARD_HI = T.cardHi, BORDER = T.border, FRAME = T.frame;
+    TEXT = T.text, MUTED = T.muted, DIM = T.dim, GREEN = T.green, AMBER = T.amber, RED = T.red;
+    ACCENT = T.accent, ACCENT_HI = T.accentHover, ACCENT2 = T.cyan, ON_ACCENT = T.onAccent, ACCENT_TEXT = T.accentText;
+    ACCENT_SUBTLE = T.accentSubtle, ACCENT_BORDER = T.accentBorder;
+    POPUP = T.popup, WELL = T.well, DIVIDER = T.divider, TEXT_SOFT = T.textSoft, TEXT_NAV = T.textNav, ICON_LINE = T.iconLine;
+    HOVER_OVL = T.hoverOverlay, HOVER_A = T.hoverAlpha, TOGGLE_OFF = T.toggleOff, TOGGLE_OFF_HI = T.toggleOffHover;
+    BADGE = T.badge, BADGE_LINE = T.badgeLine, BTN_DIM = T.buttonDim, BTN_HI = T.buttonHover;
+    DANGER_BG = T.dangerBg, DANGER_HI = T.dangerHover, DANGER_TEXT = T.dangerText;
+    art::setTheme(T.accent, T.muted, T.dim, T.light);
+}
 
 // Segoe Fluent Icons / Segoe MDL2 Assets code points
 #define I_BOLT ""
@@ -258,7 +280,8 @@ static void buildFonts() {
 static void applyStyle() {
     ImGuiStyle& st = ImGui::GetStyle();
     st = ImGuiStyle();
-    ImGui::StyleColorsDark(&st);
+    if (T.light) ImGui::StyleColorsLight(&st);
+    else ImGui::StyleColorsDark(&st);
     st.WindowRounding = 0;
     st.ChildRounding = 12;
     st.FrameRounding = 8;
@@ -282,28 +305,47 @@ static void applyStyle() {
     c[ImGuiCol_TextDisabled] = V(MUTED);
     c[ImGuiCol_WindowBg] = V(BG);
     c[ImGuiCol_ChildBg] = V(0, 0);
-    c[ImGuiCol_PopupBg] = V(0x1C2030);
+    c[ImGuiCol_PopupBg] = V(POPUP);
     c[ImGuiCol_Border] = V(BORDER);
     c[ImGuiCol_FrameBg] = V(FRAME);
-    c[ImGuiCol_FrameBgHovered] = V(0x2A3044);
-    c[ImGuiCol_FrameBgActive] = V(0x30364D);
-    c[ImGuiCol_Button] = V(0x252A3C);
-    c[ImGuiCol_ButtonHovered] = V(0x2F3550);
-    c[ImGuiCol_ButtonActive] = V(0x3A4160);
-    c[ImGuiCol_Header] = V(0x2A2F46);
-    c[ImGuiCol_HeaderHovered] = V(0x30364F);
-    c[ImGuiCol_HeaderActive] = V(0x3A4160);
+    c[ImGuiCol_FrameBgHovered] = V(T.frameHover);
+    c[ImGuiCol_FrameBgActive] = V(T.frameActive);
+    c[ImGuiCol_Button] = V(T.button);
+    c[ImGuiCol_ButtonHovered] = V(T.buttonHover);
+    c[ImGuiCol_ButtonActive] = V(T.buttonActive);
+    c[ImGuiCol_Header] = V(T.frameHover);
+    c[ImGuiCol_HeaderHovered] = V(T.frameActive);
+    c[ImGuiCol_HeaderActive] = V(T.buttonActive);
     c[ImGuiCol_SliderGrab] = V(ACCENT);
     c[ImGuiCol_SliderGrabActive] = V(ACCENT_HI);
-    c[ImGuiCol_CheckMark] = V(0xFFFFFF);
+    c[ImGuiCol_CheckMark] = V(ACCENT_TEXT);
     c[ImGuiCol_ScrollbarBg] = V(0, 0);
-    c[ImGuiCol_ScrollbarGrab] = V(0x2A3042);
-    c[ImGuiCol_ScrollbarGrabHovered] = V(0x353C52);
-    c[ImGuiCol_ScrollbarGrabActive] = V(0x404862);
+    c[ImGuiCol_ScrollbarGrab] = V(T.scroll);
+    c[ImGuiCol_ScrollbarGrabHovered] = V(T.scrollHover);
+    c[ImGuiCol_ScrollbarGrabActive] = V(T.scrollActive);
     c[ImGuiCol_Separator] = V(BORDER);
+    c[ImGuiCol_SeparatorHovered] = V(ACCENT_TEXT, 0.6f);
+    c[ImGuiCol_SeparatorActive] = V(ACCENT_TEXT);
+    c[ImGuiCol_ResizeGrip] = V(0, 0);
+    c[ImGuiCol_ResizeGripHovered] = V(ACCENT_TEXT, 0.5f);
+    c[ImGuiCol_ResizeGripActive] = V(ACCENT_TEXT);
+    c[ImGuiCol_Tab] = V(T.button);
+    c[ImGuiCol_TabHovered] = V(T.buttonHover);
+    c[ImGuiCol_TabSelected] = V(ACCENT_SUBTLE);
+    c[ImGuiCol_TitleBg] = c[ImGuiCol_TitleBgActive] = c[ImGuiCol_TitleBgCollapsed] = V(SIDEBAR);
+    c[ImGuiCol_MenuBarBg] = V(SIDEBAR);
+    c[ImGuiCol_TableHeaderBg] = V(CARD_HI);
+    c[ImGuiCol_TableBorderStrong] = V(BORDER);
+    c[ImGuiCol_TableBorderLight] = V(DIVIDER);
+    c[ImGuiCol_TableRowBgAlt] = V(HOVER_OVL, HOVER_A / 255.f);
+    c[ImGuiCol_PlotLines] = c[ImGuiCol_PlotHistogram] = V(ACCENT_TEXT);
+    c[ImGuiCol_PlotLinesHovered] = c[ImGuiCol_PlotHistogramHovered] = V(ACCENT_HI);
+    c[ImGuiCol_DragDropTarget] = V(ACCENT_TEXT);
+    c[ImGuiCol_TextLink] = V(ACCENT_TEXT);
     c[ImGuiCol_TextSelectedBg] = V(ACCENT, 0.35f);
-    c[ImGuiCol_NavHighlight] = V(ACCENT, 0.6f);
-    c[ImGuiCol_ModalWindowDimBg] = V(0x000000, 0.55f);
+    c[ImGuiCol_NavCursor] = V(T.focus);
+    c[ImGuiCol_NavWindowingHighlight] = V(T.focus, 0.7f);
+    c[ImGuiCol_NavWindowingDimBg] = c[ImGuiCol_ModalWindowDimBg] = V(0x000000, T.dimAlpha);
     st.ScaleAllSizes(s);
 }
 
@@ -335,21 +377,35 @@ static void muted(const char* fmt, ...) {
 
 static bool beginCard(const char* id, ImVec2 size, uint32_t bg = CARD) {
     ImGui::PushStyleColor(ImGuiCol_ChildBg, V(bg));
+    ImGui::PushStyleColor(ImGuiCol_Border, V(BORDER));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * s, 18 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, 14 * s);
-    ImGuiChildFlags cf = ImGuiChildFlags_AlwaysUseWindowPadding;
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, 1.f);
+    ImGuiChildFlags cf = ImGuiChildFlags_AlwaysUseWindowPadding | ImGuiChildFlags_Borders;
     if (size.y == 0) cf |= ImGuiChildFlags_AutoResizeY;
     bool r = ImGui::BeginChild(id, size, cf, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
     return r;
 }
-static void endCard() { ImGui::EndChild(); }
+static void endCard() {
+    ImGui::EndChild();
+    // soft shadow under the card on the light theme (the parent draws before its children, so it lands underneath)
+    if (T.shadowAlpha > 0) {
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (int i = 1; i <= 4; ++i) {
+            float g = i * 1.5f * s;
+            dl->AddRectFilled(a + ImVec2(-g * 0.5f, g * 0.4f), b + ImVec2(g * 0.5f, g * 1.1f), C(0x000000, T.shadowAlpha / i),
+                              14 * s + g);
+        }
+    }
+}
 
 static void cardTitle(const char* icon, const char* title, const char* sub = nullptr) {
     ImGui::PushFont(fSemi);
     if (icon) {
-        ImGui::PushStyleColor(ImGuiCol_Text, V(ACCENT_HI));
+        ImGui::PushStyleColor(ImGuiCol_Text, V(ACCENT_TEXT));
         ImGui::TextUnformatted(icon);
         ImGui::PopStyleColor();
         ImGui::SameLine(0, 10 * s);
@@ -371,9 +427,21 @@ static bool coloredButton(const char* label, uint32_t base, uint32_t hover, ImVe
     ImGui::PopStyleColor(4);
     return r;
 }
-static bool accentButton(const char* label, ImVec2 size = ImVec2(0, 0)) { return coloredButton(label, ACCENT, ACCENT_HI, size); }
+static bool accentButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
+    // an accent close to the card colour (e.g. a very dark accent on Dark / OLED) gets an outline so the button stays visible
+    if (T.accentEdge) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.f);
+        ImGui::PushStyleColor(ImGuiCol_Border, V(ACCENT_BORDER));
+    }
+    bool r = coloredButton(label, ACCENT, ACCENT_HI, size, ON_ACCENT);
+    if (T.accentEdge) {
+        ImGui::PopStyleColor();
+        ImGui::PopStyleVar();
+    }
+    return r;
+}
 static bool dangerButton(const char* label, ImVec2 size = ImVec2(0, 0)) {
-    return coloredButton(label, 0x3A1F27, 0x55252F, size, 0xFCA5A5);
+    return coloredButton(label, DANGER_BG, DANGER_HI, size, DANGER_TEXT);
 }
 
 static bool toggle(const char* id, bool* v) {
@@ -393,12 +461,13 @@ static bool toggle(const char* id, bool* v) {
     t += (target - t) * std::min(1.f, ImGui::GetIO().DeltaTime * 18.f);
     if (fabsf(target - t) < 0.01f) t = target;
     st->SetFloat(aid, t);
-    ImU32 off = C(hov ? 0x3A4058 : 0x30354A), on = C(hov ? ACCENT_HI : ACCENT);
+    ImU32 off = C(hov ? TOGGLE_OFF_HI : TOGGLE_OFF), on = C(hov ? ACCENT_HI : ACCENT);
     ImVec4 a = ImGui::ColorConvertU32ToFloat4(off), b = ImGui::ColorConvertU32ToFloat4(on);
     ImVec4 m(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, 1);
     DL()->AddRectFilled(p, p + ImVec2(w, h), ImGui::ColorConvertFloat4ToU32(m), h / 2);
     float r = h / 2 - 3.5f * s;
-    DL()->AddCircleFilled(ImVec2(p.x + h / 2 + t * (w - h), p.y + h / 2), r, IM_COL32_WHITE, 24);
+    if (T.accentEdge && t > 0.f) DL()->AddRect(p, p + ImVec2(w, h), C(ACCENT_BORDER), h / 2, 0, 1.f * s);
+    DL()->AddCircleFilled(ImVec2(p.x + h / 2 + t * (w - h), p.y + h / 2), r, C(theme::mix(0xFFFFFF, ON_ACCENT, t)), 24);
     return changed;
 }
 
@@ -450,13 +519,15 @@ static bool segmented(const char* id, const std::vector<std::string>& items, int
             *sel = (int)i;
             changed = true;
         }
-        if (*sel == (int)i)
+        if (*sel == (int)i) {
             DL()->AddRectFilled(a + ImVec2(3, 3) * s, a + ImVec2(iw, h) - ImVec2(3, 3) * s, C(ACCENT), 8 * s);
+            if (T.accentEdge) DL()->AddRect(a + ImVec2(3, 3) * s, a + ImVec2(iw, h) - ImVec2(3, 3) * s, C(ACCENT_BORDER), 8 * s, 0, 1.f * s);
+        }
         else if (hov)
-            DL()->AddRectFilled(a + ImVec2(3, 3) * s, a + ImVec2(iw, h) - ImVec2(3, 3) * s, C(0x2C3247), 8 * s);
+            DL()->AddRectFilled(a + ImVec2(3, 3) * s, a + ImVec2(iw, h) - ImVec2(3, 3) * s, C(T.frameActive), 8 * s);
         ImGui::PushFont(*sel == (int)i ? fSemi : fBody);
         ImVec2 ts = ImGui::CalcTextSize(items[i].c_str());
-        DL()->AddText(a + ImVec2((iw - ts.x) / 2, (h - ts.y) / 2), C(*sel == (int)i ? 0xFFFFFF : (hov ? TEXT : MUTED)),
+        DL()->AddText(a + ImVec2((iw - ts.x) / 2, (h - ts.y) / 2), C(*sel == (int)i ? ON_ACCENT : (hov ? TEXT : MUTED)),
                       items[i].c_str());
         ImGui::PopFont();
     }
@@ -505,7 +576,7 @@ static bool keyField(const char* id, uint8_t* vk, CaptureTarget me, float width)
     }
     std::string label = capturing ? "Press a key…" : vkName(*vk);
     if (capturing) {
-        coloredButton((label + "##kf").c_str(), ACCENT, ACCENT, ImVec2(width, 0));
+        coloredButton((label + "##kf").c_str(), ACCENT, ACCENT, ImVec2(width, 0), ON_ACCENT);
         if (ImGui::IsItemClicked()) g_capture = {};
     } else {
         ImGui::PushFont(fSemi);
@@ -574,22 +645,22 @@ static bool navItem(const char* icon, const char* label, bool selected) {
     bool clicked = ImGui::IsItemClicked();
     if (selected) {
         DL()->AddRectFilled(p, p + ImVec2(w, h), C(ACCENT, 38), 10 * s);
-        DL()->AddRectFilled(p + ImVec2(0, 11 * s), p + ImVec2(3.5f * s, h - 11 * s), C(ACCENT_HI), 2 * s);
+        DL()->AddRectFilled(p + ImVec2(0, 11 * s), p + ImVec2(3.5f * s, h - 11 * s), C(ACCENT_TEXT), 2 * s);
     } else if (hov) {
-        DL()->AddRectFilled(p, p + ImVec2(w, h), C(0xFFFFFF, 10), 10 * s);
+        DL()->AddRectFilled(p, p + ImVec2(w, h), C(HOVER_OVL, HOVER_A), 10 * s);
     }
     ImGui::PushFont(selected ? fSemi : fBody);
     float ty = p.y + (h - ImGui::GetFontSize()) / 2;
-    DL()->AddText(ImVec2(p.x + 16 * s, ty), C(selected ? ACCENT_HI : (hov ? TEXT : MUTED)), icon);
-    DL()->AddText(ImVec2(p.x + 46 * s, ty), C(selected || hov ? TEXT : 0xB4B9C8), label);
+    DL()->AddText(ImVec2(p.x + 16 * s, ty), C(selected ? ACCENT_TEXT : (hov ? TEXT : MUTED)), icon);
+    DL()->AddText(ImVec2(p.x + 46 * s, ty), C(selected || hov ? TEXT : TEXT_NAV), label);
     ImGui::PopFont();
     return clicked;
 }
 
 static void batteryIcon(ImVec2 p, float w, float h, int pct, bool charging) {
     uint32_t col = charging ? ACCENT2 : (pct < 0 ? DIM : (pct <= 15 ? RED : (pct <= 35 ? AMBER : GREEN)));
-    DL()->AddRect(p, p + ImVec2(w, h), C(0xAEB4C4), 3 * s, 0, 1.4f * s);
-    DL()->AddRectFilled(p + ImVec2(w + 1 * s, h * 0.3f), p + ImVec2(w + 3.2f * s, h * 0.7f), C(0xAEB4C4), 1 * s);
+    DL()->AddRect(p, p + ImVec2(w, h), C(ICON_LINE), 3 * s, 0, 1.4f * s);
+    DL()->AddRectFilled(p + ImVec2(w + 1 * s, h * 0.3f), p + ImVec2(w + 3.2f * s, h * 0.7f), C(ICON_LINE), 1 * s);
     if (pct > 0) {
         float fw = (w - 4 * s) * std::min(100, pct) / 100.f;
         DL()->AddRectFilled(p + ImVec2(2, 2) * s, p + ImVec2(2 * s + fw, h - 2 * s), C(col), 1.5f * s);
@@ -654,7 +725,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     }
     ImGui::Dummy(ImVec2(0, 6 * s));
     ImVec2 lp = ImGui::GetCursorScreenPos();
-    DL()->AddLine(lp + ImVec2(14 * s, 0), lp + ImVec2(sbW - 50 * s, 0), C(0x23283A), 1 * s);
+    DL()->AddLine(lp + ImVec2(14 * s, 0), lp + ImVec2(sbW - 50 * s, 0), C(DIVIDER), 1 * s);
     ImGui::Dummy(ImVec2(0, 6 * s));
     if (navItem(I_RECORD, "Macros", g_page == P_MACROS)) go(P_MACROS);
     if (navItem(I_GAME, "Game profiles", g_page == P_PROFILES)) go(P_PROFILES);
@@ -676,7 +747,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
                           : us.state == updater::State::Downloading ? ("Downloading " + std::to_string(us.progress) + "%")
                                                                      : std::string("Installing\u2026");
             ImGui::PushFont(fSemi);
-            DL()->AddText(bp + ImVec2(14 * s, (bh - ImGui::GetFontSize()) / 2), C(0xFFFFFF), t.c_str());
+            DL()->AddText(bp + ImVec2(14 * s, (bh - ImGui::GetFontSize()) / 2), C(TEXT), t.c_str());
             ImGui::PopFont();
         }
     }
@@ -887,12 +958,12 @@ static void pageDpi(const DeviceStatus& d) {
         }
         bool sel = g_selStage == i;
         bool isLive = live && app::currentStage == i && !app::shiftHeld;
-        DL()->AddRectFilled(cp, cp + ImVec2(chipW, chipH), C(sel ? 0x262046 : (hov ? CARD_HI : FRAME)), 12 * s);
-        if (sel) DL()->AddRect(cp, cp + ImVec2(chipW, chipH), C(ACCENT), 12 * s, 0, 1.8f * s);
+        DL()->AddRectFilled(cp, cp + ImVec2(chipW, chipH), C(sel ? ACCENT_SUBTLE : (hov ? CARD_HI : FRAME)), 12 * s);
+        if (sel) DL()->AddRect(cp, cp + ImVec2(chipW, chipH), C(ACCENT_TEXT), 12 * s, 0, 1.8f * s);
         char lbl[32];
         snprintf(lbl, sizeof lbl, "STAGE %d", i + 1);
         ImGui::PushFont(fSmall);
-        DL()->AddText(cp + ImVec2(14 * s, 12 * s), C(sel ? ACCENT_HI : MUTED), lbl);
+        DL()->AddText(cp + ImVec2(14 * s, 12 * s), C(sel ? ACCENT_TEXT : MUTED), lbl);
         if (i == ms.defaultStage) DL()->AddText(cp + ImVec2(chipW - 26 * s, 11 * s), C(AMBER), "★");
         ImGui::PopFont();
         ImGui::PushFont(fTitle);
@@ -908,10 +979,10 @@ static void pageDpi(const DeviceStatus& d) {
         ImVec2 cp = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##addstage", ImVec2(chipH, chipH));
         bool hov = ImGui::IsItemHovered();
-        DL()->AddRect(cp, cp + ImVec2(chipH, chipH), C(hov ? ACCENT : BORDER), 12 * s, 0, 1.5f * s);
+        DL()->AddRect(cp, cp + ImVec2(chipH, chipH), C(hov ? ACCENT_TEXT : BORDER), 12 * s, 0, 1.5f * s);
         ImGui::PushFont(fTitle);
         ImVec2 ts = ImGui::CalcTextSize(I_ADD);
-        DL()->AddText(cp + (ImVec2(chipH, chipH) - ts) / 2, C(hov ? ACCENT_HI : MUTED), I_ADD);
+        DL()->AddText(cp + (ImVec2(chipH, chipH) - ts) / 2, C(hov ? ACCENT_TEXT : MUTED), I_ADD);
         ImGui::PopFont();
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("Add a stage");
         if (ImGui::IsItemClicked()) {
@@ -981,7 +1052,7 @@ static void pageDpi(const DeviceStatus& d) {
         char b[16];
         snprintf(b, sizeof b, "%d", sv);
         ImGui::PushID(pv);
-        ImGui::PushStyleColor(ImGuiCol_Button, V(val == sv ? 0x2D2752 : 0x20253A));
+        ImGui::PushStyleColor(ImGuiCol_Button, V(val == sv ? ACCENT_SUBTLE : BTN_DIM));
         if (ImGui::Button(b)) {
             val = sv;
             g_dirty = stageChanged = true;
@@ -1197,18 +1268,18 @@ static void pageButtons(const DeviceStatus& d) {
         ImVec2 rp = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##hdr", ImVec2(ImGui::GetContentRegionAvail().x, 40 * s));
         if (ImGui::IsItemClicked()) g_selBtn = btn;
-        DL()->AddCircleFilled(rp + ImVec2(14 * s, 20 * s), 13 * s, C(sel ? ACCENT : 0x2A2F45), 24);
+        DL()->AddCircleFilled(rp + ImVec2(14 * s, 20 * s), 13 * s, C(sel ? ACCENT : BADGE), 24);
         char num[4];
         snprintf(num, sizeof num, "%d", k + 1);
         ImGui::PushFont(fSemi);
         ImVec2 ns = ImGui::CalcTextSize(num);
-        DL()->AddText(rp + ImVec2(14 * s, 20 * s) - ns / 2, C(0xFFFFFF), num);
+        DL()->AddText(rp + ImVec2(14 * s, 20 * s) - ns / 2, C(sel ? ON_ACCENT : TEXT), num);
         DL()->AddText(rp + ImVec2(40 * s, 1 * s), C(TEXT), buttonName(btn, &mm).c_str());
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
         Binding cb = ms.get(btn);
         std::string sum = cb.act == Act::Default ? defaultLabel(btn, mm) : bindingSummary(cb, app::cfg);
-        DL()->AddText(rp + ImVec2(40 * s, 22 * s), C(cb.act == Act::Default ? MUTED : ACCENT_HI), sum.c_str());
+        DL()->AddText(rp + ImVec2(40 * s, 22 * s), C(cb.act == Act::Default ? MUTED : ACCENT_TEXT), sum.c_str());
         ImGui::PopFont();
         if (sel) {
             ImGui::Dummy(ImVec2(0, 4 * s));
@@ -1227,7 +1298,7 @@ static void pageButtons(const DeviceStatus& d) {
 // ---------------------------------------------------------------- page: macros
 static void stepIcon(StepKind k, ImVec2 p) {
     const char* ic = k == StepKind::Delay ? I_TIMER : (k == StepKind::KeyDown || k == StepKind::KeyUp) ? I_KEYBOARD : I_MOUSE;
-    uint32_t col = k == StepKind::Delay ? MUTED : (k == StepKind::KeyDown || k == StepKind::MouseDown) ? ACCENT_HI : ACCENT2;
+    uint32_t col = k == StepKind::Delay ? MUTED : (k == StepKind::KeyDown || k == StepKind::MouseDown) ? ACCENT_TEXT : ACCENT2;
     DL()->AddText(p, C(col), ic);
 }
 
@@ -1261,7 +1332,7 @@ static void sectionHeader(int n, const char* title) {
     snprintf(t, sizeof t, "%d", n);
     ImGui::PushFont(fSemi);
     ImVec2 ts = ImGui::CalcTextSize(t);
-    DL()->AddText(p + ImVec2(r, r + 1 * s) - ts / 2, C(0xFFFFFF), t);
+    DL()->AddText(p + ImVec2(r, r + 1 * s) - ts / 2, C(ON_ACCENT), t);
     DL()->AddText(p + ImVec2(2 * r + 10 * s, r + 1 * s - ts.y / 2), C(TEXT), title);
     ImGui::PopFont();
     ImGui::Dummy(ImVec2(0, 2 * r + 6 * s));
@@ -1291,7 +1362,7 @@ static void customStepsEditor(Macro* m) {
             m->steps.insert(m->steps.end(), steps.begin(), steps.end());
             g_dirty = true;
         }
-    } else if (coloredButton(I_RECORD "  Record keys", 0x3A1F27, 0x55252F, ImVec2(0, 0), 0xFCA5A5)) {
+    } else if (coloredButton(I_RECORD "  Record keys", DANGER_BG, DANGER_HI, ImVec2(0, 0), DANGER_TEXT)) {
         g_capture = {};
         ImGui::ClearActiveID();
         hooks::startRecording();
@@ -1325,9 +1396,9 @@ static void customStepsEditor(Macro* m) {
         float pulse = 0.5f + 0.5f * sinf((float)ImGui::GetTime() * 5);
         statusDot(p + ImVec2(8 * s, 10 * s), RED, (3 + pulse) * s);
         ImGui::SetCursorScreenPos(p + ImVec2(22 * s, 0));
-        textColored(fBody, 0xFCA5A5, "Recording — type your keys anywhere, then press Stop.  (%d so far)", (int)hooks::takeRecording().size());
+        textColored(fBody, DANGER_TEXT, "Recording — type your keys anywhere, then press Stop.  (%d so far)", (int)hooks::takeRecording().size());
     }
-    ImGui::PushStyleColor(ImGuiCol_ChildBg, V(0x13151E));
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, V(WELL));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 8 * s));
     ImGui::BeginChild("##steps", ImVec2(0, 190 * s), ImGuiChildFlags_AlwaysUseWindowPadding);
     ImGui::PopStyleVar();
@@ -1372,7 +1443,7 @@ static void customStepsEditor(Macro* m) {
         ImGui::SameLine(0, 4 * s);
         if (ImGui::Button(I_DOWN, ImVec2(30 * s, 0))) moveDown = i;
         ImGui::SameLine(0, 4 * s);
-        ImGui::PushStyleColor(ImGuiCol_Text, V(0xFCA5A5));
+        ImGui::PushStyleColor(ImGuiCol_Text, V(DANGER_TEXT));
         if (ImGui::Button(I_CANCEL, ImVec2(30 * s, 0))) remove = i;
         ImGui::PopStyleColor(2);
         ImGui::SetCursorScreenPos(rp + ImVec2(0, 40 * s));
@@ -1416,9 +1487,9 @@ static void templatePicker() {
                 g_dirty = true;
                 ImGui::CloseCurrentPopup();
             }
-            if (ImGui::IsItemHovered()) DL()->AddRectFilled(p, p + ImVec2(w, h), C(0xFFFFFF, 12), 10 * s);
+            if (ImGui::IsItemHovered()) DL()->AddRectFilled(p, p + ImVec2(w, h), C(HOVER_OVL, HOVER_A + 2), 10 * s);
             ImGui::PushFont(fTitle);
-            DL()->AddText(p + ImVec2(12 * s, 12 * s), C(ACCENT_HI), t.icon);
+            DL()->AddText(p + ImVec2(12 * s, 12 * s), C(ACCENT_TEXT), t.icon);
             ImGui::PopFont();
             ImGui::PushFont(fSemi);
             DL()->AddText(p + ImVec2(52 * s, 7 * s), C(TEXT), t.title);
@@ -1457,7 +1528,7 @@ static void gachaInfoCard(const Macro& m) {
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 28 * s);
     textColored(fSemi, TEXT, I_GAME "  Made for gacha games");
     ImGui::PushFont(fSmall);
-    ImGui::PushStyleColor(ImGuiCol_Text, V(0xC9CEDC));
+    ImGui::PushStyleColor(ImGuiCol_Text, V(TEXT_SOFT));
     ImGui::TextWrapped("Gacha games are full of story quests, events and character stories with long conversations, and many of "
                        "them have no Skip button. This macro clicks through the dialogue for you: press %s to start it, and %s "
                        "again when you need to pick an answer.",
@@ -1465,7 +1536,7 @@ static void gachaInfoCard(const Macro& m) {
     ImGui::PopStyleColor();
     ImGui::Dummy(ImVec2(0, 4 * s));
     textColored(fSemi, AMBER, I_SHIELD "  HoYoverse games need administrator");
-    ImGui::PushStyleColor(ImGuiCol_Text, V(0xC9CEDC));
+    ImGui::PushStyleColor(ImGuiCol_Text, V(TEXT_SOFT));
     ImGui::TextWrapped("Genshin Impact, Honkai: Star Rail, Zenless Zone Zero and other HoYoverse games (and a few other gacha "
                        "games) run as administrator. Windows then blocks clicks from any app that isn't, so the macro does "
                        "nothing in them unless Plume runs as administrator too.");
@@ -1500,7 +1571,7 @@ static void gachaInfoCard(const Macro& m) {
     ImVec2 q(p.x + w, ImGui::GetItemRectMax().y);
     DL()->ChannelsSetCurrent(0);
     DL()->AddRectFilled(p, q, C(ACCENT, 22), 10 * s);
-    DL()->AddRect(p, q, C(ACCENT, 90), 10 * s, 0, 1.2f * s);
+    DL()->AddRect(p, q, C(ACCENT_BORDER), 10 * s, 0, 1.2f * s);
     DL()->ChannelsMerge();
 }
 
@@ -1527,7 +1598,7 @@ static void pageMacros() {
             g_selMacro = m.id;
             g_capture = {};
         }
-        if (sel || hov) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(sel ? 0x262046 : 0x20243A), 10 * s);
+        if (sel || hov) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(sel ? ACCENT_SUBTLE : CARD_HI), 10 * s);
         bool running = actions::macroRunning(m.id);
         ImGui::PushFont(fSemi);
         DL()->PushClipRect(rp, rp + ImVec2(w - 24 * s, 50 * s), true);
@@ -1572,7 +1643,7 @@ static void pageMacros() {
     ImGui::SameLine();
     if (m->builtIn) {
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 3 * s);
-        chip("Built-in", ACCENT);
+        chip("Built-in", ACCENT_TEXT);
         ImGui::SameLine();
     }
     if (running) chip("Running", GREEN);
@@ -1726,7 +1797,7 @@ static void pageMacros() {
     ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 130 * s);
     if (modCheckboxes(&m->hotkeyMods)) g_dirty = true;
     if (m->hotkeyVk && hooks::hotkeyTaken(m->id))
-        textColored(fSmall, 0xFCA5A5, "Another app already uses %s. Pick a different key.", hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str());
+        textColored(fSmall, DANGER_TEXT, "Another app already uses %s. Pick a different key.", hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str());
     else if (m->hotkeyVk)
         muted("Press %s in any app or game. F-keys like F8 work well because games rarely use them.",
               hotkeyName(m->hotkeyVk, m->hotkeyMods).c_str());
@@ -1748,7 +1819,7 @@ static void pageMacros() {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - 28 * s);
         textColored(fSemi, TEXT, I_INFO "  How to use it in a game");
         ImGui::PushFont(fSmall);
-        ImGui::PushStyleColor(ImGuiCol_Text, V(0xC9CEDC));
+        ImGui::PushStyleColor(ImGuiCol_Text, V(TEXT_SOFT));
         ImGui::TextWrapped("1. Open the game and get to the conversation.");
         ImGui::TextWrapped("2. Point the mouse at an empty spot of the dialogue box (not on a choice).");
         ImGui::TextWrapped("3. Press %s to start, and %s again when you need to pick an answer.",
@@ -1769,7 +1840,7 @@ static void pageMacros() {
         ImGui::Dummy(ImVec2(0, 6 * s));
         ImGui::Unindent(14 * s);
         ImGui::EndGroup();
-        DL()->AddRect(p, ImVec2(p.x + w, ImGui::GetItemRectMax().y), C(ACCENT, 90), 10 * s, 0, 1.2f * s);
+        DL()->AddRect(p, ImVec2(p.x + w, ImGui::GetItemRectMax().y), C(ACCENT_BORDER), 10 * s, 0, 1.2f * s);
     }
     ImGui::PopID();
     endCard();
@@ -1847,7 +1918,7 @@ static void pageProfiles() {
         ImGui::InvisibleButton("##p", ImVec2(w, 50 * s));
         bool sel = g_selProfile == p.id, hov = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) g_selProfile = p.id;
-        if (sel || hov) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(sel ? 0x262046 : 0x20243A), 10 * s);
+        if (sel || hov) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(sel ? ACCENT_SUBTLE : CARD_HI), 10 * s);
         ImGui::PushFont(fSemi);
         DL()->PushClipRect(rp, rp + ImVec2(w - 26 * s, 50 * s), true);
         DL()->AddText(rp + ImVec2(12 * s, 7 * s), C(TEXT), p.name.c_str());
@@ -2030,6 +2101,112 @@ static void pageProfiles() {
 }
 
 // ---------------------------------------------------------------- page: settings
+// ---------------------------------------------------------------- appearance
+static void setTheme(int mode, uint32_t accent) {
+    Settings& st = app::cfg.s;
+    if (st.theme == mode && st.accent == accent) return;
+    st.theme = mode;
+    st.accent = accent & 0xFFFFFF;
+    theme::set(st.theme, st.accent);  // the next frame draws with it (syncTheme)
+    app::markDirty();                 // saved a moment later; nothing is sent to the devices
+}
+
+static void appearanceCard(float width) {
+    Settings& st = app::cfg.s;
+    beginCard("##appearance", ImVec2(width, 0));
+    cardTitle(I_COLOR, "Appearance", "Theme and accent colour. Changes show instantly and are remembered.");
+
+    ImGui::PushFont(fSemi);
+    ImGui::TextUnformatted("Theme");
+    ImGui::PopFont();
+    int mode = st.theme;
+    if (segmented("##thememode", {"System", "Light", "Dark", "OLED"}, &mode)) setTheme(mode, st.accent);
+    if (st.theme == theme::System) muted("Follows Windows — currently %s.", T.light ? "light" : "dark");
+    else if (st.theme == theme::Oled) muted("Pure black background for OLED screens.");
+    ImGui::Dummy(ImVec2(0, 6 * s));
+
+    ImGui::PushFont(fSemi);
+    ImGui::TextUnformatted("Accent colour");
+    ImGui::PopFont();
+    struct Preset { const char* name; uint32_t rgb; };
+    static const Preset presets[] = {
+        {"Plume violet (default)", theme::kDefaultAccent}, {"Indigo", 0x6366F1}, {"Blue", 0x3B82F6}, {"Sky", 0x0EA5E9},
+        {"Cyan", 0x06B6D4}, {"Teal", 0x14B8A6}, {"Green", 0x22C55E}, {"Lime", 0x84CC16}, {"Yellow", 0xEAB308},
+        {"Orange", 0xF97316}, {"Red", 0xEF4444}, {"Pink", 0xEC4899},
+    };
+    float r = 12 * s, gap = 8 * s, right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    for (size_t i = 0; i < IM_ARRAYSIZE(presets); ++i) {
+        const Preset& pr = presets[i];
+        if (i > 0) {
+            ImGui::SameLine(0, gap);
+            if (ImGui::GetCursorScreenPos().x + r * 2 > right) ImGui::NewLine();
+        }
+        ImGui::PushID((int)i);
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##preset", ImVec2(r * 2, r * 2));
+        bool hov = ImGui::IsItemHovered(), sel = st.accent == pr.rgb;
+        if (ImGui::IsItemClicked()) setTheme(st.theme, pr.rgb);
+        ImVec2 c = p + ImVec2(r, r);
+        DL()->AddCircleFilled(c, r - (sel ? 3.5f * s : 0), C(pr.rgb), 28);
+        if (theme::contrast(pr.rgb, CARD) < 1.6) DL()->AddCircle(c, r - (sel ? 3.5f * s : 0), C(BORDER), 28, 1.f);
+        if (sel) DL()->AddCircle(c, r - 0.75f * s, C(TEXT), 28, 1.5f * s);
+        else if (hov) DL()->AddCircle(c, r + 1.5f * s, C(TEXT, 120), 28, 1.f * s);
+        if (sel) {
+            ImGui::PushFont(fSmall);
+            uint32_t mark = theme::contrast(0xFFFFFF, pr.rgb) >= theme::contrast(0x101114, pr.rgb) ? 0xFFFFFF : 0x101114;
+            ImVec2 ts = ImGui::CalcTextSize(I_CHECK);
+            DL()->AddText(c - ts / 2, C(mark), I_CHECK);
+            ImGui::PopFont();
+        }
+        if (hov) ImGui::SetTooltip("%s  %s", pr.name, theme::toHex(pr.rgb).c_str());
+        ImGui::PopID();
+    }
+    ImGui::Dummy(ImVec2(0, 2 * s));
+
+    // custom colour: picker + hex field + reset
+    float col[3] = {((st.accent >> 16) & 255) / 255.f, ((st.accent >> 8) & 255) / 255.f, (st.accent & 255) / 255.f};
+    if (ImGui::ColorEdit3("##accentpick", col,
+                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_PickerHueWheel |
+                              ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_NoSidePreview))
+        setTheme(st.theme, (uint32_t)std::lround(col[0] * 255) << 16 | (uint32_t)std::lround(col[1] * 255) << 8 |
+                               (uint32_t)std::lround(col[2] * 255));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pick any colour");
+    ImGui::SameLine(0, 8 * s);
+    static std::string hex;
+    static uint32_t hexOf = 0xFFFFFFFF;
+    ImGuiID hexId = ImGui::GetID("##accenthex");
+    if (ImGui::GetActiveID() != hexId && hexOf != st.accent) hex = theme::toHex(st.accent), hexOf = st.accent;
+    ImGui::SetNextItemWidth(104 * s);
+    bool typed = ImGui::InputText("##accenthex", &hex, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_AutoSelectAll);
+    uint32_t v = 0;
+    bool valid = theme::parseHex(hex, &v);
+    size_t digits = hex.size() - (!hex.empty() && hex[0] == '#');
+    if (typed && valid && digits == 6) setTheme(st.theme, v), hexOf = v;  // live while typing a full #RRGGBB
+    if (ImGui::IsItemDeactivated()) {
+        if (valid) setTheme(st.theme, v);  // #RGB too, once you leave the field
+        hexOf = 0xFFFFFFFF;                // show the colour in use again
+    }
+    ImGui::SameLine(0, 8 * s);
+    ImGui::BeginDisabled(st.accent == theme::kDefaultAccent);
+    if (ImGui::Button(I_REFRESH "  Reset to default")) setTheme(st.theme, theme::kDefaultAccent);
+    ImGui::EndDisabled();
+    if (!valid && !hex.empty()) textColored(fSmall, RED, "Use a hex colour like #7C5CFF.");
+
+    // preview of what the accent does
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    accentButton("Primary button");
+    ImGui::SameLine(0, 12 * s);
+    static bool demo = true;
+    ImVec2 tp = ImGui::GetCursorPos();
+    ImGui::SetCursorPosY(tp.y + (ImGui::GetFrameHeight() - 22 * s) / 2);
+    toggle("##accentdemo", &demo);
+    ImGui::SameLine(0, 12 * s);
+    ImGui::SetCursorPosY(tp.y);
+    ImGui::AlignTextToFramePadding();
+    textColored(fSemi, ACCENT_TEXT, I_CHECK "  Selected");
+    endCard();
+}
+
 static void pageSettings(const DeviceStatus& d) {
     ImGui::PushFont(fTitle);
     ImGui::TextUnformatted("Settings");
@@ -2041,6 +2218,8 @@ static void pageSettings(const DeviceStatus& d) {
     Settings& st = app::cfg.s;
 
     ImGui::BeginGroup();
+    appearanceCard(half);
+    ImGui::Dummy(ImVec2(0, 6 * s));
     beginCard("##startup", ImVec2(half, 0));
     cardTitle(I_POWER, "Startup");
     if (toggleRow("Start with Windows", "Plume starts quietly in the tray when you sign in.", &st.startWithWindows)) {
@@ -2132,7 +2311,7 @@ static void pageSettings(const DeviceStatus& d) {
             case updater::State::Idle: muted("Not checked yet."); break;
             case updater::State::Checking: textColored(fBody, MUTED, "Checking GitHub\u2026"); break;
             case updater::State::UpToDate: chip("You're up to date", GREEN); break;
-            case updater::State::Available: chip(("Plume " + us.latest + " is available").c_str(), ACCENT_HI); break;
+            case updater::State::Available: chip(("Plume " + us.latest + " is available").c_str(), ACCENT_TEXT); break;
             case updater::State::Downloading: {
                 textColored(fBody, TEXT, "Downloading Plume %s\u2026 %d%%", us.latest.c_str(), us.progress);
                 ImVec2 p = ImGui::GetCursorScreenPos();
@@ -2142,11 +2321,11 @@ static void pageSettings(const DeviceStatus& d) {
                 ImGui::Dummy(ImVec2(w, h + 4 * s));
                 break;
             }
-            case updater::State::Installing: textColored(fBody, ACCENT_HI, "Installing \u2014 Plume restarts in a moment\u2026"); break;
+            case updater::State::Installing: textColored(fBody, ACCENT_TEXT, "Installing \u2014 Plume restarts in a moment\u2026"); break;
             case updater::State::Error: break;
         }
         if (!us.error.empty() && (us.state == updater::State::Error || us.state == updater::State::Available))
-            textColored(fSmall, 0xFCA5A5, "%s", us.error.c_str());
+            textColored(fSmall, DANGER_TEXT, "%s", us.error.c_str());
         ImGui::Dummy(ImVec2(0, 2 * s));
         bool canInstall = !us.latest.empty() && updater::isNewer(us.latest, PLUME_VERSION) && !busy;
         if (canInstall) {
@@ -2188,7 +2367,7 @@ static void whatsNewWindow() {
     ImGui::SetNextWindowSize(ImVec2(560 * s, 520 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * s, 20 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 14 * s);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(0x171A25));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(POPUP));
     if (ImGui::BeginPopupModal("##whatsnew", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
         if (g_logo) {
             ImGui::Image((ImTextureID)(intptr_t)g_logo, ImVec2(40, 40) * s);
@@ -2218,7 +2397,7 @@ static void whatsNewWindow() {
                 ImVec2 p = ImGui::GetCursorScreenPos();
                 ImGui::PushFont(fSemi);
                 std::string v = "Plume " + line.substr(3);
-                ImGui::PushStyleColor(ImGuiCol_Text, V(current ? ACCENT_HI : TEXT));
+                ImGui::PushStyleColor(ImGuiCol_Text, V(current ? ACCENT_TEXT : TEXT));
                 ImGui::TextUnformatted(v.c_str());
                 ImGui::PopStyleColor();
                 ImGui::PopFont();
@@ -2229,10 +2408,10 @@ static void whatsNewWindow() {
                 (void)p;
             } else if (line.rfind("- ", 0) == 0) {
                 ImVec2 p = ImGui::GetCursorScreenPos();
-                DL()->AddCircleFilled(p + ImVec2(6 * s, ImGui::GetFontSize() * 0.55f), 2.5f * s, C(versions == 1 ? ACCENT_HI : DIM), 10);
+                DL()->AddCircleFilled(p + ImVec2(6 * s, ImGui::GetFontSize() * 0.55f), 2.5f * s, C(versions == 1 ? ACCENT_TEXT : DIM), 10);
                 ImGui::SetCursorScreenPos(p + ImVec2(18 * s, 0));
                 ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 4 * s);
-                ImGui::PushStyleColor(ImGuiCol_Text, V(versions == 1 ? TEXT : 0xB4B9C8));
+                ImGui::PushStyleColor(ImGuiCol_Text, V(versions == 1 ? TEXT : TEXT_NAV));
                 ImGui::TextWrapped("%s", stripBold(line.substr(2)).c_str());
                 ImGui::PopStyleColor();
                 ImGui::PopTextWrapPos();
@@ -2266,10 +2445,10 @@ static void windowButtons() {
         ImGui::InvisibleButton("##wb", ImVec2(bw, bh));
         ImGui::PopID();
         bool hov = ImGui::IsItemHovered();
-        if (hov) dl->AddRectFilled(a, a + ImVec2(bw, bh), i == 1 ? C(0xC42B1C) : C(0xFFFFFF, 18));
+        if (hov) dl->AddRectFilled(a, a + ImVec2(bw, bh), i == 1 ? C(0xC42B1C) : C(HOVER_OVL, HOVER_A + 8));
         ImGui::PushFont(fSmall);
         ImVec2 ts = ImGui::CalcTextSize(ic[i]);
-        dl->AddText(a + (ImVec2(bw, bh) - ts) / 2 - ImVec2(0, 2 * s), C(hov ? 0xFFFFFF : MUTED), ic[i]);
+        dl->AddText(a + (ImVec2(bw, bh) - ts) / 2 - ImVec2(0, 2 * s), C(hov ? (i == 1 ? 0xFFFFFF : TEXT) : MUTED), ic[i]);
         ImGui::PopFont();
         if (ImGui::IsItemClicked()) {
             if (i == 0) ShowWindow(g_hwnd, SW_MINIMIZE);
@@ -2315,10 +2494,10 @@ static void drawFrame() {
     float sbW = 224 * s;
     ImDrawList* dl = DL();
     dl->AddRectFilled(vp->Pos, vp->Pos + ImVec2(sbW, vp->Size.y), C(SIDEBAR));
-    dl->AddLine(vp->Pos + ImVec2(sbW, 0), vp->Pos + ImVec2(sbW, vp->Size.y), C(0x1C2030), 1);
+    dl->AddLine(vp->Pos + ImVec2(sbW, 0), vp->Pos + ImVec2(sbW, vp->Size.y), C(DIVIDER), 1);
     // accent glow at top
-    dl->AddRectFilledMultiColor(vp->Pos + ImVec2(sbW, 0), vp->Pos + ImVec2(vp->Size.x, 3 * s), C(ACCENT, 200), C(ACCENT2, 200),
-                                C(ACCENT2, 0), C(ACCENT, 0));
+    dl->AddRectFilledMultiColor(vp->Pos + ImVec2(sbW, 0), vp->Pos + ImVec2(vp->Size.x, 3 * s), C(ACCENT, 200), C(T.accent2, 200),
+                                C(T.accent2, 0), C(ACCENT, 0));
 
     sidebar(d, sbW, vp->Size.y);
 
@@ -2352,6 +2531,29 @@ static void drawFrame() {
 }
 
 // ---------------------------------------------------------------- Win32
+static COLORREF ref(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
+
+// Native window chrome follows the theme: dark/light DWM frame and the Windows 11 border colour.
+static void applyWindowTheme() {
+    if (!g_hwnd) return;
+    BOOL dark = T.light ? FALSE : TRUE;
+    DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
+    COLORREF border = ref(T.mode == theme::Oled ? T.border : T.light ? T.border : T.divider);
+    DwmSetWindowAttribute(g_hwnd, 34 /*DWMWA_BORDER_COLOR (Windows 11)*/, &border, sizeof(border));
+}
+
+// The theme changed (Settings, or Windows switched light/dark while on "System"): swap the tokens and
+// ImGui's style colours between frames. Nothing else is rebuilt.
+static bool syncTheme() {
+    uint32_t gen = theme::generation();
+    if (gen == g_themeGen) return false;
+    g_themeGen = gen;
+    loadTheme();
+    applyStyle();
+    applyWindowTheme();
+    return true;
+}
+
 static int refineVk(int vk, LPARAM lp) {
     int sc = (lp >> 16) & 0xFF;
     bool ext = (lp >> 24) & 1;
@@ -2416,6 +2618,17 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return HTCLIENT;
         }
         case WM_NCACTIVATE: return DefWindowProcW(h, msg, wp, -1);
+        case WM_ERASEBKGND: {  // before the first DirectX frame: paint the theme's background, never a stale colour
+            RECT rc;
+            GetClientRect(h, &rc);
+            HBRUSH b = CreateSolidBrush(ref(BG));
+            FillRect((HDC)wp, &rc, b);
+            DeleteObject(b);
+            return 1;
+        }
+        case WM_SETTINGCHANGE:
+            if (lp && lstrcmpiW((LPCWSTR)lp, L"ImmersiveColorSet") == 0) theme::systemChanged();
+            break;
         case WM_GETMINMAXINFO: {
             auto* mm = (MINMAXINFO*)lp;
             mm->ptMinTrackSize.x = (LONG)(940 * s);
@@ -2453,11 +2666,14 @@ void run() {
         wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1));
         wc.hIconSm = (HICON)LoadImageW(inst, MAKEINTRESOURCEW(1), IMAGE_ICON, 16, 16, 0);
         wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        wc.hbrBackground = CreateSolidBrush(RGB(0x0E, 0x10, 0x16));
+        wc.hbrBackground = nullptr;  // WM_ERASEBKGND paints the theme background
         wc.lpszClassName = L"PlumeMainWnd";
         RegisterClassExW(&wc);
         registered = true;
     }
+    // theme first: the window's very first paint already uses it (no flash of the wrong theme)
+    g_themeGen = theme::generation();
+    loadTheme();
     // size for the monitor the cursor is on
     POINT cur;
     GetCursorPos(&cur);
@@ -2477,8 +2693,7 @@ void run() {
                  SWP_NOZORDER | SWP_FRAMECHANGED);
     MARGINS mg{1, 1, 1, 1};
     DwmExtendFrameIntoClientArea(g_hwnd, &mg);
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
+    applyWindowTheme();
     int corner = 2;  // DWMWCP_ROUND (Windows 11)
     DwmSetWindowAttribute(g_hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
 
@@ -2555,6 +2770,7 @@ void run() {
             buildFonts();
             applyStyle();
         }
+        if (syncTheme()) framesLeft = std::max(framesLeft, 2);
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
@@ -2571,7 +2787,7 @@ void run() {
             }
         }
         ImGui::Render();
-        const float clear[4] = {0.055f, 0.063f, 0.086f, 1.f};
+        const float clear[4] = {((BG >> 16) & 255) / 255.f, ((BG >> 8) & 255) / 255.f, (BG & 255) / 255.f, 1.f};
         g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
         g_ctx->ClearRenderTargetView(g_rtv, clear);
         ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());

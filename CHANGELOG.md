@@ -1,3 +1,8 @@
+## 1.7.8
+- **Themes**: new **Appearance** section in Settings. Pick **System** (follows Windows light/dark, live), **Light**, **Dark** or **OLED** (pure black). The window, the tray menu and the on-screen popup all follow it
+- **Accent colour**: 12 preset colours, a colour picker and a hex field (like #7C5CFF), plus **Reset to default**. Buttons, switches, highlights and focus outlines all take the colour, and text on accent buttons switches between white and black by itself so it's always readable, even on yellow or very dark colours
+- Changes show instantly and Plume opens in your theme straight away, without a flash of the wrong one
+
 ## 1.7.7
 - **Start minimized**: new switch in Settings → Startup. When it's on, opening Plume puts it straight in the tray instead of opening the window; click the tray icon to open it
 

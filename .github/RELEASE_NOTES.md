@@ -9,7 +9,12 @@ Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.7.7
+## What's new in 1.7.8
+- **Themes** (Settings → Appearance): **System** (follows Windows light/dark), **Light**, **Dark** or **OLED** (pure black), for the window, the tray menu and the on-screen popup
+- **Accent colour**: presets, a colour picker, a hex field and **Reset to default**; text on accent buttons turns black or white automatically so it stays readable
+- Applies instantly, and Plume opens in your theme with no flash
+
+## Also new in 1.7.7
 - **Start minimized** (Settings → Startup): Plume opens straight to the tray
 
 ## Also new in 1.7.6

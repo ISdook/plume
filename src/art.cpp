@@ -12,9 +12,14 @@ static uint32_t mix(uint32_t a, uint32_t b, float t) {
     return ch(16) | ch(8) | ch(0);
 }
 enum : uint32_t {
-    BODY = 0x171A26, BODY_HI = 0x1E2232, EDGE = 0x3A4160, PART = 0x2B3150, PART_HOT = 0x4A5384, ACCENT = 0x7C5CFF,
-    TEXT = 0xE8EAF2, MUTED = 0x8A91A6, DIM = 0x5C6378, KEYCAP = 0x222636, KEYCAP_HI = 0x2A2F42,
+    BODY = 0x171A26, BODY_HI = 0x1E2232, EDGE = 0x3A4160, PART = 0x2B3150, PART_HOT = 0x4A5384,
+    TEXT = 0xE8EAF2, KEYCAP = 0x222636, KEYCAP_HI = 0x2A2F42,
 };
+// follow the app theme: the accent, and the labels drawn next to (not on) the devices
+static uint32_t ACCENT = 0x7C5CFF, MUTED = 0x8A91A6, DIM = 0x5C6378;
+void setTheme(uint32_t accent, uint32_t muted, uint32_t dim, bool) {
+    ACCENT = accent, MUTED = muted, DIM = dim;
+}
 static const float PI = 3.14159265f;
 
 // ---------------------------------------------------------------- mice
