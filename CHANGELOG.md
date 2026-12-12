@@ -1,3 +1,11 @@
+## 1.8.0
+- **New look**: glass cards with thin borders, soft shadows and a gentle colour glow behind them, in every theme. Menus, switches and tabs slide smoothly, and stay still if you turned animations off in Windows
+- **Darker Dark and true black OLED**: Dark is a deep charcoal, and OLED is pure black so the pixels switch off
+- **New Settings page**: settings are grouped into Appearance, Startup & tray, Devices & profiles, Updates & about and Advanced, with a search box (Ctrl+F, Esc clears it). Every setting explains what it does, and your saved settings are kept
+- **Asks before it's too late**: deleting a game profile and exiting Plume now ask first
+- **Lighter on your PC**: Plume redraws less when nothing changes, and no longer keeps Windows' fast timer on when no racing wheel needs it
+- **Fixes**: your settings are no longer replaced with defaults if another program was holding the settings file when Plume started; deleting a running macro stops it and removes it from every button; buttons held when a mouse, keyboard or wheel disconnects no longer stay stuck down; two "while held" macro keys work at the same time; the Windows key no longer sticks when game mode turns on while it's held; the window comes back after a graphics driver reset; a damaged entry in the settings file no longer resets everything
+
 ## 1.7.8
 - **Themes**: new **Appearance** section in Settings. Pick **System** (follows Windows light/dark, live), **Light**, **Dark** or **OLED** (pure black). The window, the tray menu and the on-screen popup all follow it
 - **Accent colour**: 12 preset colours, a colour picker and a hex field (like #7C5CFF), plus **Reset to default**. Buttons, switches, highlights and focus outlines all take the colour, and text on accent buttons switches between white and black by itself so it's always readable, even on yellow or very dark colours
