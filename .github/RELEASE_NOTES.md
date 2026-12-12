@@ -2,14 +2,22 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-1.7.7.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-1.7.7.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-1.8.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-1.8.0.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.7.8
+## What's new in 1.8.0
+- **New look**: glass cards, soft shadows and smooth animations in every theme (they stay still if animations are off in Windows)
+- **Darker Dark and true black OLED** themes
+- **New Settings page**: grouped into categories with a search box (Ctrl+F); your saved settings are kept
+- **Asks first** before deleting a game profile or exiting Plume
+- **Lighter on your PC**: fewer redraws when idle, and no fast system timer unless a racing wheel needs it
+- **Fixes**: settings no longer reset if the settings file was locked at start; deleted macros stop running; no more stuck buttons when a device disconnects; several "while held" macro keys at once; no stuck Windows key; recovers from a graphics driver reset
+
+## Also new in 1.7.8
 - **Themes** (Settings → Appearance): **System** (follows Windows light/dark), **Light**, **Dark** or **OLED** (pure black), for the window, the tray menu and the on-screen popup
 - **Accent colour**: presets, a colour picker, a hex field and **Reset to default**; text on accent buttons turns black or white automatically so it stays readable
 - Applies instantly, and Plume opens in your theme with no flash
