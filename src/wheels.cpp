@@ -46,6 +46,7 @@ struct Wheel {
     // last values sent (skip repeats)
     int sentRange = -1, sentCenter = -2, sentGain = -1, sentLeds = -1;
     uint8_t ledMask = 0xFF;
+    uint32_t heldSent = 0;  // buttons whose "down" went to the action engine (each gets its "up" later)
 };
 
 static std::thread g_thread;
@@ -140,7 +141,14 @@ static void switchToNative(Wheel& w) {
 }
 
 // ---------------- discovery ----------------
+static void releaseButtons(Wheel& w) {
+    for (int i = 0; i < 32; ++i)
+        if (w.heldSent & (1u << i)) actions::buttonEvent(WHEEL_BTN_BASE + i, false);
+    w.heldSent = 0;
+}
+
 static void closeWheel(Wheel& w) {
+    releaseButtons(w);  // unplugged while a remapped button was held: don't leave its key stuck down
     if (w.h != INVALID_HANDLE_VALUE) {
         if (w.info && w.info->leds) lgLeds(w, 0);
         CloseHandle(w.h);
@@ -355,10 +363,13 @@ static void poll(Wheel& w, bool sendButtons) {
         l.nButtons = w.model.buttons;
         l.pov = ji.dwPOV == JOY_POVCENTERED ? -1 : (int)ji.dwPOV;
     }
-    if (sendButtons && l.ok) {
-        uint32_t ch = l.buttons ^ w.live.buttons;
+    // Buttons the action engine should see as held. A wheel that stops answering (unplugged) or bindings that
+    // were all removed release whatever is still held, so no remapped key stays stuck down.
+    uint32_t want = sendButtons && l.ok ? l.buttons : 0;
+    if (uint32_t ch = want ^ w.heldSent) {
         for (int i = 0; i < 32; ++i)
-            if (ch & (1u << i)) actions::buttonEvent(WHEEL_BTN_BASE + i, (l.buttons >> i) & 1);
+            if (ch & (1u << i)) actions::buttonEvent(WHEEL_BTN_BASE + i, (want >> i) & 1);
+        w.heldSent = want;
     }
     // LEDs follow the steering
     if (w.model.leds && w.sentLeds == 1 && l.ok) {
@@ -372,7 +383,9 @@ static void poll(Wheel& w, bool sendButtons) {
 }
 
 static void run() {
-    timeBeginPeriod(1);
+    // 1 ms timer resolution only while a wheel is being polled quickly; holding it the whole time would keep the
+    // whole PC's timer fast (more power use) even on machines with no wheel at all
+    bool hiRes = false;
     scan();
     for (auto& w : g_wheels) apply(*w);
     ULONGLONG nextScan = GetTickCount64() + 10000;
@@ -381,6 +394,12 @@ static void run() {
         bool fast = g_testing || binds;
         for (auto& w : g_wheels)
             if (w->sentLeds == 1) fast = true;
+        bool wantHiRes = fast && !g_wheels.empty();
+        if (wantHiRes != hiRes) {
+            if (wantHiRes) timeBeginPeriod(1);
+            else timeEndPeriod(1);
+            hiRes = wantHiRes;
+        }
         int cmd = -1;
         {
             std::unique_lock<std::mutex> lk(g_qmx);
@@ -408,7 +427,7 @@ static void run() {
     }
     for (auto& w : g_wheels) closeWheel(*w);
     g_wheels.clear();
-    timeEndPeriod(1);
+    if (hiRes) timeEndPeriod(1);
 }
 
 void start() { g_thread = std::thread(run); }

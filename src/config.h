@@ -253,8 +253,12 @@ struct Config {
 };
 
 Config defaultConfig();
+// false = no config.json yet (first run). If the file exists but can't be read (locked by another program,
+// a short read), loadConfig retries for a moment; if it still can't, it returns true with defaults and
+// sets configUnreadable, and saveConfig then refuses to write so the user's real settings aren't replaced.
 bool loadConfig(Config& c);
 bool saveConfig(const Config& c);
+extern bool configUnreadable;
 std::wstring configDir();
 
 // Helpers

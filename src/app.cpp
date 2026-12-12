@@ -4,6 +4,8 @@
 #include <shellapi.h>
 #include <dbt.h>
 #include <thread>
+#include <mutex>
+#include <atomic>
 #include <algorithm>
 #include <cstdio>
 #include <map>
@@ -391,8 +393,21 @@ void applyAutostart() {
         admin = cfg.s.runAsAdmin;
     }
     setRunKey(start && !admin);
-    // The scheduled task needs a UAC prompt, so do it in the background
-    std::thread([start, admin] {
+    // The scheduled task needs a UAC prompt, so do it in the background. Requests run one at a time and only
+    // the newest one does anything (with the settings as they are then), so flipping the switches quickly
+    // can't leave the task out of step with them.
+    static std::mutex mx;
+    static std::atomic<int> latest{0};
+    int me = ++latest;
+    std::thread([me] {
+        std::lock_guard<std::mutex> lk(mx);
+        if (me != latest) return;  // a newer request follows and will apply the final state
+        bool start, admin;
+        {
+            std::lock_guard<std::recursive_mutex> lk2(cfgMx);
+            start = cfg.s.startWithWindows;
+            admin = cfg.s.runAsAdmin;
+        }
         bool exists = taskExists();
         if (start && admin) createAdminTask();
         else if (exists) runSchtasks(L"/Delete /F /TN \"Plume\"", !isAdmin);

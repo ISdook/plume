@@ -111,6 +111,27 @@ int main() {
     CHECK(saveConfig(e));
     Config th;
     CHECK(loadConfig(th) && th.s.theme == 3 && th.s.accent == 0x1A1A2E);
+    // a config.json another program holds open (antivirus, sync tool) is never replaced with defaults
+    {
+        HANDLE lock = CreateFileW((dir + L"\\config.json").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(lock != INVALID_HANDLE_VALUE);
+        Config lk;
+        CHECK(loadConfig(lk) && configUnreadable);
+        CHECK(!saveConfig(lk));  // refuses to write over the user's settings
+        CloseHandle(lock);
+        Config back;
+        CHECK(loadConfig(back) && !configUnreadable && back.s.theme == 3 && back.s.accent == 0x1A1A2E);
+    }
+    // a hand-edited macro step that isn't a pair of numbers is skipped, not a crash
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"profiles":[{"id":1,"name":"Desktop","exes":[]}],"macros":[
+      {"id":101,"name":"Mine","kind":0,"steps":[[1,65],"x",[2],[3,"b"],null,[4,40]]}]})");
+    Config bad;
+    CHECK(loadConfig(bad));
+    {
+        const Macro* mine = nullptr;
+        for (auto& m : bad.macros) if (m.id == 101) mine = &m;
+        CHECK(mine && mine->steps.size() == 2);
+    }
     DeleteFileW((dir + L"\\config.json").c_str());
     // model names from product IDs: SUPERLIGHT v1 vs v2, no "PRO X"
     CHECK(modelNameFor({0x4093}, "PRO X Wireless") == "SUPERLIGHT");

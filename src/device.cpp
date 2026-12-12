@@ -114,6 +114,7 @@ private:
     void initDevice();
     void closeAll(bool restore);
     void markWaiting();
+    void releaseHeld();  // send "up" for buttons still held, so no key stays stuck when the mouse goes away
     void readBattery();
     void setBattery(int pct, bool charging);  // stores it and plans the next read
     void readDpiCaps(MouseModel& m, DeviceStatus& st);
@@ -203,7 +204,17 @@ bool Manager::findDevice() {
     return false;
 }
 
+void Manager::releaseHeld() {
+    for (auto& sl : m_spySlots)
+        if (m_spyMask & (1u << sl.first)) actions::buttonEvent(sl.second, false);
+    for (auto& c : m_cids)
+        if (m_cidDown.count(c.cid)) actions::buttonEvent(c.id, false);
+    m_spyMask = 0;
+    m_cidDown.clear();
+}
+
 void Manager::markWaiting() {
+    releaseHeld();
     m_ready = false;
     m_cids.clear();
     m_spySlots.clear();
@@ -289,6 +300,7 @@ void Manager::readRateCaps(MouseModel& m, DeviceStatus& st) {
 void Manager::readButtons(MouseModel& m, DeviceStatus& st) {
     Device& d = *m_dev;
     Packet r;
+    releaseHeld();
     m.buttons.clear();
     m_spySlots.clear();
     m_spyOn = false;
@@ -625,6 +637,7 @@ void Manager::closeAll(bool restore) {
         if (m_spyOn) m_dev->call(F_MOUSE_BUTTON_SPY, 2, {}, nullptr, 300);  // stopSpy
         if (restore && m_dev->featureIndex(F_ONBOARD_PROFILES)) m_dev->call(F_ONBOARD_PROFILES, 1, {0x01}, nullptr, 300);
     }
+    releaseHeld();
     m_cids.clear();
     m_spySlots.clear();
     m_spyOn = false;

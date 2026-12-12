@@ -528,7 +528,7 @@ static LightSettings lightFromJ(const json& j) {
     l.perKeyOn = j.value("perKeyOn", false);
     l.perKeyBase = j.value("base", 0xFFFFFFu);
     for (auto& k : j.value("keys", json::array()))
-        if (k.is_array() && k.size() == 2) l.keys[k[0].get<int>()] = k[1].get<uint32_t>();
+        if (k.is_array() && k.size() == 2 && k[0].is_number_integer() && k[1].is_number_unsigned()) l.keys[k[0].get<int>()] = k[1].get<uint32_t>();
     l.brightness = j.value("bright", -1);
     return l;
 }
@@ -578,7 +578,10 @@ static MouseSettings settingsFromJ(const json& j, bool oldFormat) {
     return s;
 }
 
+bool configUnreadable = false;
+
 bool saveConfig(const Config& c) {
+    if (configUnreadable) return false;  // never write defaults over a config.json we couldn't read
     json j;
     j["version"] = 2;
     j["nextId"] = c.nextId;
@@ -643,19 +646,35 @@ bool saveConfig(const Config& c) {
 bool loadConfig(Config& c) {
     std::wstring path = configDir() + L"\\config.json";
     std::string data;
-    {
-        HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    configUnreadable = false;
+    // A sync or antivirus tool can hold the file for a moment: retry for up to ~2 s before giving up.
+    for (int attempt = 0;; ++attempt) {
+        HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                               OPEN_EXISTING, 0, nullptr);
         if (f == INVALID_HANDLE_VALUE) {
-            c = defaultConfig();
-            return false;
+            DWORD e = GetLastError();
+            if (e == ERROR_FILE_NOT_FOUND || e == ERROR_PATH_NOT_FOUND) {  // first run
+                c = defaultConfig();
+                return false;
+            }
+        } else {
+            LARGE_INTEGER sz{};
+            bool ok = GetFileSizeEx(f, &sz) && sz.QuadPart <= (16 << 20);
+            if (ok) {
+                data.resize((size_t)sz.QuadPart);
+                DWORD r = 0;
+                ok = ReadFile(f, data.data(), (DWORD)data.size(), &r, nullptr) && r == data.size();
+            }
+            CloseHandle(f);
+            if (ok) break;
         }
-        LARGE_INTEGER sz{};
-        GetFileSizeEx(f, &sz);
-        data.resize((size_t)std::min<LONGLONG>(sz.QuadPart, 16 << 20));
-        DWORD r = 0;
-        ReadFile(f, data.data(), (DWORD)data.size(), &r, nullptr);
-        data.resize(r);
-        CloseHandle(f);
+        if (attempt >= 20) {
+            // it exists but stays unreadable: run on defaults and don't save over it this session
+            configUnreadable = true;
+            c = defaultConfig();
+            return true;
+        }
+        Sleep(100);
     }
     try {
         json j = json::parse(data);
@@ -700,7 +719,7 @@ bool loadConfig(Config& c) {
             m.key = jm.value("key", "");
             m.dpi.clear();
             for (auto& r : jm.value("dpi", json::array()))
-                if (r.is_array() && r.size() == 3) m.dpi.push_back({r[0].get<int>(), r[1].get<int>(), std::max(1, r[2].get<int>())});
+                if (r.is_array() && r.size() == 3 && r[0].is_number_integer() && r[1].is_number_integer() && r[2].is_number_integer()) m.dpi.push_back({r[0].get<int>(), r[1].get<int>(), std::max(1, r[2].get<int>())});
             if (m.dpi.empty()) m.dpi = {{100, 25600, 50}};
             m.rates = jm.value("rates", std::vector<int>{125, 250, 500, 1000});
             for (auto& jb : jm.value("buttons", json::array()))
@@ -747,7 +766,8 @@ bool loadConfig(Config& c) {
             m.mode = (mode >= 0 && mode <= 2) ? (MacroMode)mode : MacroMode::Once;
             m.repeatGapMs = jm.value("gap", 0);
             for (auto& js : jm.value("steps", json::array())) {
-                if (!js.is_array() || js.size() < 2) continue;
+                // skip a malformed step instead of failing the whole file (which would reset every setting)
+                if (!js.is_array() || js.size() < 2 || !js[0].is_number_integer() || !js[1].is_number_integer()) continue;
                 int k = js[0].get<int>();
                 if (k < 0 || k >= (int)StepKind::COUNT) continue;
                 m.steps.push_back({(StepKind)k, js[1].get<int>()});
