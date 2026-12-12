@@ -1,3 +1,8 @@
+## 1.8.1
+- **Smooth, quick animations everywhere**: pages and Settings tabs glide in, dialogs, menus, dropdowns and tooltips fade in and out, buttons press in, and the selection in the sidebar and Settings slides to the item you pick
+- **Lists move instead of jumping**: new cards and rows fade in, and rows slide into place when you add, delete, reorder or search
+- Every animation is short, can be interrupted by the next click, and turns into a plain quick fade if you turned animations off in Windows. The DPI popup fades in and out too
+
 ## 1.8.0
 - **New look**: glass cards with thin borders, soft shadows and a gentle colour glow behind them, in every theme. Menus, switches and tabs slide smoothly, and stay still if you turned animations off in Windows
 - **Darker Dark and true black OLED**: Dark is a deep charcoal, and OLED is pure black so the pixels switch off

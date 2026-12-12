@@ -2,14 +2,19 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-1.8.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-1.8.0.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-1.8.1.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-1.8.1.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.8.0
+## What's new in 1.8.1
+- **Smooth, quick animations everywhere**: pages, tabs, dialogs, menus, dropdowns, tooltips, buttons and switches
+- **Lists move instead of jumping** when you add, delete, reorder or search
+- Short and interruptible; a plain quick fade if animations are off in Windows
+
+## Also new in 1.8.0
 - **New look**: glass cards, soft shadows and smooth animations in every theme (they stay still if animations are off in Windows)
 - **Darker Dark and true black OLED** themes
 - **New Settings page**: grouped into categories with a search box (Ctrl+F); your saved settings are kept
