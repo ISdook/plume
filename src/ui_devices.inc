@@ -419,7 +419,7 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
         beginCard("##bright", ImVec2(avail, 0));
         cardTitle(nullptr, "Overall brightness");
         bool keep = L.brightness < 0;
-        if (ImGui::Checkbox("Leave as it is", &keep)) {
+        if (checkbox("Leave as it is", &keep)) {
             L.brightness = keep ? -1 : 80;
             g_dirty = true;
         }
@@ -498,7 +498,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
             const char* mn[4] = {"Ctrl", "Shift", "Alt", "Win"};
             for (int i = 0; i < 4; ++i) {
                 bool on = b.mods & (1 << i);
-                if (ImGui::Checkbox(mn[i], &on)) {
+                if (checkbox(mn[i], &on)) {
                     b.mods = on ? (b.mods | (1 << i)) : (b.mods & ~(1 << i));
                     g_dirty = true;
                 }
@@ -529,7 +529,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
                 ImGui::EndCombo();
             }
             ImGui::SameLine();
-            if (ImGui::Button(I_EDIT "  Edit")) {
+            if (button(I_EDIT "  Edit")) {
                 if (m) g_selMacro = m->id;
                 g_page = P_MACROS;
             }
@@ -668,13 +668,13 @@ static void pageKbLight() {
             ImGui::SameLine();
             if (colorField("##base", &L.perKeyBase)) g_dirty = true;
             ImGui::SameLine(0, 20 * s);
-            if (ImGui::Button(I_COLOR "  Paint all keys")) {
+            if (button(I_COLOR "  Paint all keys")) {
                 L.perKeyBase = g_paint;
                 L.keys.clear();
                 g_dirty = true;
             }
             ImGui::SameLine();
-            if (ImGui::Button(I_CANCEL "  Clear painted keys")) {
+            if (button(I_CANCEL "  Clear painted keys")) {
                 L.keys.clear();
                 g_dirty = true;
             }
@@ -841,7 +841,7 @@ static void pageWheel() {
         beginCard("##center", ImVec2(rw, 0));
         cardTitle(nullptr, "Centering spring", "Pulls the wheel back to the middle when no game controls it.");
         bool keep = ws.autocenter < 0;
-        if (ImGui::Checkbox("Leave as it is", &keep)) ws.autocenter = keep ? -1 : 30, g_dirty = true;
+        if (checkbox("Leave as it is", &keep)) ws.autocenter = keep ? -1 : 30, g_dirty = true;
         if (!keep) {
             ImGui::SetNextItemWidth(rw - 40 * s);
             if (ImGui::SliderInt("##ac", &ws.autocenter, 0, 100, ws.autocenter == 0 ? "Off" : "%d %%")) g_dirty = true;

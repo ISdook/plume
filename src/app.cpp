@@ -1,6 +1,7 @@
 #include "app.h"
 #include "updater.h"
 #include "theme.h"
+#include "motion.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <thread>
@@ -428,6 +429,8 @@ static UINT g_taskbarCreated = 0;
 static HWND g_osd = nullptr;
 static std::wstring g_osdText;
 static int g_osdAlpha = 0;
+// the popup fades in and out over the "fast" motion token (16 ms steps); instant with reduced motion
+static const int kOsdAlpha = 240, kOsdStep = (int)(kOsdAlpha * 0.016f / motion::kFast + 0.5f);
 static HFONT g_osdFont = nullptr;
 static HICON g_icon = nullptr;
 static HICON g_battIcon = nullptr;
@@ -619,11 +622,17 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         case WM_TIMER:
-            if (wp == 1) {  // start fading
+            if (wp == 3) {  // fading in
+                g_osdAlpha = std::min(kOsdAlpha, g_osdAlpha + kOsdStep);
+                SetLayeredWindowAttributes(h, 0, (BYTE)g_osdAlpha, LWA_ALPHA);
+                if (g_osdAlpha >= kOsdAlpha) KillTimer(h, 3);
+            } else if (wp == 1) {  // start fading out
                 KillTimer(h, 1);
+                KillTimer(h, 3);
+                if (!theme::motionEnabled()) g_osdAlpha = 0;
                 SetTimer(h, 2, 16, nullptr);
             } else if (wp == 2) {
-                g_osdAlpha -= 24;
+                g_osdAlpha -= kOsdStep;
                 if (g_osdAlpha <= 0) {
                     KillTimer(h, 2);
                     ShowWindow(h, SW_HIDE);
@@ -672,9 +681,13 @@ static void showOsd(const std::wstring& text) {
     SetWindowPos(g_osd, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE);
     HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, hgt + 1, hgt / 2, hgt / 2);
     SetWindowRgn(g_osd, rgn, TRUE);
-    g_osdAlpha = 240;
-    SetLayeredWindowAttributes(g_osd, 0, (BYTE)g_osdAlpha, LWA_ALPHA);
+    // fade in from what's showing now, so a quick second press doesn't flash (it's still up: carry on from there)
+    bool shown = IsWindowVisible(g_osd);
     KillTimer(g_osd, 2);
+    if (!theme::motionEnabled()) g_osdAlpha = kOsdAlpha;
+    else if (!shown) g_osdAlpha = 0;
+    SetLayeredWindowAttributes(g_osd, 0, (BYTE)g_osdAlpha, LWA_ALPHA);
+    if (g_osdAlpha < kOsdAlpha) SetTimer(g_osd, 3, 16, nullptr);
     ShowWindow(g_osd, SW_SHOWNOACTIVATE);
     InvalidateRect(g_osd, nullptr, TRUE);
     UpdateWindow(g_osd);
