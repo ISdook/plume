@@ -36,6 +36,11 @@ jobs:
           g++ -std=c++17 -Wall tests/test_theme.cpp src/theme.cpp -o build/test_theme
           ./build/test_theme
 
+      - name: Run motion tests (timing tokens, easing, interruptible tweens; runs here)
+        run: |
+          g++ -std=c++17 -Wall tests/test_motion.cpp -o build/test_motion
+          ./build/test_motion
+
       - name: Build installer
         run: makensis installer.nsi
 
