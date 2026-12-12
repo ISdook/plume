@@ -24,7 +24,19 @@ struct Palette {
     uint32_t hoverOverlay;  // drawn with a low alpha over a surface on hover (white on dark, black on light)
     int hoverAlpha;
     float dimAlpha;      // modal backdrop
-    int shadowAlpha;     // card shadow (light theme only)
+    int shadowAlpha;     // soft ambient shadow under glass surfaces (0 = none, e.g. OLED where it can't show)
+
+    // Cinematic Glass: translucent surfaces over an ambient backdrop. Dear ImGui has no backdrop blur, so glass is
+    // drawn as a semi-opaque fill (the "fallback" look) over soft accent glows, with a hairline border and a
+    // specular highlight along the top edge. Alphas are 0..255.
+    int glassAlpha;          // card / panel fill opacity (card colour drawn at this alpha over the backdrop)
+    int sidebarAlpha;        // sidebar panel opacity
+    int popupAlpha;          // menus, combos, tooltips, dialogs (kept high so text over busy content stays readable)
+    uint32_t hairline;       // 1px glass border colour
+    int hairlineAlpha;
+    uint32_t specular;       // inner highlight along the top edge of glass
+    int specularAlpha;
+    int glowAlpha;           // ambient accent glows behind the content (0 = flat background, e.g. OLED)
 
     // text
     uint32_t text, textSoft, textNav, muted, dim, iconLine;
@@ -58,6 +70,10 @@ void systemChanged();       // Windows switched between light and dark apps
 Palette current();          // copy (thread-safe)
 uint32_t generation();      // changes whenever current() changes
 bool systemLight();         // Windows "apps use light theme"
+bool motionEnabled();       // Windows "Show animations" (Settings > Accessibility > Visual effects); false = reduce motion
+
+// Colour a glass surface actually shows: `fill` at `alpha` (0..255) over `under`.
+uint32_t over(uint32_t fill, int alpha, uint32_t under);
 
 // helpers
 double luminance(uint32_t rgb);            // WCAG relative luminance 0..1

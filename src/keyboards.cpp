@@ -66,6 +66,17 @@ struct Session {
     ULONGLONG nextBattery = 0;
 };
 
+// G / M / MR keys still held when a keyboard goes away (asleep, unplugged): send their "up" so a key they
+// are mapped to doesn't stay stuck down
+static void releaseKeys(Session& s) {
+    for (int i = 0; i < 32; ++i)
+        if (s.gMask & (1u << i)) actions::buttonEvent(KEY_G_BASE + i + 1, false);
+    for (int i = 0; i < 8; ++i)
+        if (s.mMask & (1 << i)) actions::buttonEvent(KEY_M_BASE + i + 1, false);
+    if (s.mrDown) actions::buttonEvent(KEY_MR, false);
+    s.gMask = 0, s.mMask = 0, s.mrDown = false;
+}
+
 struct Port {
     std::wstring key;
     uint16_t pid = 0;
@@ -178,7 +189,7 @@ bool Manager::initSession(Port& port, Session& s) {
     s.model = m;
     s.via = s.idx == 0xFF ? "USB cable" : "wireless receiver";
     s.ready = true;
-    s.gMask = 0, s.mMask = 0, s.mrDown = false;
+    releaseKeys(s);
     s.swKeys = false, s.hostSet = false;
     s.lastFn = -2, s.lastHz = 0;
     s.light = lighting::State{};
@@ -212,7 +223,10 @@ void Manager::readBattery(Session& s) {
     Packet r;
     bool ok = false;
     if (uint16_t f = batteryFeature(d)) ok = d.call(f, f == F_UNIFIED_BATTERY ? 1 : 0, {}, &r) && parseBattery(f, r, s.battery, s.charging);
-    if (!ok && ++s.batteryFails >= 2) s.ready = false;  // asleep / off
+    if (!ok && ++s.batteryFails >= 2) {  // asleep / off
+        s.ready = false;
+        releaseKeys(s);
+    }
     if (ok) s.batteryFails = 0;
     s.nextBattery = GetTickCount64() + (s.charging ? BATTERY_POLL_CHARGING_MS : BATTERY_POLL_MS);
 }
@@ -296,7 +310,7 @@ void Manager::notification(Transport* from, const Packet& p) {
             probe(*port, p[1]);
         } else {
             for (auto& s : port->sessions)
-                if (s->idx == p[1]) s->ready = false;
+                if (s->idx == p[1]) s->ready = false, releaseKeys(*s);
         }
         publish();
         return;
@@ -358,7 +372,10 @@ void Manager::publish() {
 void Manager::scan() {
     // drop ports whose device went away
     for (auto it = m_ports.begin(); it != m_ports.end();) {
-        if ((*it)->t->lostDevice || !(*it)->t->isOpen()) it = m_ports.erase(it);
+        if ((*it)->t->lostDevice || !(*it)->t->isOpen()) {
+            for (auto& ses : (*it)->sessions) releaseKeys(*ses);
+            it = m_ports.erase(it);
+        }
         else ++it;
     }
     auto cands = enumerate();

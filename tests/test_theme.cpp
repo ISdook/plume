@@ -1,6 +1,7 @@
 // Pure logic, runs natively: g++ -std=c++17 tests/test_theme.cpp src/theme.cpp && ./a.out
 #include "../src/theme.h"
 #include <cstdio>
+#include <algorithm>
 using namespace theme;
 static int fails = 0;
 #define CHECK(c, ...) do { if (!(c)) { ++fails; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
@@ -17,7 +18,7 @@ int main() {
             double onH = std::min(contrast(p.onAccent, p.accentHover), contrast(p.onAccent, p.accentActive));
             CHECK(onH >= 4.0 || onH >= onA, "%s %06X: text on hover/pressed accent only %.2f", names[m], a, onH);
             CHECK(true, "%s %06X: text on accent only %.2f", names[m], a, onA);
-            for (uint32_t s : {p.bg, p.card, p.sidebar})
+            for (uint32_t s : {p.bg, p.card, p.sidebar, over(p.card, p.glassAlpha, p.bg), over(p.sidebar, p.sidebarAlpha, p.bg)})
                 CHECK(contrast(p.accentText, s) >= 4.5, "%s %06X: accent text %06X on %06X = %.2f", names[m], a, p.accentText, s,
                       contrast(p.accentText, s));
             CHECK(contrast(p.focus, p.card) >= 3.0, "%s %06X: focus ring", names[m], a);
@@ -28,7 +29,11 @@ int main() {
     // text tokens readable on surfaces
     for (int m = Light; m <= Oled; ++m) {
         Palette p = build(m, kDefaultAccent, false);
-        for (uint32_t s : {p.bg, p.card, p.cardHi, p.sidebar, p.popup, p.frame}) {
+        // glass surfaces as they show over the background, and over the brightest point of the ambient glow
+        uint32_t glow = over(p.accent, p.glowAlpha, p.bg);
+        uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassOnGlow = over(p.card, p.glassAlpha, glow);
+        uint32_t glassSide = over(p.sidebar, p.sidebarAlpha, glow), glassPop = over(p.popup, p.popupAlpha, p.bg);
+        for (uint32_t s : {p.bg, p.card, p.cardHi, p.sidebar, p.popup, p.frame, glassCard, glassOnGlow, glassSide, glassPop, glow}) {
             CHECK(contrast(p.text, s) >= 7, "%s text on %06X", names[m], s);
             CHECK(contrast(p.muted, s) >= 4.0, "%s muted on %06X = %.2f", names[m], s, contrast(p.muted, s));
         }
@@ -36,10 +41,21 @@ int main() {
             CHECK(contrast(c, p.card) >= 4.5, "%s status %06X on card = %.2f", names[m], c, contrast(c, p.card));
         CHECK(contrast(p.dangerText, p.dangerBg) >= 4.5, "%s danger button", names[m]);
         CHECK(contrast(p.border, p.card) >= 1.15, "%s card border too faint %.2f", names[m], contrast(p.border, p.card));
+        // the glass hairline must still separate a card from the background
+        uint32_t edge = over(p.hairline, p.hairlineAlpha, glassCard);
+        CHECK(contrast(edge, p.bg) >= 1.08, "%s glass hairline too faint %.2f", names[m], contrast(edge, p.bg));
+        CHECK(p.glassAlpha > 0 && p.glassAlpha <= 255 && p.popupAlpha >= 240, "%s glass alphas", names[m]);
     }
     // default violet keeps the old dark-theme hover colour
     CHECK(build(Dark, kDefaultAccent, false).onAccent == 0xFFFFFF, "violet keeps white text");
-    CHECK(build(Oled, kDefaultAccent, false).bg == 0x000000, "oled black");
+    {
+        Palette o = build(Oled, kDefaultAccent, false);
+        CHECK(o.bg == 0x000000 && o.sidebar == 0x000000, "oled black");
+        CHECK(o.glowAlpha == 0 && o.shadowAlpha == 0, "oled keeps the background pitch black (no glows or grey shadows)");
+        CHECK(over(o.card, o.glassAlpha, o.bg) == o.card && luminance(o.card) < 0.005, "oled cards are near-black, not grey");
+        Palette d = build(Dark, kDefaultAccent, false);
+        CHECK(luminance(d.bg) < luminance(d.card) && d.glowAlpha > 0, "dark: glass lifts off a deep base");
+    }
     CHECK(build(System, kDefaultAccent, true).light && !build(System, kDefaultAccent, false).light, "system mode");
     uint32_t v = 0;
     CHECK(parseHex("#1a1a2e", &v) && v == 0x1A1A2E, "hex");

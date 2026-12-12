@@ -73,24 +73,39 @@ static void recordEvent(StepKind k, int value) {
     g_rec.push_back({k, value});
 }
 
+static bool g_winSwallowed[2] = {};  // left / right Windows key: its press was blocked, so block its release too
+
 static LRESULT CALLBACK kbProc(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION && app::winLock && !g_recording) {
-        // game mode: the Windows key does nothing (so it can't throw you out of a game)
+    if (code == HC_ACTION) {
+        // game mode: the Windows key does nothing (so it can't throw you out of a game). Only a release whose
+        // press was blocked is blocked too: a Win key already held when the lock came on must still come up,
+        // or Windows thinks it's stuck down.
         auto* k = (KBDLLHOOKSTRUCT*)lp;
-        if ((k->vkCode == VK_LWIN || k->vkCode == VK_RWIN) && !(k->flags & LLKHF_INJECTED)) return 1;
+        if ((k->vkCode == VK_LWIN || k->vkCode == VK_RWIN) && !(k->flags & LLKHF_INJECTED)) {
+            int side = k->vkCode == VK_RWIN;
+            bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
+            if (down) {
+                g_winSwallowed[side] = app::winLock && !g_recording;
+                if (g_winSwallowed[side]) return 1;
+            }
+            if (!down && g_winSwallowed[side]) {
+                g_winSwallowed[side] = false;
+                return 1;
+            }
+        }
     }
     if (code == HC_ACTION && g_recording) {
         auto* k = (KBDLLHOOKSTRUCT*)lp;
         if (!(k->flags & LLKHF_INJECTED) && k->vkCode < 256) {
             bool down = wp == WM_KEYDOWN || wp == WM_SYSKEYDOWN;
             int vk = (int)k->vkCode;
-            if (down && !g_keyDown[vk]) {
-                g_keyDown[vk] = true;
-                recordEvent(StepKind::KeyDown, vk);
-            } else if (!down && g_keyDown[vk]) {
-                g_keyDown[vk] = false;
-                recordEvent(StepKind::KeyUp, vk);
+            bool changed;
+            {
+                std::lock_guard<std::mutex> lk(g_recMx);  // takeRecording() reads g_keyDown from the UI thread
+                changed = g_keyDown[vk] != down;
+                g_keyDown[vk] = down;
             }
+            if (changed) recordEvent(down ? StepKind::KeyDown : StepKind::KeyUp, vk);
         }
     }
     return CallNextHookEx(nullptr, code, wp, lp);
@@ -103,8 +118,12 @@ static std::mutex g_hkMx;
 static std::vector<Hotkey> g_hkWant, g_hkActive;
 static std::vector<int> g_hkTaken;  // macro ids whose key another app owns
 static bool g_hkSuspended = false;
-static int g_heldMacro = -1, g_heldVk = 0;  // a "while held" macro started by its key
-static const UINT_PTR TIMER_HELD = 77;
+// "while held" macros started by their key, each watched until its key goes up (one shared 15 ms timer)
+struct HeldKey {
+    int macro, vk;
+};
+static std::vector<HeldKey> g_held;
+static UINT_PTR g_heldTimer = 0;
 
 static void applyHotkeys() {
     for (size_t i = 0; i < g_hkActive.size(); ++i) UnregisterHotKey(nullptr, (int)i + 1);
@@ -178,17 +197,25 @@ static void inputThread() {
                 const Hotkey& k = g_hkActive[idx];
                 actions::macroEvent(k.macroId, true);
                 if (k.whileHeld) {  // watch for the key going up
-                    g_heldMacro = k.macroId;
-                    g_heldVk = k.vk;
-                    SetTimer(nullptr, TIMER_HELD, 15, nullptr);
+                    bool known = std::any_of(g_held.begin(), g_held.end(), [&](const HeldKey& h) { return h.macro == k.macroId; });
+                    if (!known) g_held.push_back({k.macroId, k.vk});
+                    // a thread timer (no window): Windows picks the id, so keep the one it returns
+                    if (!g_heldTimer) g_heldTimer = SetTimer(nullptr, 0, 15, nullptr);
                 }
             }
             continue;
-        } else if (msg.message == WM_TIMER && g_heldMacro >= 0) {
-            if (!(GetAsyncKeyState(g_heldVk) & 0x8000)) {
-                actions::macroEvent(g_heldMacro, false);
-                g_heldMacro = -1;
-                KillTimer(nullptr, msg.wParam);
+        } else if (msg.message == WM_TIMER && g_heldTimer && msg.wParam == g_heldTimer) {
+            for (size_t i = 0; i < g_held.size();) {
+                if (!(GetAsyncKeyState(g_held[i].vk) & 0x8000)) {
+                    actions::macroEvent(g_held[i].macro, false);
+                    g_held.erase(g_held.begin() + i);
+                } else {
+                    ++i;
+                }
+            }
+            if (g_held.empty()) {
+                KillTimer(nullptr, g_heldTimer);
+                g_heldTimer = 0;
             }
             continue;
         }
@@ -196,6 +223,9 @@ static void inputThread() {
         DispatchMessageW(&msg);
     }
     KillTimer(nullptr, lockTimer);
+    if (g_heldTimer) KillTimer(nullptr, g_heldTimer);
+    g_heldTimer = 0;
+    g_held.clear();
     if (g_kbHook) UnhookWindowsHookEx(g_kbHook);
     if (g_mouseHook) UnhookWindowsHookEx(g_mouseHook);
     g_kbHook = g_mouseHook = nullptr;
