@@ -1,3 +1,9 @@
+## 1.8.2
+- **Glassier look**: cards, the sidebar, menus, dropdowns, popups, dialogs, the tray menu and the on-screen popup are now smoked glass with a soft sheen from the top, a thin bright edge and light catching the top edge. The selected page in the sidebar is a rounded capsule
+- **Glassy OLED**: the background stays pure black, and cards, menus and the tray menu float on it as dark glass with a faint accent glow around them
+- **One entry per mouse**: a mouse that showed up two or more times (for example once on the cable and once on its receiver, or saved under an older name) now shows once. Plume merges the duplicates in your settings by itself and keeps your DPI stages, button changes and game profiles
+- **Fixes**: forgetting a device no longer brings its settings back on the next start; the settings page no longer edits a mouse that was just merged or forgotten
+
 ## 1.8.1
 - **Smooth, quick animations everywhere**: pages and Settings tabs glide in, dialogs, menus, dropdowns and tooltips fade in and out, buttons press in, and the selection in the sidebar and Settings slides to the item you pick
 - **Lists move instead of jumping**: new cards and rows fade in, and rows slide into place when you add, delete, reorder or search
