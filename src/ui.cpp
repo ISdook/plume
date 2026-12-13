@@ -688,13 +688,16 @@ static void glassWindow(ImGuiWindow* w) {
     ImDrawList* dl = w ? w->DrawList : nullptr;
     if (!dl || dl->VtxBuffer.Size == 0) return;
     // the window's background is the first thing in its draw list: every vertex of that one colour, from the start
-    ImU32 rgb = dl->VtxBuffer.Data[0].col & ~IM_COL32_A_MASK;
+    // (a window without a background starts with its content instead: no sheen there)
     int n = 0;
-    while (n < dl->VtxBuffer.Size && (dl->VtxBuffer.Data[n].col & ~IM_COL32_A_MASK) == rgb) ++n;
-    float r = ImGui::GetStyle().PopupRounding;
+    if (!(w->Flags & ImGuiWindowFlags_NoBackground)) {
+        ImU32 rgb = dl->VtxBuffer.Data[0].col & ~IM_COL32_A_MASK;
+        while (n < dl->VtxBuffer.Size && (dl->VtxBuffer.Data[n].col & ~IM_COL32_A_MASK) == rgb) ++n;
+    }
+    float r = w->WindowRounding;  // popups, menus and dialogs each have their own
     ImVec2 a = w->Pos, b = w->Pos + w->Size;
     // dark themes always get a little sheen on menus, so they read as glass even where cards don't need one
-    sheenVerts(dl, 0, a.y, std::min(b.y, a.y + 220 * s), T.specular, T.light ? T.sheenAlpha : std::max(T.sheenAlpha, 8), n);
+    if (n > 0) sheenVerts(dl, 0, a.y, std::min(b.y, a.y + 220 * s), T.specular, T.light ? T.sheenAlpha : std::max(T.sheenAlpha, 8), n);
     ImGuiViewport* vp = ImGui::GetMainViewport();
     dl->PushClipRect(vp->Pos, vp->Pos + vp->Size, false);
     rimGlow(dl, a, b, r, T.rimAlpha);  // drawn last, but entirely outside the window, so it never covers content
@@ -3378,6 +3381,12 @@ static void drawFrame() {
     if (app::mouseKey != g_lastMouseKey) {
         g_lastMouseKey = app::mouseKey;
         g_editMouse = app::mouseKey;
+        g_lastStage = -1;
+    }
+    // the mouse being edited was forgotten or merged into another entry: edit a mouse that still exists, so its
+    // settings aren't quietly created again under the old name
+    if (!g_editMouse.empty() && !app::cfg.models.empty() && !app::cfg.model(g_editMouse)) {
+        g_editMouse = app::cfg.model(app::mouseKey) ? app::mouseKey : app::cfg.models[0].key;
         g_lastStage = -1;
     }
     if (app::currentStage != g_lastStage) {

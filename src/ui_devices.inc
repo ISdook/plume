@@ -85,6 +85,8 @@ static void lightDevPicture(ImDrawList* dl, ImVec2 c, float r, const char* kind,
 static std::vector<DevCard> deviceCards(const DeviceStatus& d) {
     std::vector<DevCard> v;
     for (auto& m : app::cfg.models) {
+        // one card per mouse, even if the list still holds the same name twice (it is merged on the next save)
+        if (std::any_of(v.begin(), v.end(), [&](const DevCard& o) { return o.key == m.key; })) continue;
         DevCard c;
         c.kind = DevKind::Mouse;
         c.key = m.key;
@@ -163,6 +165,7 @@ static void forgetDevice(const DevCard& c) {
     if (c.kind == DevKind::Mouse) {
         cfg.models.erase(std::remove_if(cfg.models.begin(), cfg.models.end(), [&](const MouseModel& m) { return m.key == c.key; }), cfg.models.end());
         for (auto& p : cfg.profiles) p.mice.erase(c.key);
+        if (cfg.lastMouse == c.key) cfg.lastMouse.clear();  // so the next start doesn't bring its settings back
     } else if (c.kind == DevKind::Keyboard) {
         cfg.keyboards.erase(std::remove_if(cfg.keyboards.begin(), cfg.keyboards.end(), [&](const KeyboardModel& m) { return m.key == c.key; }),
                             cfg.keyboards.end());
