@@ -29,7 +29,8 @@ uint32_t ACCENT,   // accent fill
 const uint32_t WHITE = 0xFFFFFF;
 void loadPalette() {
     theme::Palette t = theme::current();
-    BG = t.light ? t.card : t.bg, PANEL = t.light ? t.bg : t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
+    // OLED: the flyout floats over the desktop, so it is smoked glass rather than a black slab
+    BG = t.light ? t.card : t.mode == theme::Oled ? t.popup : t.bg, PANEL = t.light ? t.bg : t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
     LINE = t.divider, EDGE = t.border, TEXT = t.text, TEXT_SOFT = t.textSoft, MUTED = t.muted, DIM = t.dim, CHIP = t.frame;
     GREEN = t.green, AMBER = t.amber, RED = t.red, CYAN = t.cyan, TOGGLE_OFF = t.toggleOff;
     ACCENT = t.accent, ACCENT_HI = t.accentHover, ACCENT_DOWN = t.accentActive, ACCENT_TX = t.accentText, ON_ACCENT = t.onAccent;
@@ -539,11 +540,45 @@ void render() {
         g_br->SetColor(D2D1::ColorF(0, 0, 0, 0.035f * (1 - k) + 0.006f));
         g_rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 14 * s + grow, 14 * s + grow), g_br);
     }
-    g_br->SetColor(col(BG));
-    g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, 14 * s, 14 * s), g_br);
-    g_br->SetColor(col(EDGE));
+    // Cinematic Glass: a smoked translucent panel (the desktop shows faintly through it, since this is a per-pixel
+    // alpha layered window), a vertical sheen, a 1px luminous hairline, a lit top edge and, on OLED, an accent rim
+    theme::Palette tp = theme::current();
+    float rad = 14 * s;
+    for (int i = 3; i >= 1 && tp.rimAlpha > 0; --i) {
+        float g = i * 2.f * s;
+        D2D1_RECT_F rr = D2D1::RectF(panel.left - g / 2, panel.top - g / 2, panel.right + g / 2, panel.bottom + g / 2);
+        g_br->SetColor(col(tp.accent, tp.rimAlpha / 255.f / (i * 2)));
+        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, rad + g / 2, rad + g / 2), g_br, g);
+    }
+    g_br->SetColor(col(BG, tp.light ? 0.97f : 0.93f));
+    g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
+    int sheen = tp.light ? tp.sheenAlpha : std::max(tp.sheenAlpha, 10);
+    if (sheen > 0) {
+        D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.specular, sheen / 255.f)}, {1.f, col(tp.specular, 0)}};
+        ID2D1GradientStopCollection* sc = nullptr;
+        ID2D1LinearGradientBrush* gb = nullptr;
+        if (SUCCEEDED(g_rt->CreateGradientStopCollection(st, 2, &sc)) &&
+            SUCCEEDED(g_rt->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(0, panel.top), D2D1::Point2F(0, panel.top + std::min(panel.bottom - panel.top, 220 * s) * 0.55f)),
+                sc, &gb)))
+            g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), gb);
+        release(gb);
+        release(sc);
+    }
     D2D1_RECT_F edge = D2D1::RectF(panel.left + 0.5f, panel.top + 0.5f, panel.right - 0.5f, panel.bottom - 0.5f);
-    g_rt->DrawRoundedRectangle(D2D1::RoundedRect(edge, 14 * s, 14 * s), g_br, 1);
+    g_br->SetColor(tp.light ? col(EDGE) : col(tp.hairline, tp.hairlineAlpha / 255.f));
+    g_rt->DrawRoundedRectangle(D2D1::RoundedRect(edge, rad, rad), g_br, 1);
+    if (!tp.light && tp.specularAlpha > 0) {  // light catching the top edge, brightest in the middle
+        D2D1_GRADIENT_STOP st[3] = {{0.f, col(tp.specular, 0)}, {0.5f, col(tp.specular, tp.specularAlpha / 255.f)}, {1.f, col(tp.specular, 0)}};
+        ID2D1GradientStopCollection* sc = nullptr;
+        ID2D1LinearGradientBrush* gb = nullptr;
+        if (SUCCEEDED(g_rt->CreateGradientStopCollection(st, 3, &sc)) &&
+            SUCCEEDED(g_rt->CreateLinearGradientBrush(
+                D2D1::LinearGradientBrushProperties(D2D1::Point2F(panel.left + rad * 0.5f, 0), D2D1::Point2F(panel.right - rad * 0.5f, 0)), sc, &gb)))
+            g_rt->DrawLine(D2D1::Point2F(panel.left + rad * 0.6f, panel.top + 1.f), D2D1::Point2F(panel.right - rad * 0.6f, panel.top + 1.f), gb, 1);
+        release(gb);
+        release(sc);
+    }
     g_rt->SetTransform(D2D1::Matrix3x2F::Translation(m, m));
     build(g_snap, true);
     g_rt->SetTransform(D2D1::Matrix3x2F::Identity());

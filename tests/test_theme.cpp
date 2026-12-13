@@ -52,7 +52,16 @@ int main() {
         Palette o = build(Oled, kDefaultAccent, false);
         CHECK(o.bg == 0x000000 && o.sidebar == 0x000000, "oled black");
         CHECK(o.glowAlpha == 0 && o.shadowAlpha == 0, "oled keeps the background pitch black (no glows or grey shadows)");
-        CHECK(over(o.card, o.glassAlpha, o.bg) == o.card && luminance(o.card) < 0.005, "oled cards are near-black, not grey");
+        // OLED glass: smoked translucent cards that visibly lift off the black, but stay dark (not grey slabs)
+        uint32_t oc = over(o.card, o.glassAlpha, o.bg);
+        CHECK(o.glassAlpha < 255 && oc != o.bg && luminance(oc) < 0.012, "oled cards are dark smoked glass");
+        CHECK(contrast(over(o.hairline, o.hairlineAlpha, oc), o.bg) >= 1.25, "oled glass edge reads on black");
+        CHECK(o.sheenAlpha > 0 && o.rimAlpha > 0 && o.specularAlpha > 0, "oled glass has sheen, rim glow and a lit top edge");
+        CHECK(over(o.popup, o.popupAlpha, o.bg) != o.bg, "oled menus and popups are glass, not black boxes");
+        for (int m = Dark; m <= Oled; ++m) {  // luminous hairlines: white at 10-16%
+            Palette q = build(m, kDefaultAccent, false);
+            CHECK(q.hairline == 0xFFFFFF && q.hairlineAlpha >= 26 && q.hairlineAlpha <= 41, "%s hairline 10-16%%", names[m]);
+        }
         Palette d = build(Dark, kDefaultAccent, false);
         CHECK(luminance(d.bg) < luminance(d.card) && d.glowAlpha > 0, "dark: glass lifts off a deep base");
     }
