@@ -2,14 +2,20 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-1.8.1.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-1.8.1.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-1.8.2.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-1.8.2.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.8.1
+## What's new in 1.8.2
+- **Glassier look**: smoked glass cards, menus, popups, dialogs, tray menu and on-screen popup, with a soft sheen, thin bright edges and a capsule for the selected page
+- **Glassy OLED**: pure black background with dark glass cards and menus and a faint accent glow
+- **One entry per mouse**: duplicates (cable vs receiver, older names) are merged by themselves, keeping your DPI stages, buttons and profiles
+- **Fixes**: forgotten devices stay forgotten; Settings never edits a mouse that was merged away
+
+## Also new in 1.8.1
 - **Smooth, quick animations everywhere**: pages, tabs, dialogs, menus, dropdowns, tooltips, buttons and switches
 - **Lists move instead of jumping** when you add, delete, reorder or search
 - Short and interruptible; a plain quick fade if animations are off in Windows
