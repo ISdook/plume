@@ -385,11 +385,6 @@ void Manager::initDevice() {
         while (!name.empty() && (name.back() == 0 || name.back() == ' ')) name.pop_back();
         st.name = name;
     }
-    if (st.name.empty()) {
-        char b[48];
-        snprintf(b, sizeof b, "Logitech mouse %04X", m_pid);
-        st.name = b;
-    }
 
     // software (host) mode, so the mouse follows Plume instead of its onboard profile
     if (d.featureIndex(F_ONBOARD_PROFILES)) {
@@ -398,7 +393,10 @@ void Manager::initDevice() {
     }
 
     // exact model from its product IDs (0x0003 device info): e.g. SUPERLIGHT vs SUPERLIGHT 2
-    std::vector<uint16_t> pids;
+    // and its hardware identity: unit ID (bytes 1-4) + model ID, the same on the cable and through any receiver,
+    // so one physical mouse is always one entry
+    std::vector<uint16_t> pids, modelPids;
+    std::string hwId;
     if (d.index() == 0xFF) pids.push_back(m_pid);  // on the cable, the USB product ID is the mouse itself
     if (d.featureIndex(F_DEVICE_INFO) && d.call(F_DEVICE_INFO, 0, {}, &r) && r.size() >= 17) {
         uint8_t transports = r[10];  // bit0 Bluetooth, bit1 BLE, bit2 wireless receiver, bit3 USB
@@ -406,13 +404,33 @@ void Manager::initDevice() {
         for (int bit = 0; bit < 4 && off + 1 < 17; ++bit)
             if (transports & (1 << bit)) {
                 uint16_t pid = (uint16_t)((r[off] << 8) | r[off + 1]);
-                if (pid) pids.push_back(pid);
+                if (pid) pids.push_back(pid), modelPids.push_back(pid);
                 off += 2;
             }
+        uint32_t unit = (uint32_t)r[5] << 24 | (uint32_t)r[6] << 16 | (uint32_t)r[7] << 8 | r[8];
+        if (unit != 0 && unit != 0xFFFFFFFF && !modelPids.empty()) {
+            char b[24];
+            snprintf(b, sizeof b, "%08X-%04X", unit, modelPids[0]);
+            hwId = b;
+        }
+    }
+    std::string altKey;
+    if (st.name.empty()) {
+        // no name: name it by its own model ID (same on cable and receiver), not by whatever it's plugged into
+        char b[48];
+        uint16_t own = !modelPids.empty() ? modelPids[0] : m_pid;
+        snprintf(b, sizeof b, "Logitech mouse %04X", own);
+        st.name = b;
+        if (own != m_pid) {  // older Plume named it after the receiver's product ID: that entry is this mouse
+            snprintf(b, sizeof b, "Logitech mouse %04X", m_pid);
+            altKey = b;
+        }
     }
     MouseModel m;
     m.rawName = st.name;
-    m.key = modelNameFor(pids, st.name);
+    m.hwId = hwId;
+    m.altKey = altKey;
+    m.key = tidyModelKey(modelNameFor(pids, st.name));
     st.name = m.key;
     readDpiCaps(m, st);
     readRateCaps(m, st);

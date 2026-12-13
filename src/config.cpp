@@ -37,11 +37,10 @@ std::wstring configDir() {
 
 // ---------- model names ----------
 // Product IDs from Logitech's own model IDs (wireless WPID and USB PID), as published by OpenLogi / libratbag.
-std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& reported) {
-    static const struct {
-        uint16_t pid;
-        const char* name;
-    } known[] = {
+static const struct {
+    uint16_t pid;
+    const char* name;
+} known[] = {
         {0x4093, "SUPERLIGHT"},         {0xC094, "SUPERLIGHT"},           // PRO X SUPERLIGHT (v1)
         {0x40A9, "SUPERLIGHT 2"},       {0xC09B, "SUPERLIGHT 2"},         // PRO X SUPERLIGHT 2
         {0x40B8, "SUPERLIGHT 2 DEX"},   {0xC0A0, "SUPERLIGHT 2 DEX"},
@@ -56,7 +55,14 @@ std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& r
         {0x40B1, "G309 LIGHTSPEED"},    {0x409D, "G705"},                 {0xC096, "G705"},
         {0x4086, "G703 LIGHTSPEED"},    {0x4070, "G703"},                 {0x4087, "G903 LIGHTSPEED"},
         {0x4067, "G903"},               {0x406C, "G603"},                 {0x405D, "G403"},
-    };
+};
+static bool knownModelName(const std::string& n) {
+    for (auto& k : known)
+        if (n == k.name) return true;
+    return false;
+}
+
+std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& reported) {
     for (uint16_t pid : pids)
         for (auto& k : known)
             if (k.pid == pid) return k.name;
@@ -65,7 +71,8 @@ std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& r
     for (auto& ch : up) ch = (char)toupper((unsigned char)ch);
     if (up == "PRO X 2" || up == "PRO X 2 LIGHTSPEED") return "SUPERLIGHT 2";
     size_t sl = up.find("SUPERLIGHT");
-    if (sl != std::string::npos) return n.substr(sl);  // "PRO X SUPERLIGHT 2" -> "SUPERLIGHT 2"
+    // "PRO X SUPERLIGHT 2" -> "SUPERLIGHT 2" (only PRO names: a new "G305 X SUPERLIGHT" is not a SUPERLIGHT)
+    if (sl != std::string::npos && up.rfind("PRO", 0) == 0) return n.substr(sl);
     return n;
 }
 
@@ -181,6 +188,121 @@ const MouseModel* Config::model(const std::string& key) const {
     for (auto& m : models)
         if (m.key == key) return &m;
     return nullptr;
+}
+
+std::string tidyModelKey(const std::string& key) {
+    std::string t;
+    for (char ch : key) {
+        bool sp = ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == 0;
+        if (sp) {
+            if (!t.empty() && t.back() != ' ') t += ' ';
+        } else {
+            t += ch;
+        }
+    }
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    // older Plume saved some mice under the name they report ("PRO X SUPERLIGHT 2", "PRO X 2"): map only those
+    // onto their model name, never other names that merely contain a model name (e.g. "G305 X SUPERLIGHT")
+    std::string up = t;
+    for (auto& ch : up) ch = (char)toupper((unsigned char)ch);
+    if (!knownModelName(t) && up.rfind("PRO X", 0) == 0) {
+        std::string m = modelNameFor({}, t);
+        if (knownModelName(m)) return m;
+    }
+    return t;
+}
+static std::string foldKey(const std::string& k) {
+    std::string u = tidyModelKey(k);
+    for (auto& ch : u) ch = (char)toupper((unsigned char)ch);
+    return u;
+}
+
+void Config::mergeMouse(const std::string& from, const std::string& to, bool fromWins) {
+    if (from == to) return;
+    for (auto& p : profiles) {
+        auto it = p.mice.find(from);
+        if (it == p.mice.end()) continue;
+        if (fromWins || !p.mice.count(to)) p.mice[to] = it->second;  // the saved settings move over
+        p.mice.erase(from);
+    }
+    // the model entry: keep `to`'s (newest read of the mouse); take over what only `from` knows
+    int fi = -1, ti = -1;
+    for (int i = 0; i < (int)models.size(); ++i) {
+        if (models[i].key == from && fi < 0) fi = i;
+        if (models[i].key == to && ti < 0) ti = i;
+    }
+    if (fi >= 0) {
+        if (ti < 0) {
+            models[fi].key = to;
+        } else {
+            if (models[ti].hwId.empty()) models[ti].hwId = models[fi].hwId;
+            models.erase(models.begin() + fi);
+        }
+    }
+    if (lastMouse == from) lastMouse = to;
+}
+
+int Config::dedupeMice(const std::string& prefer) {
+    int merged = 0;
+    // 1. tidy every key (models and every profile's settings), merging the ones that become the same
+    std::vector<std::string> keys;
+    for (auto& m : models) keys.push_back(m.key);
+    for (auto& p : profiles)
+        for (auto& kv : p.mice)
+            if (!kv.first.empty()) keys.push_back(kv.first);
+    for (auto& k : keys) {
+        std::string t = tidyModelKey(k);
+        if (!t.empty() && t != k) {
+            mergeMouse(k, t);
+            ++merged;
+        }
+    }
+    // 2. same mouse under keys that differ only by case, or with the same hardware ID: merge into one entry.
+    // The keeper is the last connected mouse's entry if it is one of them, else the first one seen.
+    for (size_t i = 0; i < models.size(); ++i) {
+        for (size_t j = i + 1; j < models.size();) {
+            const MouseModel &a = models[i], &b = models[j];
+            bool same = foldKey(a.key) == foldKey(b.key) || (!a.hwId.empty() && a.hwId == b.hwId);
+            if (!same) {
+                ++j;
+                continue;
+            }
+            // name: the connected mouse's own key, else a proper model name, else the last used, else the first
+            std::string keep = a.key;
+            if (!prefer.empty() && (a.key == prefer || b.key == prefer)) keep = prefer;
+            else if (knownModelName(a.key) != knownModelName(b.key)) keep = knownModelName(a.key) ? a.key : b.key;
+            else if (b.key == lastMouse) keep = b.key;
+            std::string drop = keep == a.key ? b.key : a.key;
+            if (keep == drop) {  // the very same key twice: just drop the second entry
+                if (models[i].hwId.empty()) models[i].hwId = models[j].hwId;
+                models.erase(models.begin() + j);
+            } else {
+                mergeMouse(drop, keep, drop == lastMouse);  // the settings of the mouse used last are the newest
+            }
+            ++merged;
+            j = i + 1;  // the list changed: look again from just after i
+        }
+    }
+    // 3. settings saved under a key that differs from its model's only by case
+    for (auto& p : profiles) {
+        std::vector<std::pair<std::string, std::string>> moves;
+        for (auto& kv : p.mice) {
+            if (kv.first.empty() || model(kv.first)) continue;
+            for (auto& m : models)
+                if (foldKey(m.key) == foldKey(kv.first)) moves.push_back({kv.first, m.key});
+        }
+        for (auto& mv : moves) {
+            auto it = p.mice.find(mv.first);
+            if (it == p.mice.end()) continue;
+            if (!p.mice.count(mv.second)) p.mice[mv.second] = it->second;
+            p.mice.erase(it);
+        }
+    }
+    if (!lastMouse.empty()) {
+        for (auto& m : models)
+            if (foldKey(m.key) == foldKey(lastMouse) && m.key != lastMouse) lastMouse = m.key, ++merged;
+    }
+    return merged;
 }
 
 MouseSettings& Config::mouseSettings(Profile& p, const std::string& key) {
@@ -608,7 +730,7 @@ bool saveConfig(const Config& c) {
         json dpi = json::array(), btns = json::array();
         for (auto& r : m.dpi) dpi.push_back({r.from, r.to, r.step});
         for (auto& b : m.buttons) btns.push_back({{"id", b.id}, {"name", b.name}, {"stock", toJ(b.stock)}});
-        j["models"].push_back({{"key", m.key}, {"dpi", dpi}, {"rates", m.rates}, {"buttons", btns}, {"nameBack", m.nameBack},
+        j["models"].push_back({{"key", m.key}, {"hwid", m.hwId}, {"dpi", dpi}, {"rates", m.rates}, {"buttons", btns}, {"nameBack", m.nameBack},
                                {"nameForward", m.nameForward}, {"battery", m.hasBattery}, {"light", toJ(m.light)}});
     }
     j["keyboardModels"] = json::array();
@@ -728,6 +850,7 @@ bool loadConfig(Config& c) {
             m.nameForward = jm.value("nameForward", "");
             m.hasBattery = jm.value("battery", true);
             m.light = capsFromJ(jm.value("light", json::object()));
+            m.hwId = jm.contains("hwid") && jm["hwid"].is_string() ? jm["hwid"].get<std::string>() : std::string();
             if (!m.key.empty()) n.models.push_back(m);
         }
         for (auto& jk : j.value("keyboardModels", json::array())) {

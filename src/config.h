@@ -85,6 +85,10 @@ struct ExtraButton {
 struct MouseModel {
     std::string key;      // model name shown in Plume, e.g. "SUPERLIGHT 2"
     std::string rawName;  // name the mouse reports itself (not saved; used to move old settings)
+    std::string hwId;     // hardware identity "UUUUUUUU-PPPP": HID++ unit ID + first model product ID (saved, may be
+                          // empty for mice seen by older Plume). The same on the cable and on any receiver.
+    std::string altKey;   // another key this same mouse was saved under before (e.g. a name read through the
+                          // receiver's product ID when the mouse didn't report one); merged into `key` (not saved)
     std::vector<DpiRange> dpi{{100, 25600, 50}};
     std::vector<int> rates{125, 250, 500, 1000};
     std::vector<ExtraButton> buttons;  // buttons besides left/right/middle/back/forward
@@ -111,6 +115,7 @@ SpyPlan planSpy(const std::string& modelKey, const std::vector<uint8_t>& mapping
 // Friendly model name from the product IDs the mouse reports (wireless WPID / USB PID),
 // falling back to the name the mouse gives itself. Superlight models drop the "PRO X" prefix.
 std::string modelNameFor(const std::vector<uint16_t>& pids, const std::string& reportedName);
+std::string tidyModelKey(const std::string& key);  // trims and collapses spaces, then maps older names to model names
 // HID++ DPI list (0x2201 / 0x2202): big-endian words, 0xE000|step = range up to the next word, 0 = end
 std::vector<DpiRange> parseDpiStream(const std::vector<uint8_t>& bytes);
 bool streamTerminated(const std::vector<uint8_t>& bytes);
@@ -243,6 +248,14 @@ struct Config {
     int nextId = 100;
 
     const MouseModel* model(const std::string& key) const;
+    // Moves everything saved for mouse `from` to mouse `to` (one physical mouse saved twice): settings in every
+    // profile, its model entry and lastMouse. Where both have settings in a profile, `to` keeps its own, unless
+    // `fromWins` (e.g. `from` is the mouse used last, so its settings are the newest).
+    void mergeMouse(const std::string& from, const std::string& to, bool fromWins = false);
+    // One entry per physical mouse: tidies model keys (spaces, older names like "PRO X SUPERLIGHT 2") and merges
+    // entries that are the same mouse (same key ignoring case/spacing, or same hardware ID). The merged entry takes
+    // the model's proper name; the settings of the last connected mouse win where both have some. Returns how many keys it changed (0 = already clean).
+    int dedupeMice(const std::string& prefer = {});  // `prefer`: keeper when it is one of the duplicates
     // Settings of `p` for mouse `key`, created (adapted from the profile's other mice) if missing.
     MouseSettings& mouseSettings(Profile& p, const std::string& key);
     const KeyboardModel* keyboard(const std::string& key) const;
