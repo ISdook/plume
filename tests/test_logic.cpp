@@ -143,6 +143,66 @@ int main() {
     CHECK(modelNameFor({0x40B8}, "PRO X 2 DEX") == "SUPERLIGHT 2 DEX");
     CHECK(modelNameFor({0x409F}, "G502 X LS") == "G502 X LIGHTSPEED");
     CHECK(modelNameFor({0x1234}, "MX Master 3S") == "MX Master 3S");          // unknown: reported name
+    CHECK(modelNameFor({}, "G305 X SUPERLIGHT") == "G305 X SUPERLIGHT");     // not every SUPERLIGHT is a PRO
+    CHECK(tidyModelKey("  SUPERLIGHT   2 ") == "SUPERLIGHT 2" && tidyModelKey("PRO X SUPERLIGHT 2") == "SUPERLIGHT 2");
+    CHECK(tidyModelKey("G305 X SUPERLIGHT") == "G305 X SUPERLIGHT" && tidyModelKey("MX Master 3S") == "MX Master 3S");
+
+    // one physical mouse = one entry: duplicates saved by older versions merge, settings kept
+    {
+        Config dc = defaultConfig();
+        Profile& dp = dc.profiles[0];
+        MouseModel a; a.key = "SUPERLIGHT 2"; a.dpi = {{100, 32000, 1}};
+        MouseModel a2 = a; a2.key = "superlight  2";                       // same mouse, other spelling
+        MouseModel legacy = a; legacy.key = "PRO X SUPERLIGHT 2";           // name older Plume saved it under
+        MouseModel g = a; g.key = "G502 X PLUS"; g.hwId = "1A2B3C4D-4099";
+        MouseModel gOld = g; gOld.key = "Logitech mouse C547";                // same hardware, named after a receiver
+        MouseModel other = a; other.key = "G305 X SUPERLIGHT";
+        dc.models = {a, a2, legacy, g, gOld, other};
+        MouseSettings mine; mine.stages = {400, 800, 1600, 3200}; mine.defaultStage = 2;
+        mine.bind[BTN_BACK] = Binding{Act::DpiShift};
+        MouseSettings stale; stale.stages = {800};
+        dp.mice["superlight  2"] = mine;
+        dp.mice["PRO X SUPERLIGHT 2"] = stale;
+        dp.mice["Logitech mouse C547"] = mine;
+        dc.lastMouse = "superlight  2";
+        int changed = dc.dedupeMice();
+        CHECK(changed > 0);
+        CHECK(dc.models.size() == 3);  // SUPERLIGHT 2, G502 X PLUS, G305 X SUPERLIGHT
+        int sl2 = 0, g502 = 0;
+        for (auto& m : dc.models) sl2 += m.key == "SUPERLIGHT 2", g502 += m.hwId == "1A2B3C4D-4099";
+        CHECK(sl2 == 1 && dc.model("G305 X SUPERLIGHT") && dc.lastMouse == "SUPERLIGHT 2");
+        CHECK(g502 == 1);
+        CHECK(dp.mice.count("SUPERLIGHT 2") == 1 && dp.mice.count("superlight  2") == 0 && dp.mice.count("PRO X SUPERLIGHT 2") == 0);
+        CHECK(dp.mice["SUPERLIGHT 2"].stages.size() == 4 && dp.mice["SUPERLIGHT 2"].get(BTN_BACK).act == Act::DpiShift);
+        const MouseModel* gk = nullptr;
+        for (auto& m : dc.models) if (m.hwId == "1A2B3C4D-4099") gk = &m;
+        CHECK(gk && dp.mice.count(gk->key) == 1 && dp.mice[gk->key].defaultStage == 2);
+        CHECK(dc.dedupeMice() == 0);                                         // clean: nothing more to do
+        // the connected mouse's key always survives, whichever spelling was saved first
+        Config pc = defaultConfig();
+        MouseModel x = a; x.key = "Logitech mouse 4099"; MouseModel y = a; y.key = "LOGITECH MOUSE 4099";
+        pc.models = {x, y};
+        pc.dedupeMice("LOGITECH MOUSE 4099");
+        CHECK(pc.models.size() == 1 && pc.models[0].key == "LOGITECH MOUSE 4099");
+        // mergeMouse: `to` keeps its own settings, takes the other's where it has none
+        Config mc = defaultConfig();
+        mc.models = {a, gOld};
+        mc.profiles.push_back(mc.profiles[0]);
+        mc.profiles[0].mice["Logitech mouse C547"] = mine;
+        mc.profiles[1].mice["Logitech mouse C547"] = stale;
+        mc.profiles[1].mice["SUPERLIGHT 2"] = mine;
+        mc.lastMouse = "Logitech mouse C547";
+        mc.mergeMouse("Logitech mouse C547", "SUPERLIGHT 2");
+        CHECK(mc.models.size() == 1 && mc.models[0].hwId == "1A2B3C4D-4099" && mc.lastMouse == "SUPERLIGHT 2");
+        CHECK(mc.profiles[0].mice["SUPERLIGHT 2"].stages.size() == 4 && mc.profiles[1].mice["SUPERLIGHT 2"].stages.size() == 4);
+        CHECK(!mc.profiles[0].mice.count("Logitech mouse C547") && !mc.profiles[1].mice.count("Logitech mouse C547"));
+        // the hardware ID is saved
+        mc.models[0].key = "SUPERLIGHT 2";
+        CHECK(saveConfig(mc));
+        Config back;
+        CHECK(loadConfig(back) && back.models.size() == 1 && back.models[0].hwId == "1A2B3C4D-4099");
+        DeleteFileW((dir + L"\\config.json").c_str());
+    }
     // G502 X: native slot order G4=4, G6 sniper=5, G5=6 ... -> sniper / G7 / G8 / G9 / tilts go to Plume,
     // G5 is moved to "forward" (5) so Windows sees it
     {

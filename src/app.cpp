@@ -190,19 +190,17 @@ Binding effectiveBinding(int id) {
 void onMouseConnected(const MouseModel& m) {
     {
         std::lock_guard<std::recursive_mutex> lk(cfgMx);
-        // settings saved under the mouse's own name (older Plume, e.g. "PRO X 2") move to the model name
-        if (!m.rawName.empty() && m.rawName != m.key && !cfg.model(m.key)) {
-            for (auto& x : cfg.models)
-                if (x.key == m.rawName) x.key = m.key;
-            for (auto& p : cfg.profiles) {
-                auto it = p.mice.find(m.rawName);
-                if (it != p.mice.end() && !p.mice.count(m.key)) {
-                    p.mice[m.key] = it->second;
-                    p.mice.erase(it);
-                }
-            }
-            if (cfg.lastMouse == m.rawName) cfg.lastMouse = m.key;
-            if (mouseKey == m.rawName) mouseKey = m.key;
+        // One physical mouse = one entry. Move to this mouse's key everything saved for it under another key:
+        // its own reported name (older Plume, e.g. "PRO X 2"), a name taken from the receiver it was on, or any
+        // entry with the same hardware ID (e.g. first seen on the cable, now through LIGHTSPEED / Bolt).
+        std::vector<std::string> same;
+        if (!m.rawName.empty() && m.rawName != m.key) same.push_back(m.rawName);
+        if (!m.altKey.empty() && m.altKey != m.key) same.push_back(m.altKey);
+        for (auto& x : cfg.models)
+            if (!m.hwId.empty() && x.hwId == m.hwId && x.key != m.key) same.push_back(x.key);
+        for (auto& k : same) {
+            cfg.mergeMouse(k, m.key);
+            if (mouseKey == k) mouseKey = m.key;
         }
         bool found = false;
         for (auto& x : cfg.models)
@@ -211,6 +209,7 @@ void onMouseConnected(const MouseModel& m) {
                 found = true;
             }
         if (!found) cfg.models.push_back(m);
+        cfg.dedupeMice(m.key);  // and anything else that is plainly the same mouse (same key twice, case or spacing)
         bool changed = mouseKey != m.key;
         // create settings for this mouse in every profile (adapted from the previous mouse)
         for (auto& p : cfg.profiles) cfg.mouseSettings(p, m.key);
