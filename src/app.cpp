@@ -605,12 +605,12 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
             // Cinematic Glass pill: smoked fill with a vertical sheen, a luminous hairline and a lit top edge (GDI has
             // no alpha, so each is blended over the fill here; the whole window fades as one layer)
-            uint32_t fillC = tp.light ? tp.card : tp.popup;
+            uint32_t fillC = tp.popup;
             HBRUSH bg = CreateSolidBrush(ref(fillC));
             FillRect(dc, &rc, bg);
             DeleteObject(bg);
             int s = rc.bottom;  // height
-            int sheen = tp.light ? tp.sheenAlpha : std::max(tp.sheenAlpha, 10);
+            int sheen = tp.sheenAlpha;
             for (int y = 0, n = std::max(1, s * 55 / 100); sheen > 0 && y < n; ++y) {
                 float t = 1.f - (float)y / n;
                 HBRUSH b = CreateSolidBrush(ref(theme::over(tp.specular, (int)(sheen * t * t + 0.5f), fillC)));
@@ -618,14 +618,14 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 FillRect(dc, &row, b);
                 DeleteObject(b);
             }
-            uint32_t edgeC = tp.light ? tp.border : theme::over(tp.hairline, tp.hairlineAlpha + 10, fillC);
+            uint32_t edgeC = theme::over(tp.hairline, tp.hairlineAlpha + 10, fillC);
             HPEN pen = CreatePen(PS_SOLID, 1, ref(edgeC));
             HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
             RoundRect(dc, 0, 0, rc.right, rc.bottom, s / 2, s / 2);
             SelectObject(dc, ob);
             SelectObject(dc, op);
             DeleteObject(pen);
-            if (!tp.light && tp.specularAlpha > 0) {
+            if (tp.specularAlpha > 0) {
                 HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, tp.specularAlpha, fillC)));
                 HGDIOBJ o2 = SelectObject(dc, sp);
                 MoveToEx(dc, s / 2, 1, nullptr);
@@ -740,9 +740,8 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             updateTip();
             flyout::refresh();
             return 0;
-        case WM_SETTINGCHANGE:  // light/dark taskbar or apps switch
+        case WM_SETTINGCHANGE:  // taskbar or apps colour switch: redraw the tray icon and flyout
             updateTip();
-            theme::systemChanged();  // "System" theme follows Windows (the main window also picks this up)
             flyout::refresh();
             return 0;
         case WM_TRAY_OSD: {

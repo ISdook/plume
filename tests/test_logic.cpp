@@ -105,7 +105,7 @@ int main() {
     Config e;
     CHECK(loadConfig(e) && e.macros.size() == 2 && e.macros[0].builtIn && !e.macros[0].enabled && e.macros[1].enabled);
     // theme + accent survive a save / load; older configs (no "theme") get the defaults
-    CHECK(e.s.theme == 2 && e.s.accent == 0x7C5CFF);
+    CHECK(e.s.theme == 2 && e.s.accent == 0x7389A9);
     e.s.theme = 3;
     e.s.accent = 0x1A1A2E;
     CHECK(saveConfig(e));
@@ -121,6 +121,24 @@ int main() {
         CloseHandle(lock);
         Config back;
         CHECK(loadConfig(back) && !configUnreadable && back.s.theme == 3 && back.s.accent == 0x1A1A2E);
+    }
+    // 1.9: an older config with the old default accent (violet, no "accentV2") moves to steel blue; a custom accent
+    // stays; violet chosen again after the update is kept
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"theme":"oled","accent":"#7C5CFF"},
+      "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
+    {
+        Config a;
+        CHECK(loadConfig(a) && a.s.theme == 3 && a.s.accent == 0x7389A9);
+        a.s.accent = 0x7C5CFF;
+        CHECK(saveConfig(a));
+        Config b;
+        CHECK(loadConfig(b) && b.s.accent == 0x7C5CFF);
+    }
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"accent":"#22C55E"},
+      "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
+    {
+        Config c;
+        CHECK(loadConfig(c) && c.s.accent == 0x22C55E);
     }
     // a hand-edited macro step that isn't a pair of numbers is skipped, not a crash
     writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"profiles":[{"id":1,"name":"Desktop","exes":[]}],"macros":[

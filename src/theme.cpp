@@ -67,106 +67,115 @@ static uint32_t readableOn(uint32_t c, uint32_t to, double ratio, std::initializ
 }
 
 // ---------------------------------------------------------------- palettes
-Palette build(int mode, uint32_t accent, bool sysLight) {
-    if (mode == System) mode = sysLight ? Light : Dark;
-    if (mode != Light && mode != Oled) mode = Dark;
+Palette build(int mode, uint32_t accent) {
+    if (mode != Oled) mode = Dark;
     accent &= 0xFFFFFF;
     Palette p;
     p.mode = mode;
-    p.light = mode == Light;
 
-    if (mode == Light) {
-        p.bg = 0xF0F2F5; p.sidebar = 0xF7F8FA; p.card = 0xFFFFFF; p.cardHi = 0xF6F7F9; p.popup = 0xFFFFFF; p.well = 0xEFF1F4;
-        p.border = 0xDCDFE5; p.divider = 0xE1E4E9; p.frame = 0xEDEFF3; p.frameHover = 0xE3E6EB; p.frameActive = 0xD9DDE4;
-        p.button = 0xE9EBEF; p.buttonHover = 0xDFE2E8; p.buttonActive = 0xD4D8DF; p.buttonDim = 0xEEF0F3;
-        p.scroll = 0xC9CDD5; p.scrollHover = 0xB3B8C2; p.scrollActive = 0x9DA3AF;
-        p.toggleOff = 0xC9CDD5; p.toggleOffHover = 0xB8BDC7; p.badge = 0xE3E6EB; p.badgeLine = 0xC3C8D1;
-        p.hoverOverlay = 0x000000; p.hoverAlpha = 12; p.dimAlpha = 0.32f; p.shadowAlpha = 16;
-        p.glassAlpha = 224; p.sidebarAlpha = 196; p.popupAlpha = 250;
-        p.hairline = 0x0F172A; p.hairlineAlpha = 22; p.specular = 0xFFFFFF; p.specularAlpha = 255; p.glowAlpha = 30;
-        p.sheenAlpha = 0; p.rimAlpha = 0;  // light glass is already white at the top
-        p.text = 0x15171C; p.textSoft = 0x343944; p.textNav = 0x464C58; p.muted = 0x5F6673; p.dim = 0x8A909C; p.iconLine = 0x5F6673;
-        p.green = 0x047857; p.amber = 0xB45309; p.red = 0xC81E1E; p.cyan = 0x0E7490;
-        p.dangerBg = 0xFDE7E7; p.dangerHover = 0xFAD2D2; p.dangerText = 0xB91C1C;
-        p.artBody = 0x5A606C; p.artBodyOff = 0xA4AAB5; p.artDark = 0xE4E7EC; p.artPad = 0x2A2E3A;
-    } else if (mode == Oled) {
-        // pure black canvas with smoked glass floating on it: the cards, menus and popups are dark translucent
-        // glass (visibly lifted off the black), lit by crisp hairlines, a top-edge highlight and an accent rim
-        p.bg = 0x000000; p.sidebar = 0x000000; p.card = 0x17171D; p.cardHi = 0x202028; p.popup = 0x15151A; p.well = 0x060607;
-        // controls float on the glass as slightly brighter smoked pills
-        p.border = 0x2C2C34; p.divider = 0x1F1F25; p.frame = 0x1D1D23; p.frameHover = 0x25252C; p.frameActive = 0x2E2E36;
-        p.button = 0x212128; p.buttonHover = 0x2A2A32; p.buttonActive = 0x34343D; p.buttonDim = 0x18181D;
-        p.scroll = 0x2A2A31; p.scrollHover = 0x36363E; p.scrollActive = 0x42424B;
-        p.toggleOff = 0x313139; p.toggleOffHover = 0x3B3B44; p.badge = 0x232329; p.badgeLine = 0x34343C;
-        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 12; p.dimAlpha = 0.7f; p.shadowAlpha = 0;
-        // the canvas stays true black: no backdrop glows and no grey shadows. The glass reads through its smoked
-        // fill, a vertical sheen, luminous hairlines (white at ~14%), a bright top edge and a faint accent rim.
-        p.glassAlpha = 200; p.sidebarAlpha = 255; p.popupAlpha = 246;
-        p.hairline = 0xFFFFFF; p.hairlineAlpha = 36; p.specular = 0xFFFFFF; p.specularAlpha = 96; p.glowAlpha = 0;
-        p.sheenAlpha = 16; p.rimAlpha = 22;
-        p.text = 0xF2F2F5; p.textSoft = 0xCFD0D6; p.textNav = 0xB9BAC1; p.muted = 0x8E9099; p.dim = 0x5E6068; p.iconLine = 0xA9ABB3;
-        p.green = 0x34D399; p.amber = 0xFBBF24; p.red = 0xF87171; p.cyan = 0x22D3EE;
-        p.dangerBg = 0x2A1015; p.dangerHover = 0x40161E; p.dangerText = 0xFCA5A5;
+    if (mode == Oled) {
+        // Pure black (Frosted OLED): canvas, sidebar and card interiors are all #000000 so OLED pixels stay off.
+        // Hierarchy comes from crisp 1px white hairlines (11%) and faint white pill fills (7%), never from grey slabs.
+        p.bg = 0x000000; p.sidebar = 0x000000; p.card = 0x000000; p.cardHi = 0x0B0C0F; p.popup = 0x000000; p.well = 0x000000;
+        p.border = 0x1C1C1C; p.divider = 0x161616; p.frame = 0x121212; p.frameHover = 0x1A1A1A; p.frameActive = 0x222222;
+        p.button = 0x121212; p.buttonHover = 0x1C1C1C; p.buttonActive = 0x262626; p.buttonDim = 0x0A0A0A;
+        p.scroll = 0x262626; p.scrollHover = 0x333333; p.scrollActive = 0x404040;
+        p.toggleOff = 0x2A2A2E; p.toggleOffHover = 0x34343A; p.badge = 0x141414; p.badgeLine = 0x262626;
+        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 12; p.dimAlpha = 0.72f; p.shadowAlpha = 0;
+        p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
+        p.hairline = 0xFFFFFF; p.hairlineAlpha = 28; p.specular = 0xFFFFFF; p.specularAlpha = 0;
+        p.sheenAlpha = 0; p.rimAlpha = 0;
+        p.header = 0x000000; p.warm = 0x000000; p.warmMid = 0x000000; p.warmAlpha = 0; p.warmMidAlpha = 0;
+        p.sideEdgeAlpha = 28; p.tint = 0xFFFFFF; p.navAlpha = 18;
+        p.fieldAlpha = 18; p.fieldHoverAlpha = 24; p.fieldActiveAlpha = 30;
+        p.ctlAlpha = 18; p.ctlHoverAlpha = 28; p.ctlActiveAlpha = 38; p.ctlEdgeAlpha = 31; p.ctlText = 0xECEFF4;
+        p.pillFillAlpha = 31; p.pillEdgeAlpha = 71;
+        p.text = 0xF3F5F8; p.textSoft = 0xC9CED8; p.textNav = 0xBFC5D0; p.muted = 0x9BA3B4; p.dim = 0x6E7687; p.iconLine = 0xAEB4C0;
+        p.green = 0x52C99A; p.amber = 0xEAB354; p.red = 0xF07178; p.cyan = 0x67D4EA;
+        p.dangerBg = 0x1E0E0F; p.dangerHover = 0x2E1416; p.dangerText = 0xF07178;
         p.artBody = 0xD6D9E4; p.artBodyOff = 0x6E7280; p.artDark = 0x202226; p.artPad = 0x141518;
     } else {
-        // deep charcoal / slate base with layered glass on top
-        p.bg = 0x0C0D11; p.sidebar = 0x13141A; p.card = 0x1A1C23; p.cardHi = 0x22242D; p.popup = 0x1B1D24; p.well = 0x101116;
-        p.border = 0x2C2E38; p.divider = 0x23252D; p.frame = 0x22242C; p.frameHover = 0x2A2C35; p.frameActive = 0x33353F;
-        p.button = 0x262830; p.buttonHover = 0x2F313B; p.buttonActive = 0x383A45; p.buttonDim = 0x1D1F26;
-        p.scroll = 0x2E3039; p.scrollHover = 0x3A3C46; p.scrollActive = 0x474955;
-        p.toggleOff = 0x353741; p.toggleOffHover = 0x40424D; p.badge = 0x282A33; p.badgeLine = 0x3C3E49;
-        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 10; p.dimAlpha = 0.6f; p.shadowAlpha = 70;
-        p.glassAlpha = 214; p.sidebarAlpha = 210; p.popupAlpha = 250;
-        p.hairline = 0xFFFFFF; p.hairlineAlpha = 28; p.specular = 0xFFFFFF; p.specularAlpha = 64; p.glowAlpha = 34;
-        p.sheenAlpha = 12; p.rimAlpha = 0;
-        p.text = 0xECEDF0; p.textSoft = 0xC8CAD1; p.textNav = 0xB3B6BE; p.muted = 0x9295A0; p.dim = 0x63666F; p.iconLine = 0xAEB0B8;
-        p.green = 0x34D399; p.amber = 0xFBBF24; p.red = 0xF87171; p.cyan = 0x22D3EE;
-        p.dangerBg = 0x3A1F23; p.dangerHover = 0x55262D; p.dangerText = 0xFCA5A5;
+        // Frosted Dark: deep midnight-navy canvas, a darker sidebar, translucent frosted cards (72%) that pick up a
+        // soft warm amber glow behind the right side of the content, and 8% white hairlines.
+        p.bg = 0x0A0C12; p.sidebar = 0x080A0F; p.card = 0x11141D; p.cardHi = 0x181C28; p.popup = 0x11141D; p.well = 0x080A0F;
+        p.border = 0x22252D; p.divider = 0x191B21; p.frame = 0x131620; p.frameHover = 0x181B26; p.frameActive = 0x1E222E;
+        p.button = 0x1A1D26; p.buttonHover = 0x22252F; p.buttonActive = 0x2A2D37; p.buttonDim = 0x14171F;
+        p.scroll = 0x2A2D36; p.scrollHover = 0x363943; p.scrollActive = 0x43464F;
+        p.toggleOff = 0x2A2E3A; p.toggleOffHover = 0x333845; p.badge = 0x1F222B; p.badgeLine = 0x2C2F38;
+        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 10; p.dimAlpha = 0.62f; p.shadowAlpha = 56;
+        p.glassAlpha = 184; p.sidebarAlpha = 255; p.popupAlpha = 246;
+        p.hairline = 0xFFFFFF; p.hairlineAlpha = 20; p.specular = 0xFFFFFF; p.specularAlpha = 18;
+        p.sheenAlpha = 5; p.rimAlpha = 0;
+        p.header = 0x11141D; p.warm = 0xA55C26; p.warmMid = 0x5F3A23; p.warmAlpha = 56; p.warmMidAlpha = 26;
+        p.sideEdgeAlpha = 15; p.tint = 0xFFFFFF; p.navAlpha = 20;
+        p.fieldAlpha = 10; p.fieldHoverAlpha = 16; p.fieldActiveAlpha = 22;
+        p.ctlAlpha = 15; p.ctlHoverAlpha = 24; p.ctlActiveAlpha = 34; p.ctlEdgeAlpha = 31; p.ctlText = 0xECEFF4;
+        p.pillFillAlpha = 31; p.pillEdgeAlpha = 71;
+        p.text = 0xF3F5F8; p.textSoft = 0xC9CED8; p.textNav = 0xBFC5D0; p.muted = 0x9BA3B4; p.dim = 0x6E7687; p.iconLine = 0xAEB4C0;
+        p.green = 0x52C99A; p.amber = 0xEAB354; p.red = 0xF07178; p.cyan = 0x67D4EA;
+        p.dangerBg = 0x2A171B; p.dangerHover = 0x3A1D22; p.dangerText = 0xF07178;
         p.artBody = 0xD6D9E4; p.artBodyOff = 0x8A8FA0; p.artDark = 0x2A2E3A; p.artPad = 0x1C1F2A;
     }
 
     // accent tokens
     p.accent = accent;
-    // white text on the accent while it stays clearly readable (semibold button text, >= 4:1), else near-black
-    p.onAccent = contrast(0xFFFFFF, accent) >= 4.0 || contrast(0xFFFFFF, accent) >= contrast(0x101114, accent) ? 0xFFFFFF : 0x101114;
-    // hover / pressed shades: lighter on dark themes, darker on light ones, unless that would make
-    // the text on top hard to read; then they move the other way
+    // white text on the accent while it stays clearly readable (semibold button text, >= 4:1), else the dark ink #0B0F17
+    p.onAccent = contrast(0xFFFFFF, accent) >= 4.0 || contrast(0xFFFFFF, accent) >= contrast(0x0B0F17, accent) ? 0xFFFFFF : 0x0B0F17;
+    // hover / pressed shades: hover lighter, pressed darker, unless that would make the text on top hard to read;
+    // then they move the other way
     auto shade = [&](float amount, bool lighter) {
         uint32_t want = mix(accent, lighter ? 0xFFFFFF : 0x000000, amount);
         if (contrast(p.onAccent, want) >= 4.0 || contrast(p.onAccent, want) >= contrast(p.onAccent, accent)) return want;
         return mix(accent, lighter ? 0x000000 : 0xFFFFFF, amount);
     };
-    // on dark themes hover goes lighter, except for accents that are already very bright (yellow, cyan...)
-    p.accentHover = shade(p.light ? 0.10f : 0.15f, !p.light && luminance(accent) < 0.55);
-    p.accentActive = shade(p.light ? 0.20f : 0.15f, false);
-    // accent as text / icons / outlines: darkened on light themes, lightened on dark ones, until readable
+    // hover goes lighter, except for accents that are already very bright (yellow, cyan...)
+    p.accentHover = shade(0.15f, luminance(accent) < 0.55);
+    p.accentActive = shade(0.15f, false);
+    if (accent == kDefaultAccent) p.accentHover = 0x869CBD, p.accentActive = 0x627796;  // the design's own shades
+    // accent as text / icons / outlines: lightened until readable on every surface
     uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassSide = over(p.sidebar, p.sidebarAlpha, p.bg);
-    p.accentText = readableOn(accent, p.light ? 0x000000 : 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide});
-    p.accentSubtle = mix(p.card, accent, p.light ? 0.12f : 0.18f);
+    p.accentText = readableOn(accent, 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide});
+    p.accentSubtle = mix(p.card, accent, 0.18f);
     p.accentBorder = mix(p.card, p.accentText, 0.55f);
     p.focus = p.accentText;
-    p.accent2 = rotateHue(accent, -65.f);
-    if (accent == kDefaultAccent) p.accent2 = 0x22D3EE;  // Plume's violet -> cyan glow
     p.accentEdge = contrast(accent, p.card) < 1.6 || contrast(accent, p.bg) < 1.6;
+    return p;
+}
+
+Palette blend(const Palette& a, const Palette& b, float t) {
+    t = std::clamp(t, 0.f, 1.f);
+    if (t >= 1.f) return b;
+    Palette p = b;
+    auto ci = [&](int x, int y) { return (int)std::lround(x + (y - x) * t); };
+#define PL_COL(f) p.f = mix(a.f, b.f, t);
+#define PL_INT(f) p.f = ci(a.f, b.f);
+    PL_COL(bg) PL_COL(sidebar) PL_COL(card) PL_COL(cardHi) PL_COL(popup) PL_COL(well)
+    PL_COL(border) PL_COL(divider) PL_COL(frame) PL_COL(frameHover) PL_COL(frameActive)
+    PL_COL(button) PL_COL(buttonHover) PL_COL(buttonActive) PL_COL(buttonDim)
+    PL_COL(scroll) PL_COL(scrollHover) PL_COL(scrollActive)
+    PL_COL(toggleOff) PL_COL(toggleOffHover) PL_COL(badge) PL_COL(badgeLine) PL_COL(hoverOverlay)
+    PL_INT(hoverAlpha) PL_INT(shadowAlpha) PL_INT(glassAlpha) PL_INT(sidebarAlpha) PL_INT(popupAlpha)
+    PL_COL(hairline) PL_INT(hairlineAlpha) PL_COL(specular) PL_INT(specularAlpha) PL_INT(sheenAlpha) PL_INT(rimAlpha)
+    PL_COL(header) PL_COL(warm) PL_COL(warmMid) PL_INT(warmAlpha) PL_INT(warmMidAlpha) PL_INT(sideEdgeAlpha) PL_COL(tint)
+    PL_INT(navAlpha) PL_INT(fieldAlpha) PL_INT(fieldHoverAlpha) PL_INT(fieldActiveAlpha)
+    PL_INT(ctlAlpha) PL_INT(ctlHoverAlpha) PL_INT(ctlActiveAlpha) PL_INT(ctlEdgeAlpha) PL_COL(ctlText) PL_INT(pillFillAlpha) PL_INT(pillEdgeAlpha)
+    PL_COL(text) PL_COL(textSoft) PL_COL(textNav) PL_COL(muted) PL_COL(dim) PL_COL(iconLine)
+    PL_COL(green) PL_COL(amber) PL_COL(red) PL_COL(cyan) PL_COL(dangerBg) PL_COL(dangerHover) PL_COL(dangerText)
+    PL_COL(artBody) PL_COL(artBodyOff) PL_COL(artDark) PL_COL(artPad)
+    PL_COL(accent) PL_COL(accentHover) PL_COL(accentActive) PL_COL(onAccent) PL_COL(accentText) PL_COL(accentSubtle)
+    PL_COL(accentBorder) PL_COL(focus)
+#undef PL_COL
+#undef PL_INT
+    p.dimAlpha = a.dimAlpha + (b.dimAlpha - a.dimAlpha) * t;
     return p;
 }
 
 // ---------------------------------------------------------------- shared state
 static std::mutex g_mx;
-static Palette g_cur = build(kDefaultMode, kDefaultAccent, false);
+static Palette g_cur = build(kDefaultMode, kDefaultAccent);
 static int g_mode = kDefaultMode;
 static uint32_t g_accent = kDefaultAccent;
 static std::atomic<uint32_t> g_gen{1};
-
-bool systemLight() {
-#ifdef _WIN32
-    DWORD v = 0, sz = sizeof(v);
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-                     L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
-        return v != 0;
-#endif
-    return false;
-}
 
 bool motionEnabled() {
 #ifdef _WIN32
@@ -177,22 +186,16 @@ bool motionEnabled() {
 }
 
 static void rebuild() {
-    Palette p = build(g_mode, g_accent, g_mode == System && systemLight());
+    Palette p = build(g_mode, g_accent);
     g_cur = p;
     g_gen.fetch_add(1);
 }
 
 void set(int mode, uint32_t accent) {
     std::lock_guard<std::mutex> lk(g_mx);
-    g_mode = std::clamp(mode, 0, 3);
+    g_mode = mode == Oled ? Oled : Dark;
     g_accent = accent & 0xFFFFFF;
     rebuild();
-}
-void systemChanged() {
-    std::lock_guard<std::mutex> lk(g_mx);
-    if (g_mode != System) return;
-    bool was = g_cur.light;
-    if (systemLight() != was) rebuild();
 }
 Palette current() {
     std::lock_guard<std::mutex> lk(g_mx);
@@ -202,19 +205,10 @@ uint32_t generation() { return g_gen.load(); }
 
 // ---------------------------------------------------------------- names
 const char* modeName(int m) {
-    switch (m) {
-        case System: return "system";
-        case Light: return "light";
-        case Oled: return "oled";
-        default: return "dark";
-    }
+    return m == Oled ? "oled" : "dark";
 }
 int modeFromName(const std::string& s) {
-    if (s == "system") return System;
-    if (s == "light") return Light;
-    if (s == "dark") return Dark;
-    if (s == "oled") return Oled;
-    return kDefaultMode;
+    return s == "oled" ? Oled : Dark;  // older configs may say "system" or "light": both open in Dark now
 }
 std::string toHex(uint32_t c) {
     char b[8];

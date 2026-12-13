@@ -30,7 +30,7 @@ const uint32_t WHITE = 0xFFFFFF;
 void loadPalette() {
     theme::Palette t = theme::current();
     // OLED: the flyout floats over the desktop, so it is smoked glass rather than a black slab
-    BG = t.light ? t.card : t.mode == theme::Oled ? t.popup : t.bg, PANEL = t.light ? t.bg : t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
+    BG = t.mode == theme::Oled ? t.popup : t.bg, PANEL = t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
     LINE = t.divider, EDGE = t.border, TEXT = t.text, TEXT_SOFT = t.textSoft, MUTED = t.muted, DIM = t.dim, CHIP = t.frame;
     GREEN = t.green, AMBER = t.amber, RED = t.red, CYAN = t.cyan, TOGGLE_OFF = t.toggleOff;
     ACCENT = t.accent, ACCENT_HI = t.accentHover, ACCENT_DOWN = t.accentActive, ACCENT_TX = t.accentText, ON_ACCENT = t.onAccent;
@@ -543,16 +543,16 @@ void render() {
     // Cinematic Glass: a smoked translucent panel (the desktop shows faintly through it, since this is a per-pixel
     // alpha layered window), a vertical sheen, a 1px luminous hairline, a lit top edge and, on OLED, an accent rim
     theme::Palette tp = theme::current();
-    float rad = 14 * s;
+    float rad = 16 * s;
     for (int i = 3; i >= 1 && tp.rimAlpha > 0; --i) {
         float g = i * 2.f * s;
         D2D1_RECT_F rr = D2D1::RectF(panel.left - g / 2, panel.top - g / 2, panel.right + g / 2, panel.bottom + g / 2);
         g_br->SetColor(col(tp.accent, tp.rimAlpha / 255.f / (i * 2)));
         g_rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, rad + g / 2, rad + g / 2), g_br, g);
     }
-    g_br->SetColor(col(BG, tp.light ? 0.97f : 0.93f));
+    g_br->SetColor(col(BG, tp.mode == theme::Oled ? 1.f : 0.93f));
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
-    int sheen = tp.light ? tp.sheenAlpha : std::max(tp.sheenAlpha, 10);
+    int sheen = tp.sheenAlpha;
     if (sheen > 0) {
         D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.specular, sheen / 255.f)}, {1.f, col(tp.specular, 0)}};
         ID2D1GradientStopCollection* sc = nullptr;
@@ -566,9 +566,9 @@ void render() {
         release(sc);
     }
     D2D1_RECT_F edge = D2D1::RectF(panel.left + 0.5f, panel.top + 0.5f, panel.right - 0.5f, panel.bottom - 0.5f);
-    g_br->SetColor(tp.light ? col(EDGE) : col(tp.hairline, tp.hairlineAlpha / 255.f));
+    g_br->SetColor(col(tp.hairline, tp.hairlineAlpha / 255.f));
     g_rt->DrawRoundedRectangle(D2D1::RoundedRect(edge, rad, rad), g_br, 1);
-    if (!tp.light && tp.specularAlpha > 0) {  // light catching the top edge, brightest in the middle
+    if (tp.specularAlpha > 0) {  // light catching the top edge, brightest in the middle
         D2D1_GRADIENT_STOP st[3] = {{0.f, col(tp.specular, 0)}, {0.5f, col(tp.specular, tp.specularAlpha / 255.f)}, {1.f, col(tp.specular, 0)}};
         ID2D1GradientStopCollection* sc = nullptr;
         ID2D1LinearGradientBrush* gb = nullptr;

@@ -11,7 +11,7 @@
 namespace art {
 
 // colours that follow the app theme (accent highlights, labels next to the drawings)
-void setTheme(uint32_t accent, uint32_t muted, uint32_t dim, bool light);
+void setTheme(uint32_t accent, uint32_t muted, uint32_t dim);
 
 struct Spot {
     int id;      // button id (config.h)
