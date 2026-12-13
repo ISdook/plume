@@ -205,7 +205,9 @@ void onMouseConnected(const MouseModel& m) {
         bool found = false;
         for (auto& x : cfg.models)
             if (x.key == m.key) {
+                std::string hw = x.hwId;
                 x = m;
+                if (x.hwId.empty()) x.hwId = hw;  // this read couldn't get the hardware ID: keep the saved one
                 found = true;
             }
         if (!found) cfg.models.push_back(m);

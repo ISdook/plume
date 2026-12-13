@@ -253,7 +253,7 @@ int Config::dedupeMice(const std::string& prefer) {
     for (auto& k : keys) {
         std::string t = tidyModelKey(k);
         if (!t.empty() && t != k) {
-            mergeMouse(k, t);
+            mergeMouse(k, t, k == lastMouse);
             ++merged;
         }
     }
