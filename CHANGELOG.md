@@ -1,3 +1,13 @@
+## 1.9.0
+- **Frosted Dark**: a deep midnight background with frosted glass cards, a soft warm glow behind the right side, thin hairline edges and a slim header strip
+- **Pure black OLED**: background, sidebar and cards are all pure black, set apart by thin white lines and soft pill fills
+- **Steel blue accent** (#7389A9) is the new default. If you never changed the accent, Plume switches you to it once; a colour you picked yourself stays (if you had picked Plume violet on purpose, it's still in the list)
+- **Pill buttons, chips and switches** everywhere, recessed text fields with a steel blue edge while typing, a slim download bar and slim scrollbars
+- **Dark | OLED switch** at the bottom of the sidebar, and switching themes now fades smoothly
+- **Sidebar**: the selected page is a soft capsule, and Macros and Game profiles show how many you have. The menu scrolls on a short window
+- **Settings**: categories sit in their own floating card; on a narrow window they become a row of pills above the settings
+- **Light and System themes are gone**: Plume now has Dark and OLED. If you used Light or System, Plume opens in Dark
+
 ## 1.8.2
 - **Glassier look**: cards, the sidebar, menus, dropdowns, popups, dialogs, the tray menu and the on-screen popup are now smoked glass with a soft sheen from the top, a thin bright edge and light catching the top edge. The selected page in the sidebar is a rounded capsule
 - **Glassy OLED**: the background stays pure black, and cards, menus and the tray menu float on it as dark glass with a faint accent glow around them

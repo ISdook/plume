@@ -803,10 +803,16 @@ static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
     ImGui::PushStyleColor(ImGuiCol_ButtonHovered, c);
     ImGui::PushStyleColor(ImGuiCol_ButtonActive, c);
     int pushed = 3;
-    if (!g_btnStyled) {  // secondary / utility pill: translucent fill, 12% border, bright text
-        ImGui::PushStyleColor(ImGuiCol_Border, V(T.tint, T.ctlEdgeAlpha / 255.f));
-        ImGui::PushStyleColor(ImGuiCol_Text, V(T.ctlText));
-        pushed += 2;
+    if (!g_btnStyled) {
+        // secondary / utility pill: translucent fill with a 12% border. Ghost icon buttons (the caller made the fill
+        // transparent) stay borderless, and a text colour the caller chose (a red delete, say) is kept.
+        bool ghost = st.Colors[ImGuiCol_Button].w <= 0.f;
+        ImGui::PushStyleColor(ImGuiCol_Border, ghost ? V(0, 0) : V(T.tint, T.ctlEdgeAlpha / 255.f));
+        ++pushed;
+        if (ImGui::ColorConvertFloat4ToU32(st.Colors[ImGuiCol_Text]) == ImGui::ColorConvertFloat4ToU32(V(TEXT))) {
+            ImGui::PushStyleColor(ImGuiCol_Text, V(T.ctlText));
+            ++pushed;
+        }
     }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 999.f);  // every button is a pill
     int vtx = DL()->VtxBuffer.Size;
@@ -1300,8 +1306,9 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     updater::Status us = updater::status();  // read once per frame (it copies strings under a lock)
     bool badge = us.state == updater::State::Available || us.state == updater::State::Downloading || us.state == updater::State::Installing;
     const float cardH = 140 * s, bottom = kThemeSwBlock * s;  // device card, then the theme switch below it
-    ImGui::BeginChild("##nav", ImVec2(sbW - 24 * s, height - 86 * s - cardH - bottom - 20 * s - (badge ? 46 * s : 0)), 0,
-                      ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+    // the menu scrolls (slim pill scrollbar, only when needed) when a short window can't fit every item
+    ImGui::BeginChild("##nav", ImVec2(sbW - 24 * s, std::max(60 * s, height - 86 * s - cardH - bottom - 20 * s - (badge ? 46 * s : 0))), 0,
+                      ImGuiWindowFlags_NoBackground);
     auto go = [&](int page) {
         g_page = page;
         g_capture = {};
@@ -3262,7 +3269,7 @@ static void pageSettings(const DeviceStatus& d) {
     }
     // two columns where there is room: a floating sub-navigation card beside the section cards; on a narrow window
     // the categories become a row of pills above a single column
-    bool narrow = ImGui::GetContentRegionAvail().x < 620 * s;
+    bool narrow = ImGui::GetContentRegionAvail().x < 700 * s;
 
     std::string q = lowerAscii(g_setSearch);
     while (!q.empty() && q.back() == ' ') q.pop_back();
@@ -3765,6 +3772,7 @@ void run() {
     g_themeGen = theme::generation();
     g_palFading = false;
     loadTheme(theme::current());
+    g_palReady = true;  // the window opens in this palette, so the first switch can fade from it
     // size for the monitor the cursor is on
     POINT cur;
     GetCursorPos(&cur);
