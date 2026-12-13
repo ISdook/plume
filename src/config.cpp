@@ -715,7 +715,8 @@ bool saveConfig(const Config& c) {
                      {"autoSwitch", c.s.autoSwitch},             {"restoreOnboard", c.s.restoreOnboard},
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
                      {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate},
-                     {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)}};
+                     {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
+                     {"accentV2", true}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -819,6 +820,10 @@ bool loadConfig(Config& c) {
             n.s.theme = theme::modeFromName(s.value("theme", std::string(theme::modeName(theme::kDefaultMode))));
             if (!s.contains("accent") || !s["accent"].is_string() || !theme::parseHex(s["accent"].get<std::string>(), &n.s.accent))
                 n.s.accent = theme::kDefaultAccent;
+            // 1.9 moved the default accent from Plume violet to the Frosted steel blue. A config saved before that
+            // (no "accentV2") that still has the old default was never customised: give it the new default. A
+            // violet picked again afterwards is saved with "accentV2" and stays.
+            if (!s.value("accentV2", false) && n.s.accent == theme::kLegacyAccent) n.s.accent = theme::kDefaultAccent;
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;

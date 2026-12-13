@@ -231,8 +231,8 @@ struct Settings {
     bool closeToTray = true;
     bool trayBattery = true;  // tray icon shows the battery % instead of the app icon
     bool autoUpdate = true;   // install new GitHub releases automatically (only outside games)
-    int theme = 2;              // theme::Mode: 0 system, 1 light, 2 dark, 3 OLED (JSON "theme": "dark")
-    uint32_t accent = 0x7C5CFF;  // accent colour 0xRRGGBB (JSON "accent": "#7C5CFF")
+    int theme = 2;              // theme::Mode: 2 dark, 3 OLED (JSON "theme": "dark"; old "system"/"light" load as dark)
+    uint32_t accent = 0x7389A9;  // accent colour 0xRRGGBB (JSON "accent": "#7389A9"; steel blue since 1.9)
 };
 
 struct Config {
