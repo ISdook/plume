@@ -37,6 +37,8 @@ struct Palette {
     uint32_t specular;       // inner highlight along the top edge of glass
     int specularAlpha;
     int glowAlpha;           // ambient accent glows behind the content (0 = flat background, e.g. OLED)
+    int sheenAlpha;          // vertical glass sheen: how much lighter the top of a glass surface is (fades out by mid-height)
+    int rimAlpha;            // soft accent rim glow around glass surfaces (OLED: the glass edge catches the accent light)
 
     // text
     uint32_t text, textSoft, textNav, muted, dim, iconLine;

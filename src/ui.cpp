@@ -542,12 +542,14 @@ static void drawGhost(ImDrawList* fg, const Ghost& gh, float a, ImVec2 off) {
             fg->PopClipRect();
         }
 }
+static void glassWindow(ImGuiWindow* w);  // below, with the other glass helpers
 static void overlayMotion() {
     ImGuiContext& g = *GImGui;
     for (ImGuiWindow* w : g.Windows) {
         if (!w->Active || w->Hidden || (w->Flags & ImGuiWindowFlags_ChildWindow)) continue;
         if (!(w->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip))) continue;
         bool modal = w->Flags & ImGuiWindowFlags_Modal, tip = w->Flags & ImGuiWindowFlags_Tooltip;
+        glassWindow(w);  // before the snapshot, so a closing popup fades out as the same glass
         Ghost& gh = g_ghosts[w->ID];  // this frame's image, kept in case it closes before the next one
         gh.lists.clear();
         snapWindowTree(w, gh.lists);
@@ -622,8 +624,43 @@ static void radialGlow(ImDrawList* dl, ImVec2 c, float r, uint32_t col, int alph
     dl->PrimUnreserve(seg * 6 * 2 - seg * 3 - seg * 6, 0);
 }
 
-// A Cinematic Glass surface: soft ambient shadow, translucent fill, 1px hairline border and a specular
-// highlight along the top edge. `edge` overrides the hairline (e.g. an accent outline for a selected row).
+// Vertical glass sheen: lightens the colour of vertices [from, end) toward `tint`, strongest at y0 and gone by
+// 55% of the way to y1 (light falling on the upper part of the glass). Only colours change, never alpha or
+// positions, so it costs nothing extra to draw and stays out of the way of the motion system.
+static void sheenVerts(ImDrawList* dl, int from, float y0, float y1, uint32_t tint, int strength, int to = -1) {
+    if (!dl || strength <= 0 || y1 <= y0) return;
+    if (to < 0 || to > dl->VtxBuffer.Size) to = dl->VtxBuffer.Size;
+    float tr = (float)((tint >> 16) & 255), tg = (float)((tint >> 8) & 255), tb = (float)(tint & 255);
+    for (int i = from; i < to; ++i) {
+        ImDrawVert& v = dl->VtxBuffer.Data[i];
+        float t = std::clamp((v.pos.y - y0) / ((y1 - y0) * 0.55f), 0.f, 1.f);
+        float k = strength / 255.f * (1.f - t) * (1.f - t);
+        if (k <= 0.f) continue;
+        ImU32 c = v.col;
+        auto ch = [&](int sh, float to) { return (ImU32)std::lround(((c >> sh) & 255) * (1 - k) + to * k) << sh; };
+        v.col = (c & IM_COL32_A_MASK) | ch(IM_COL32_R_SHIFT, tr) | ch(IM_COL32_G_SHIFT, tg) | ch(IM_COL32_B_SHIFT, tb);
+    }
+}
+// light catching the top edge of a rounded glass surface: brightest in the middle, curving down into both corners
+static void specularEdge(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, int alpha) {
+    if (alpha <= 0 || r <= 2 || b.x - a.x < 2 * r) return;
+    float lw = std::max(1.f, s), in = lw * 0.5f;
+    dl->PathArcTo(ImVec2(a.x + r, a.y + r), r - in, IM_PI * 1.22f, IM_PI * 1.5f, 6);
+    dl->PathArcTo(ImVec2(b.x - r, a.y + r), r - in, IM_PI * 1.5f, IM_PI * 1.78f, 6);
+    dl->PathStroke(C(T.specular, alpha), 0, lw);
+}
+// soft accent light just outside a glass edge (OLED): rings going outwards, so nothing tints the glass itself
+static void rimGlow(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, int alpha) {
+    if (alpha <= 0) return;
+    for (int i = 3; i >= 1; --i) {
+        float g = i * 2.f * s, h = g * 0.5f;
+        dl->AddRect(a - ImVec2(h, h), b + ImVec2(h, h), C(ACCENT, alpha / (i * 2)), r + h, 0, g);
+    }
+}
+
+// A Cinematic Glass surface: soft ambient shadow (or an accent rim on OLED), translucent smoked fill with a
+// vertical sheen, a 1px luminous hairline border and a specular highlight along the top edge. `edge` overrides
+// the hairline (e.g. an accent outline for a selected row).
 static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fill, int alpha, bool shadow = true,
                        uint32_t edge = 0, int edgeAlpha = 0) {
     if (b.x - a.x < 1 || b.y - a.y < 1) return;
@@ -634,17 +671,35 @@ static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fil
             float g = i * 2.5f * s, h = g * 0.5f;
             dl->AddRect(a - ImVec2(h, h), b + ImVec2(h, h + g * 0.3f), C(0x000000, T.shadowAlpha / (i * 2 + 2)), r + h, 0, g);
         }
+    if (shadow) rimGlow(dl, a, b, r, T.rimAlpha);
+    int vtx = dl->VtxBuffer.Size;
     dl->AddRectFilled(a, b, C(fill, alpha), r);
+    sheenVerts(dl, vtx, a.y, std::min(b.y, a.y + 220 * s), T.specular, T.sheenAlpha);
     float lw = std::max(1.f, s);
     if (edgeAlpha > 0) dl->AddRect(a, b, C(edge, edgeAlpha), r, 0, lw);
     else dl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), r, 0, lw);
-    if (T.specularAlpha > 0 && r > 2) {
-        // light catching the top edge: brightest in the middle, curving down into both corners
-        float in = lw * 0.5f;
-        dl->PathArcTo(ImVec2(a.x + r, a.y + r), r - in, IM_PI * 1.22f, IM_PI * 1.5f, 6);
-        dl->PathArcTo(ImVec2(b.x - r, a.y + r), r - in, IM_PI * 1.5f, IM_PI * 1.78f, 6);
-        dl->PathStroke(C(T.specular, T.specularAlpha), 0, lw);
-    }
+    specularEdge(dl, a, b, r, T.specularAlpha);
+}
+
+// Menus, dropdowns, popovers, tooltips and dialogs are drawn by Dear ImGui itself as one flat fill. Once a frame
+// is laid out, turn that fill into the same glass as the cards: a vertical sheen on its own vertices, a top-edge
+// highlight and (OLED) an accent rim. Content colours are left alone, so text keeps its contrast.
+static void glassWindow(ImGuiWindow* w) {
+    ImDrawList* dl = w ? w->DrawList : nullptr;
+    if (!dl || dl->VtxBuffer.Size == 0) return;
+    // the window's background is the first thing in its draw list: every vertex of that one colour, from the start
+    ImU32 rgb = dl->VtxBuffer.Data[0].col & ~IM_COL32_A_MASK;
+    int n = 0;
+    while (n < dl->VtxBuffer.Size && (dl->VtxBuffer.Data[n].col & ~IM_COL32_A_MASK) == rgb) ++n;
+    float r = ImGui::GetStyle().PopupRounding;
+    ImVec2 a = w->Pos, b = w->Pos + w->Size;
+    // dark themes always get a little sheen on menus, so they read as glass even where cards don't need one
+    sheenVerts(dl, 0, a.y, std::min(b.y, a.y + 220 * s), T.specular, T.light ? T.sheenAlpha : std::max(T.sheenAlpha, 8), n);
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    dl->PushClipRect(vp->Pos, vp->Pos + vp->Size, false);
+    rimGlow(dl, a, b, r, T.rimAlpha);  // drawn last, but entirely outside the window, so it never covers content
+    specularEdge(dl, a, b, r, T.specularAlpha);
+    dl->PopClipRect();
 }
 
 // ---------------------------------------------------------------- widgets
@@ -917,7 +972,9 @@ static bool segmented(const char* id, const std::vector<std::string>& items, int
     float px = tw(ImGui::GetID("##pill"), (float)cur, g_layoutSnap ? 0.f : mv(motion::kStandard), Ease::Decel);
     {
         ImVec2 a = p + ImVec2(iw * px, 0);
+        int pv = DL()->VtxBuffer.Size;
         DL()->AddRectFilled(a + ImVec2(3, 3) * s, a + ImVec2(iw, h) - ImVec2(3, 3) * s, C(ACCENT), 8 * s);
+        sheenVerts(DL(), pv, a.y + 3 * s, a.y + h * 1.6f, 0xFFFFFF, T.light ? 22 : 34);  // a lit glass pill
         if (T.accentEdge) DL()->AddRect(a + ImVec2(3, 3) * s, a + ImVec2(iw, h) - ImVec2(3, 3) * s, C(ACCENT_BORDER), 8 * s, 0, 1.f * s);
         else DL()->AddLine(a + ImVec2(10 * s, 3.5f * s), a + ImVec2(iw - 10 * s, 3.5f * s), C(0xFFFFFF, T.light ? 70 : 50), std::max(1.f, s));
     }
@@ -1080,11 +1137,16 @@ static void navPill(ImGuiWindow* win, ImVec2 p, float w) {
     // its own alpha only: a disabled first item must not dim the pill
     float keep = ImGui::GetStyle().Alpha;
     ImGui::GetStyle().Alpha = 1.f;
+    // a soft pill-shaped glass capsule: accent-tinted fill with a sheen, accent hairline and a lit top edge
     ImVec2 a0(p.x, win->Pos.y - win->Scroll.y + y), a1(p.x + w, a0.y + np.h);
-    DL()->AddRectFilled(a0, a1, C(ACCENT, (int)((T.light ? 30 : 40) * a)), 10 * s);
-    DL()->AddRect(a0, a1, C(ACCENT_BORDER, (int)(110 * a)), 10 * s, 0, std::max(1.f, s));
-    float bh = (np.h - 22 * s) * a;  // indicator bar grows in from the middle
-    DL()->AddRectFilled(ImVec2(a0.x, a0.y + (np.h - bh) / 2), ImVec2(a0.x + 3.5f * s, a0.y + (np.h + bh) / 2), C(ACCENT_TEXT, (int)(255 * a)), 2 * s);
+    float pr = np.h * 0.5f;
+    int vtx = DL()->VtxBuffer.Size;
+    DL()->AddRectFilled(a0, a1, C(ACCENT, (int)((T.light ? 30 : 40) * a)), pr);
+    sheenVerts(DL(), vtx, a0.y, a1.y + np.h, T.light ? 0xFFFFFF : T.specular, T.light ? 0 : 40);
+    DL()->AddRect(a0, a1, C(ACCENT_BORDER, (int)(110 * a)), pr, 0, std::max(1.f, s));
+    if (!T.light) specularEdge(DL(), a0, a1, pr, (int)(T.specularAlpha * a));
+    float bh = (np.h - 22 * s) * a;  // indicator bar grows in from the middle, inside the capsule's rounded end
+    DL()->AddRectFilled(ImVec2(a0.x + 7 * s, a0.y + (np.h - bh) / 2), ImVec2(a0.x + 10.5f * s, a0.y + (np.h + bh) / 2), C(ACCENT_TEXT, (int)(255 * a)), 2 * s);
     ImGui::GetStyle().Alpha = keep;
 }
 static bool navItem(const char* icon, const char* label, bool selected) {
@@ -1103,7 +1165,7 @@ static bool navItem(const char* icon, const char* label, bool selected) {
     float sv = tw(ImGui::GetID("##sv"), selected ? 1.f : 0.f, fd(motion::kStandard));
     float pv = tw(ImGui::GetID("##pv"), held ? 1.f : 0.f, fd(motion::kFast));
     ImGui::PopID();
-    if (hv > 0.f) DL()->AddRectFilled(p, p + ImVec2(w, h), C(HOVER_OVL, (int)(HOVER_A * hv + 6 * pv)), 10 * s);
+    if (hv > 0.f) DL()->AddRectFilled(p, p + ImVec2(w, h), C(HOVER_OVL, (int)(HOVER_A * hv + 6 * pv)), h * 0.5f);
     int vtx = DL()->VtxBuffer.Size;
     ImGui::PushFont(selected ? fSemi : fBody);
     float ty = p.y + (h - ImGui::GetFontSize()) / 2;
@@ -3341,7 +3403,9 @@ static void drawFrame() {
         radialGlow(dl, vp->Pos + ImVec2(sbW * 0.6f, sz.y * 1.02f), R * 0.5f, T.accent2, T.glowAlpha * 2 / 3);
     }
     // sidebar: a glass column with a hairline edge
+    int sbVtx = dl->VtxBuffer.Size;
     dl->AddRectFilled(vp->Pos, vp->Pos + ImVec2(sbW, vp->Size.y), C(SIDEBAR, T.sidebarAlpha));
+    if (T.mode != theme::Oled) sheenVerts(dl, sbVtx, vp->Pos.y, vp->Pos.y + vp->Size.y, T.specular, T.sheenAlpha / 2);  // OLED canvas stays black
     dl->AddLine(vp->Pos + ImVec2(sbW, 0), vp->Pos + ImVec2(sbW, vp->Size.y), C(T.hairline, T.hairlineAlpha + 6), std::max(1.f, s));
     // thin luminous accent line along the top of the content
     float lw = std::max(1.f, 2 * s);

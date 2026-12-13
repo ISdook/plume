@@ -84,20 +84,26 @@ Palette build(int mode, uint32_t accent, bool sysLight) {
         p.hoverOverlay = 0x000000; p.hoverAlpha = 12; p.dimAlpha = 0.32f; p.shadowAlpha = 16;
         p.glassAlpha = 224; p.sidebarAlpha = 196; p.popupAlpha = 250;
         p.hairline = 0x0F172A; p.hairlineAlpha = 22; p.specular = 0xFFFFFF; p.specularAlpha = 255; p.glowAlpha = 30;
+        p.sheenAlpha = 0; p.rimAlpha = 0;  // light glass is already white at the top
         p.text = 0x15171C; p.textSoft = 0x343944; p.textNav = 0x464C58; p.muted = 0x5F6673; p.dim = 0x8A909C; p.iconLine = 0x5F6673;
         p.green = 0x047857; p.amber = 0xB45309; p.red = 0xC81E1E; p.cyan = 0x0E7490;
         p.dangerBg = 0xFDE7E7; p.dangerHover = 0xFAD2D2; p.dangerText = 0xB91C1C;
         p.artBody = 0x5A606C; p.artBodyOff = 0xA4AAB5; p.artDark = 0xE4E7EC; p.artPad = 0x2A2E3A;
     } else if (mode == Oled) {
-        p.bg = 0x000000; p.sidebar = 0x000000; p.card = 0x0A0A0C; p.cardHi = 0x131316; p.popup = 0x0C0C0E; p.well = 0x050506;
-        p.border = 0x26262C; p.divider = 0x1A1A1E; p.frame = 0x151518; p.frameHover = 0x1D1D21; p.frameActive = 0x26262B;
-        p.button = 0x18181B; p.buttonHover = 0x222226; p.buttonActive = 0x2C2C31; p.buttonDim = 0x111113;
-        p.scroll = 0x26262B; p.scrollHover = 0x323238; p.scrollActive = 0x3E3E45;
-        p.toggleOff = 0x2A2A30; p.toggleOffHover = 0x35353C; p.badge = 0x1C1C20; p.badgeLine = 0x2E2E35;
+        // pure black canvas with smoked glass floating on it: the cards, menus and popups are dark translucent
+        // glass (visibly lifted off the black), lit by crisp hairlines, a top-edge highlight and an accent rim
+        p.bg = 0x000000; p.sidebar = 0x000000; p.card = 0x17171D; p.cardHi = 0x202028; p.popup = 0x15151A; p.well = 0x060607;
+        // controls float on the glass as slightly brighter smoked pills
+        p.border = 0x2C2C34; p.divider = 0x1F1F25; p.frame = 0x1D1D23; p.frameHover = 0x25252C; p.frameActive = 0x2E2E36;
+        p.button = 0x212128; p.buttonHover = 0x2A2A32; p.buttonActive = 0x34343D; p.buttonDim = 0x18181D;
+        p.scroll = 0x2A2A31; p.scrollHover = 0x36363E; p.scrollActive = 0x42424B;
+        p.toggleOff = 0x313139; p.toggleOffHover = 0x3B3B44; p.badge = 0x232329; p.badgeLine = 0x34343C;
         p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 12; p.dimAlpha = 0.7f; p.shadowAlpha = 0;
-        // true black: no glows, no shadows (they can't show on black); glass reads through luminous hairlines
-        p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
-        p.hairline = 0xFFFFFF; p.hairlineAlpha = 24; p.specular = 0xFFFFFF; p.specularAlpha = 44; p.glowAlpha = 0;
+        // the canvas stays true black: no backdrop glows and no grey shadows. The glass reads through its smoked
+        // fill, a vertical sheen, luminous hairlines (white at ~14%), a bright top edge and a faint accent rim.
+        p.glassAlpha = 200; p.sidebarAlpha = 255; p.popupAlpha = 246;
+        p.hairline = 0xFFFFFF; p.hairlineAlpha = 36; p.specular = 0xFFFFFF; p.specularAlpha = 96; p.glowAlpha = 0;
+        p.sheenAlpha = 16; p.rimAlpha = 22;
         p.text = 0xF2F2F5; p.textSoft = 0xCFD0D6; p.textNav = 0xB9BAC1; p.muted = 0x8E9099; p.dim = 0x5E6068; p.iconLine = 0xA9ABB3;
         p.green = 0x34D399; p.amber = 0xFBBF24; p.red = 0xF87171; p.cyan = 0x22D3EE;
         p.dangerBg = 0x2A1015; p.dangerHover = 0x40161E; p.dangerText = 0xFCA5A5;
@@ -111,7 +117,8 @@ Palette build(int mode, uint32_t accent, bool sysLight) {
         p.toggleOff = 0x353741; p.toggleOffHover = 0x40424D; p.badge = 0x282A33; p.badgeLine = 0x3C3E49;
         p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 10; p.dimAlpha = 0.6f; p.shadowAlpha = 70;
         p.glassAlpha = 214; p.sidebarAlpha = 210; p.popupAlpha = 250;
-        p.hairline = 0xFFFFFF; p.hairlineAlpha = 18; p.specular = 0xFFFFFF; p.specularAlpha = 36; p.glowAlpha = 34;
+        p.hairline = 0xFFFFFF; p.hairlineAlpha = 28; p.specular = 0xFFFFFF; p.specularAlpha = 64; p.glowAlpha = 34;
+        p.sheenAlpha = 12; p.rimAlpha = 0;
         p.text = 0xECEDF0; p.textSoft = 0xC8CAD1; p.textNav = 0xB3B6BE; p.muted = 0x9295A0; p.dim = 0x63666F; p.iconLine = 0xAEB0B8;
         p.green = 0x34D399; p.amber = 0xFBBF24; p.red = 0xF87171; p.cyan = 0x22D3EE;
         p.dangerBg = 0x3A1F23; p.dangerHover = 0x55262D; p.dangerText = 0xFCA5A5;

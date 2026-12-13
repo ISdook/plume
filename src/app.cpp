@@ -602,10 +602,36 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             GetClientRect(h, &rc);
             theme::Palette tp = theme::current();
             auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
-            HBRUSH bg = CreateSolidBrush(ref(tp.light ? tp.card : tp.popup));
+            // Cinematic Glass pill: smoked fill with a vertical sheen, a luminous hairline and a lit top edge (GDI has
+            // no alpha, so each is blended over the fill here; the whole window fades as one layer)
+            uint32_t fillC = tp.light ? tp.card : tp.popup;
+            HBRUSH bg = CreateSolidBrush(ref(fillC));
             FillRect(dc, &rc, bg);
             DeleteObject(bg);
             int s = rc.bottom;  // height
+            int sheen = tp.light ? tp.sheenAlpha : std::max(tp.sheenAlpha, 10);
+            for (int y = 0, n = std::max(1, s * 55 / 100); sheen > 0 && y < n; ++y) {
+                float t = 1.f - (float)y / n;
+                HBRUSH b = CreateSolidBrush(ref(theme::over(tp.specular, (int)(sheen * t * t + 0.5f), fillC)));
+                RECT row = {0, y, rc.right, y + 1};
+                FillRect(dc, &row, b);
+                DeleteObject(b);
+            }
+            uint32_t edgeC = tp.light ? tp.border : theme::over(tp.hairline, tp.hairlineAlpha + 10, fillC);
+            HPEN pen = CreatePen(PS_SOLID, 1, ref(edgeC));
+            HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
+            RoundRect(dc, 0, 0, rc.right, rc.bottom, s / 2, s / 2);
+            SelectObject(dc, ob);
+            SelectObject(dc, op);
+            DeleteObject(pen);
+            if (!tp.light && tp.specularAlpha > 0) {
+                HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, tp.specularAlpha, fillC)));
+                HGDIOBJ o2 = SelectObject(dc, sp);
+                MoveToEx(dc, s / 2, 1, nullptr);
+                LineTo(dc, rc.right - s / 2, 1);
+                SelectObject(dc, o2);
+                DeleteObject(sp);
+            }
             RECT bar = {s / 4, s / 3, s / 4 + s / 14 + 1, s - s / 3};
             HBRUSH ac = CreateSolidBrush(ref(tp.accentText));
             FillRect(dc, &bar, ac);
