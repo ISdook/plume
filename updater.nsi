@@ -4,7 +4,7 @@ Unicode true
 !include "x64.nsh"
 !include "LogicLib.nsh"
 
-!define VERSION "1.8.2"
+!define VERSION "1.9.0"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Plume"
 
 Name "Plume ${VERSION} update"
@@ -16,7 +16,7 @@ SetCompressor /SOLID lzma
 BrandingText "Plume ${VERSION}"
 ShowInstDetails show
 AutoCloseWindow true
-VIProductVersion "1.8.2.0"
+VIProductVersion "1.9.0.0"
 VIAddVersionKey "ProductName" "Plume"
 VIAddVersionKey "FileDescription" "Plume Update"
 VIAddVersionKey "FileVersion" "${VERSION}"
