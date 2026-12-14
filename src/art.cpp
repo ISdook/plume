@@ -12,11 +12,11 @@ static uint32_t mix(uint32_t a, uint32_t b, float t) {
     return ch(16) | ch(8) | ch(0);
 }
 enum : uint32_t {
-    BODY = 0x171A26, BODY_HI = 0x1E2232, EDGE = 0x3A4160, PART = 0x2B3150, PART_HOT = 0x4A5384,
-    TEXT = 0xE8EAF2, KEYCAP = 0x222636, KEYCAP_HI = 0x2A2F42,
+    BODY = 0x18191D, BODY_HI = 0x1F2025, EDGE = 0x3C3F46, PART = 0x2C2E34, PART_HOT = 0x50545D,
+    TEXT = 0xE8EAF2, KEYCAP = 0x232428, KEYCAP_HI = 0x2C2E33,
 };
 // follow the app theme: the accent, and the labels drawn next to (not on) the devices
-static uint32_t ACCENT = 0x7389A9, MUTED = 0x8A91A6, DIM = 0x5C6378;
+static uint32_t ACCENT = 0x7389A9, MUTED = 0x969DAA, DIM = 0x6A707C;
 void setTheme(uint32_t accent, uint32_t muted, uint32_t dim) {
     ACCENT = accent, MUTED = muted, DIM = dim;
 }
@@ -160,8 +160,6 @@ int mouse(ImDrawList* dl, ImVec2 p0, ImVec2 size, const std::string& family, con
     std::vector<ImVec2> inner = pts;
     for (auto& p : inner) p = cen + (p - cen) * 0.93f - ImVec2(0, 4 * s);
     dl->AddConcavePolyFilled(inner.data(), (int)inner.size(), C(BODY_HI));
-    for (int i = 0; i < 5; ++i)
-        dl->AddCircleFilled(P(0.44f, 0.22f), sc * (0.17f - i * 0.03f), C(0xFFFFFF, 4), 40);
     dl->AddPolyline(pts.data(), (int)pts.size(), C(EDGE), ImDrawFlags_Closed, 2 * s);
 
     // left / right click split
@@ -216,7 +214,7 @@ int mouse(ImDrawList* dl, ImVec2 p0, ImVec2 size, const std::string& family, con
                 break;
             }
             case P_THUMBWHEEL:
-                dl->AddRectFilled(a, b, C(0x262B40), half.y);
+                dl->AddRectFilled(a, b, C(0x27292E), half.y);
                 for (int i = 1; i < 8; ++i) {
                     float xx = a.x + (b.x - a.x) * i / 8;
                     dl->AddLine(ImVec2(xx, a.y + 2 * s), ImVec2(xx, b.y - 2 * s), IM_COL32(0, 0, 0, 80), 1 * s);
@@ -284,7 +282,7 @@ void keyboard(ImDrawList* dl, ImVec2 p0, ImVec2 size, const std::string& family,
     // case
     ImVec2 c0 = o, c1 = o + ImVec2(totalW * u, totalH * u);
     dl->AddRectFilled(c0 + ImVec2(0, 6 * s), c1 + ImVec2(0, 6 * s), IM_COL32(0, 0, 0, 70), 14 * s);
-    dl->AddRectFilled(c0, c1, C(slim ? 0x1B1E2A : 0x14161F), (slim ? 16 : 12) * s);
+    dl->AddRectFilled(c0, c1, C(slim ? 0x1C1D21 : 0x151619), (slim ? 16 : 12) * s);
     if (glow) dl->AddRect(c0, c1, C(glow, 120), 12 * s, 0, 2 * s);
     dl->AddRect(c0, c1, C(EDGE), 12 * s, 0, 1.5f * s);
     ImFont* font = ImGui::GetFont();
@@ -292,7 +290,7 @@ void keyboard(ImDrawList* dl, ImVec2 p0, ImVec2 size, const std::string& family,
     float gap = std::max(1.5f, u * 0.08f);
     auto drawKey = [&](float x, float y, float w, float h, int light, int gkey, const std::string& label) {
         ImVec2 a(o.x + x * u + gap / 2, o.y + y * u + gap / 2), b(o.x + (x + w) * u - gap / 2, o.y + (y + h) * u - gap / 2);
-        uint32_t cap = slim ? 0x262A3A : KEYCAP;
+        uint32_t cap = slim ? 0x27282D : KEYCAP;
         uint32_t lit = 0;
         bool hasLight = false;
         if (colors && light) {
@@ -302,13 +300,13 @@ void keyboard(ImDrawList* dl, ImVec2 p0, ImVec2 size, const std::string& family,
         }
         bool hot = (hotLight && light == hotLight) || (selGkey && gkey == selGkey);
         float r = (slim ? 0.22f : 0.14f) * u;
-        dl->AddRectFilled(a + ImVec2(0, 2 * s), b + ImVec2(0, 2 * s), C(0x0B0C12), r);
+        dl->AddRectFilled(a + ImVec2(0, 2 * s), b + ImVec2(0, 2 * s), C(0x0B0C0E), r);
         dl->AddRectFilled(a, b, C(hasLight ? mix(cap, lit, 0.55f) : cap), r);
         if (hasLight) dl->AddRectFilled(ImVec2(a.x + 2 * s, b.y - 3 * s), ImVec2(b.x - 2 * s, b.y - 1 * s), C(lit, 230), 2 * s);
-        dl->AddRect(a, b, C(hot ? ACCENT : gkey ? 0x3D4466 : KEYCAP_HI), r, 0, hot ? 2 * s : 1 * s);
+        dl->AddRect(a, b, C(hot ? ACCENT : gkey ? 0x3F434B : KEYCAP_HI), r, 0, hot ? 2 * s : 1 * s);
         if (!label.empty()) {
             ImVec2 ts = font->CalcTextSizeA(fs, 1e9f, 0, label.c_str());
-            uint32_t tc = hasLight ? mix(0xC9CEDC, lit, 0.45f) : gkey ? 0xB7A8FF : 0x9AA1B5;
+            uint32_t tc = hasLight ? mix(0xC9CEDC, lit, 0.45f) : gkey ? 0xB9C3D3 : 0x9EA3AD;
             if (ts.x < (b.x - a.x) - 2) dl->AddText(font, fs, ImVec2((a.x + b.x - ts.x) / 2, (a.y + b.y - ts.y) / 2), C(tc), label.c_str());
         }
         if (keys) keys->push_back({light, gkey, label, a, b});
@@ -377,8 +375,8 @@ void wheel(ImDrawList* dl, ImVec2 c, float R, const std::string& family, float s
     bool xbox = family == "g920", pro = family == "pro", old = family == "g27" || family == "dfgt" || family == "momo" || family == "df";
     // rim
     dl->AddCircle(c + ImVec2(0, 6 * s), R * 0.92f, IM_COL32(0, 0, 0, 70), 72, R * 0.16f);
-    dl->AddCircle(c, R * 0.92f, C(0x1B1E2A), 72, R * 0.16f);
-    dl->AddCircle(c, R * 0.92f, C(0x262A3B), 72, R * 0.10f);
+    dl->AddCircle(c, R * 0.92f, C(0x1C1D21), 72, R * 0.16f);
+    dl->AddCircle(c, R * 0.92f, C(0x27282D), 72, R * 0.10f);
     dl->AddCircle(c, R, C(EDGE), 72, 1.5f * s);
     dl->AddCircle(c, R * 0.84f, C(EDGE), 72, 1.5f * s);
     // grip stitching (leather wheels)
@@ -386,15 +384,15 @@ void wheel(ImDrawList* dl, ImVec2 c, float R, const std::string& family, float s
         for (int i = 0; i < 48; ++i) {
             float t = i / 48.f * 2 * PI;
             ImVec2 a = c + ImVec2(cosf(t), sinf(t)) * R * 0.955f, b = c + ImVec2(cosf(t + 0.05f), sinf(t + 0.05f)) * R * 0.955f;
-            dl->AddLine(a, b, C(0x3A3F57), 1 * s);
+            dl->AddLine(a, b, C(0x3C3E45), 1 * s);
         }
     // top marker
     dl->AddLine(P(0, -1.0f), P(0, -0.84f), C(pro ? 0xFBBF24 : 0xE8EAF2, 200), 4 * s);
     // spokes
     auto spoke = [&](float x0, float y0, float x1, float y1, float w) {
         ImVec2 a = P(x0, y0), b = P(x1, y1);
-        dl->AddLine(a, b, C(0x1F2333), w * R);
-        dl->AddLine(a, b, C(0x2A2F43), w * R * 0.6f);
+        dl->AddLine(a, b, C(0x202125), w * R);
+        dl->AddLine(a, b, C(0x2C2D32), w * R * 0.6f);
     };
     spoke(-0.86f, 0.05f, -0.30f, 0.0f, 0.20f);
     spoke(0.86f, 0.05f, 0.30f, 0.0f, 0.20f);
@@ -405,9 +403,9 @@ void wheel(ImDrawList* dl, ImVec2 c, float R, const std::string& family, float s
         float t = i / 40.f * 2 * PI;
         hub.push_back(P(0.42f * cosf(t), 0.30f * sinf(t) + 0.02f));
     }
-    dl->AddConvexPolyFilled(hub.data(), (int)hub.size(), C(0x1C1F2C));
+    dl->AddConvexPolyFilled(hub.data(), (int)hub.size(), C(0x1D1E22));
     dl->AddPolyline(hub.data(), (int)hub.size(), C(EDGE), ImDrawFlags_Closed, 1.5f * s);
-    dl->AddCircleFilled(P(0, 0.02f), R * 0.085f, C(0x2B3048), 24);
+    dl->AddCircleFilled(P(0, 0.02f), R * 0.085f, C(0x2D2F35), 24);
     dl->AddCircle(P(0, 0.02f), R * 0.085f, C(EDGE), 24, 1 * s);
     // rev LEDs
     if (leds >= 0) {
@@ -415,7 +413,7 @@ void wheel(ImDrawList* dl, ImVec2 c, float R, const std::string& family, float s
         for (int i = 0; i < 5; ++i) {
             float x = -0.16f + i * 0.08f;
             bool on = i < leds;
-            dl->AddCircleFilled(P(x, -0.20f), R * 0.026f, on ? C(lc[i]) : C(0x2A2F43), 12);
+            dl->AddCircleFilled(P(x, -0.20f), R * 0.026f, on ? C(lc[i]) : C(0x2C2D32), 12);
         }
     }
     // left: D-pad, right: four face buttons
@@ -425,17 +423,17 @@ void wheel(ImDrawList* dl, ImVec2 c, float R, const std::string& family, float s
     for (int i = 0; i < 4; ++i) {
         float t = i * PI / 2 + ang;
         ImVec2 q = d + ImVec2(cosf(t), sinf(t)) * k * 1.4f;
-        dl->AddCircleFilled(q, k * 0.75f, C(0x2E3450), 12);
+        dl->AddCircleFilled(q, k * 0.75f, C(0x303238), 12);
     }
     ImVec2 f = P(bx, by);
     const uint32_t xcol[4] = {0x22C55E, 0xEF4444, 0x3B82F6, 0xEAB308};  // A B X Y
     for (int i = 0; i < 4; ++i) {
         float t = (i * PI / 2 + PI / 2) + ang;
         ImVec2 q = f + ImVec2(cosf(t), sinf(t)) * k * 1.4f;
-        dl->AddCircleFilled(q, k * 0.75f, C(xbox ? mix(0x2E3450, xcol[i], 0.45f) : 0x2E3450), 12);
+        dl->AddCircleFilled(q, k * 0.75f, C(xbox ? mix(0x303238, xcol[i], 0.45f) : 0x303238), 12);
         if (!xbox && !old) {  // shapes: triangle / circle / cross / square
             float r = k * 0.38f;
-            uint32_t sc = 0xAEB4C8;
+            uint32_t sc = 0xB0B4BD;
             switch (i) {
                 case 0: dl->AddCircle(q, r, C(sc), 10, 1 * s); break;
                 case 1: dl->AddRect(q - ImVec2(r, r), q + ImVec2(r, r), C(sc), 0, 0, 1 * s); break;
@@ -452,12 +450,12 @@ void pedals(ImDrawList* dl, ImVec2 p0, ImVec2 size, const float* lv, int count, 
     for (int i = 0; i < count; ++i) {
         ImVec2 a(p0.x + i * w + w * 0.18f, p0.y), b(p0.x + (i + 1) * w - w * 0.18f, p0.y + size.y - 22 * s);
         dl->AddRectFilled(a + ImVec2(0, 4 * s), b + ImVec2(0, 4 * s), IM_COL32(0, 0, 0, 70), 8 * s);
-        dl->AddRectFilled(a, b, C(0x1B1E2A), 8 * s);
+        dl->AddRectFilled(a, b, C(0x1C1D21), 8 * s);
         float t = std::clamp(lv[i], 0.f, 1.f);
         if (t > 0.005f) dl->AddRectFilled(ImVec2(a.x, b.y - (b.y - a.y) * t), b, C(ACCENT, 200), 8 * s);
         for (int r = 1; r < 6; ++r) {
             float y = a.y + (b.y - a.y) * r / 6;
-            dl->AddLine(ImVec2(a.x + 6 * s, y), ImVec2(b.x - 6 * s, y), C(0x2A2F43), 2 * s);
+            dl->AddLine(ImVec2(a.x + 6 * s, y), ImVec2(b.x - 6 * s, y), C(0x2C2D32), 2 * s);
         }
         dl->AddRect(a, b, C(EDGE), 8 * s, 0, 1.5f * s);
         const char* n = count == 3 ? names3[i] : names3[i + 1];

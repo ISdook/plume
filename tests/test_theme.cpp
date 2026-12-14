@@ -29,11 +29,11 @@ int main() {
     // text tokens readable on surfaces
     for (int m = Dark; m <= Oled; ++m) {
         Palette p = build(m, kDefaultAccent);
-        // glass surfaces as they show over the background, and over the brightest point of the ambient glow
-        uint32_t glow = over(p.warm, p.warmAlpha, p.bg);
-        uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassOnGlow = over(p.card, p.glassAlpha, glow);
-        uint32_t glassSide = over(p.sidebar, p.sidebarAlpha, glow), glassPop = over(p.popup, p.popupAlpha, p.bg);
-        for (uint32_t s : {p.bg, p.card, p.cardHi, p.sidebar, p.popup, p.frame, glassCard, glassOnGlow, glassSide, glassPop, glow}) {
+        // glass surfaces as they show over the canvas, at its darkest and at its lightest (the top of the window)
+        uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassTop = over(p.card, p.glassAlpha, p.bgTop);
+        uint32_t glassSide = over(p.sidebar, p.sidebarAlpha, p.bgTop), glassPop = over(p.popup, p.popupAlpha, p.bg);
+        uint32_t hover = over(p.tint, p.navAlpha, glassSide);
+        for (uint32_t s : {p.bg, p.bgTop, p.card, p.cardHi, p.sidebar, p.popup, p.frame, glassCard, glassTop, glassSide, glassPop, hover}) {
             CHECK(contrast(p.text, s) >= 7, "%s text on %06X", names[m], s);
             CHECK(contrast(p.muted, s) >= 4.0, "%s muted on %06X = %.2f", names[m], s, contrast(p.muted, s));
         }
@@ -45,8 +45,11 @@ int main() {
         uint32_t edge = over(p.hairline, p.hairlineAlpha, glassCard);
         CHECK(contrast(edge, p.bg) >= 1.08, "%s glass hairline too faint %.2f", names[m], contrast(edge, p.bg));
         CHECK(p.glassAlpha > 0 && p.glassAlpha <= 255 && p.popupAlpha >= 240, "%s glass alphas", names[m]);
+        // floating glass gets a slightly brighter edge than cards; hairlines stay within 0.08..0.14 white
+        CHECK(p.popupHairlineAlpha > p.hairlineAlpha && p.hairlineAlpha >= 20 && p.popupHairlineAlpha <= 36, "%s hairlines", names[m]);
+        CHECK(p.specular == 0xFFFFFF && p.specularAlpha >= 24 && p.specularAlpha <= 28, "%s specular ~10%%", names[m]);
     }
-    // Plume violet (the old default) keeps white text; the Frosted steel blue gets the dark ink #0B0F17
+    // Plume violet (the old default) keeps white text; the steel blue default gets the dark ink #0B0F17
     CHECK(build(Dark, kLegacyAccent).onAccent == 0xFFFFFF, "violet keeps white text");
     {
         Palette d = build(Dark, kDefaultAccent);
@@ -55,25 +58,28 @@ int main() {
         CHECK(build(Oled, kDefaultAccent).onAccent == 0x0B0F17, "oled: same ink on the accent");
     }
     {
-        // Frosted Dark: midnight canvas, darker sidebar, 72% frosted cards, 8% hairlines, warm glow only here
+        // Dark: neutral charcoal canvas shading from #0E1015 to ~#0A0B0E, elevated glass cards, no ambient glow
         Palette d = build(Dark, kDefaultAccent);
-        CHECK(d.bg == 0x0A0C12 && d.sidebar == 0x080A0F && d.card == 0x11141D && d.header == 0x11141D, "dark surfaces");
-        CHECK(d.glassAlpha == 184 && d.hairline == 0xFFFFFF && d.hairlineAlpha == 20 && d.sideEdgeAlpha == 15, "dark glass alphas");
-        CHECK(d.warm == 0xA55C26 && d.warmAlpha == 56 && d.warmMid == 0x5F3A23 && d.warmMidAlpha == 26, "dark warm ambient glow");
-        CHECK(d.text == 0xF3F5F8 && d.muted == 0x9BA3B4 && d.dim == 0x6E7687, "dark text colours");
-        CHECK(d.green == 0x52C99A && d.amber == 0xEAB354 && d.red == 0xF07178, "status colours");
-        CHECK(luminance(d.bg) < luminance(d.card), "dark: glass lifts off a deep base");
-        // text stays readable where the glow is brightest
-        uint32_t warm = over(d.warm, d.warmAlpha, d.bg), card = over(d.card, d.glassAlpha, warm);
-        CHECK(contrast(d.text, card) >= 7 && contrast(d.muted, card) >= 4.0, "dark: text over the glow");
+        CHECK(d.bgTop == 0x0E1015 && d.bg >= 0x090A0D && d.bg <= 0x0E1015, "dark canvas range");
+        CHECK(d.sidebar == 0x0B0C10 && d.card == 0x15171C && d.header == d.bgTop, "dark surfaces");
+        CHECK(d.glassAlpha == 204 && d.hairline == 0xFFFFFF && d.hairlineAlpha == 22 && d.sideEdgeAlpha == 18, "dark glass alphas");
+        CHECK(d.text == 0xF0F2F5 && d.muted == 0x969DAA && d.dim == 0x6A707C, "dark text colours");
+        CHECK(d.green == 0x4FC48C && d.amber == 0xE7B052 && d.red == 0xF0716F, "status colours");
+        CHECK(luminance(d.bg) < luminance(over(d.card, d.glassAlpha, d.bg)), "dark: glass lifts off a deep base");
+        CHECK(luminance(d.well) < luminance(d.bg), "dark: wells are recessed below the canvas");
+        // neutral chrome: no surface carries a hue (channels within a few steps of each other, cool tilt allowed)
+        for (uint32_t c : {d.bg, d.bgTop, d.sidebar, d.card, d.cardHi, d.popup, d.border}) {
+            int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+            CHECK(std::max({r, g, b}) - std::min({r, g, b}) <= 8, "dark: neutral surface %06X", c);
+        }
     }
     {
-        // Frosted OLED: everything true black, no glow / shadow / sheen, hierarchy from 11% hairlines and 7% fills
+        // OLED: #000000 canvas and navigation, near-black glass cards, luminous hairlines, no shadow or sheen
         Palette o = build(Oled, kDefaultAccent);
-        CHECK(o.bg == 0x000000 && o.sidebar == 0x000000 && o.card == 0x000000 && o.header == 0x000000, "oled black");
-        CHECK(o.warmAlpha == 0 && o.shadowAlpha == 0 && o.sheenAlpha == 0 && o.rimAlpha == 0,
-              "oled keeps the background pitch black (no glows, shadows or sheen)");
-        CHECK(o.hairline == 0xFFFFFF && o.hairlineAlpha == 28 && o.navAlpha == 18 && o.ctlAlpha == 18, "oled hairlines and fills");
+        CHECK(o.bg == 0x000000 && o.bgTop == 0x000000 && o.sidebar == 0x000000 && o.header == 0x000000 && o.well == 0x000000, "oled black");
+        CHECK(o.card != 0 && luminance(o.card) < 0.003, "oled: glass cards are near black");
+        CHECK(o.shadowAlpha == 0 && o.sheenAlpha == 0, "oled keeps the background pitch black (no shadows or sheen)");
+        CHECK(o.hairline == 0xFFFFFF && o.hairlineAlpha == 28 && o.navAlpha == 16 && o.ctlAlpha == 14, "oled hairlines and fills");
         CHECK(contrast(over(o.hairline, o.hairlineAlpha, o.bg), o.bg) >= 1.2, "oled hairline reads on black");
     }
     {
@@ -81,7 +87,7 @@ int main() {
         Palette d = build(Dark, kDefaultAccent), o = build(Oled, kDefaultAccent);
         Palette m = blend(d, o, 0.5f);
         CHECK(blend(d, o, 0.f).bg == d.bg && blend(d, o, 1.f).bg == o.bg && m.bg != d.bg && m.bg != o.bg, "blend");
-        CHECK(m.warmAlpha == 28 && m.mode == Oled, "blend alphas and flags");
+        CHECK(m.shadowAlpha == 23 && m.mode == Oled, "blend alphas and flags");
     }
     // Light and System were removed in 1.9: older configs that say so open in Dark
     CHECK(modeFromName("light") == Dark && modeFromName("system") == Dark && modeFromName("oled") == Oled, "old modes");

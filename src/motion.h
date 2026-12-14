@@ -36,13 +36,37 @@ enum class Ease : uint8_t {
     Out,    // entrances: fast start, gentle stop (cubic)
     In,     // exits: gentle start, quick finish (cubic)
     Decel,  // sliding / layout: strong deceleration (quartic out), no overshoot
+    Weighted,  // views, navigation, toggles, popups: cubic-bezier(0.2, 0, 0, 1), a heavy start that settles softly
 };
+// cubic-bezier(x1, y1, x2, y2) as in CSS: solve x(u) = t for u (Newton, then bisection), return y(u)
+inline float bezier(float x1, float y1, float x2, float y2, float t) {
+    auto bx = [&](float u) { float v = 1 - u; return 3 * v * v * u * x1 + 3 * v * u * u * x2 + u * u * u; };
+    auto by = [&](float u) { float v = 1 - u; return 3 * v * v * u * y1 + 3 * v * u * u * y2 + u * u * u; };
+    auto dx = [&](float u) { float v = 1 - u; return 3 * v * v * x1 + 6 * v * u * (x2 - x1) + 3 * u * u * (1 - x2); };
+    float u = t;
+    for (int i = 0; i < 6; ++i) {
+        float d = dx(u), e = bx(u) - t;
+        if (std::fabs(e) < 1e-6f) return by(u);
+        if (std::fabs(d) < 1e-6f) break;
+        u = std::clamp(u - e / d, 0.f, 1.f);
+    }
+    float lo = 0, hi = 1;
+    u = t;
+    for (int i = 0; i < 30; ++i) {
+        float x = bx(u);
+        if (std::fabs(x - t) < 1e-6f) break;
+        (x < t ? lo : hi) = u;
+        u = (lo + hi) * 0.5f;
+    }
+    return by(u);
+}
 inline float ease(Ease e, float t) {
     t = std::clamp(t, 0.f, 1.f);
     switch (e) {
         case Ease::Out: { float u = 1.f - t; return 1.f - u * u * u; }
         case Ease::In: return t * t * t;
         case Ease::Decel: { float u = 1.f - t; return 1.f - u * u * u * u; }
+        case Ease::Weighted: return t >= 1.f ? 1.f : std::clamp(bezier(0.2f, 0.f, 0.f, 1.f, t), 0.f, 1.f);
         default: return t;
     }
 }

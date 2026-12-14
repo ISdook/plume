@@ -183,12 +183,11 @@ static void pageHome(const DeviceStatus& d) {
     ImGui::PushFont(fTitle);
     ImGui::TextUnformatted("Your devices");
     ImGui::PopFont();
-    muted("Choose a device to customize it. Plume finds Logitech mice, keyboards and racing wheels by itself, "
-          "and the lighting of Logitech headsets, speakers, POWERPLAY and other RGB gear.");
-    ImGui::Dummy(ImVec2(0, 10 * s));
+    muted("Logitech mice, keyboards, wheels and RGB gear show up here by themselves.");
+    ImGui::Dummy(ImVec2(0, 12 * s));
     auto cards = deviceCards(d);
     float avail = ImGui::GetContentRegionAvail().x;
-    float gap = 16 * s, cw = 250 * s, ch = 262 * s;
+    float gap = 16 * s, cw = 248 * s, ch = 252 * s;
     int cols = std::max(1, (int)((avail + gap) / (cw + gap)));
     cw = (avail - gap * (cols - 1)) / cols;
     static int ctxCard = -1;
@@ -205,13 +204,14 @@ static void pageHome(const DeviceStatus& d) {
             ImGui::OpenPopup("##forget");
         }
         ImDrawList* dl = DL();
-        dl->AddRectFilled(p, p + ImVec2(cw, ch), C(hov ? CARD_HI : CARD), 16 * s);
-        if (hov) dl->AddRect(p, p + ImVec2(cw, ch), C(ACCENT_TEXT, 200), 16 * s, 0, 1.5f * s);
-        else dl->AddRect(p, p + ImVec2(cw, ch), C(BORDER), 16 * s, 0, 1.f);
-        // picture
-        ImVec2 ip = p + ImVec2(20 * s, 18 * s), is(cw - 40 * s, 150 * s);
-        dl->AddRectFilled(ip, ip + is, C(WELL), 12 * s);
-        if (c.connected) dl->AddCircleFilled(ip + is * 0.5f, is.y * 0.42f, C(ACCENT, 18), 48);
+        // a glass card that lifts on hover: brighter fill and hairline, no colour
+        float hv = tw(ImGui::GetID("##hv"), hov ? 1.f : 0.f, fd(motion::kFast));
+        dl->AddRectFilled(p, p + ImVec2(cw, ch), C(lerpCol(CARD, CARD_HI, hv)), kCardR * s);
+        dl->AddRect(p + ImVec2(0.5f, 0.5f), p + ImVec2(cw - 0.5f, ch - 0.5f), C(T.hairline, (int)(T.hairlineAlpha + 14 * hv)), kCardR * s, 0, 1.f);
+        specularEdge(dl, p, p + ImVec2(cw, ch), kCardR * s, T.specularAlpha);
+        // picture, in a recessed well
+        ImVec2 ip = p + ImVec2(12 * s, 12 * s), is(cw - 24 * s, 148 * s);
+        dl->AddRectFilled(ip, ip + is, C(WELL), 8 * s);
         ImGui::PushFont(fSmall);
         float pad = c.kind == DevKind::Keyboard ? 10 * s : 16 * s;
         if (c.devType) lightDevPicture(dl, ip + is * 0.5f, is.y * 0.4f, lightTypeName(c.devType, c.key), c.connected);
@@ -219,26 +219,29 @@ static void pageHome(const DeviceStatus& d) {
         ImGui::PopFont();
         // kind chip
         ImGui::PushFont(fSmall);
-        dl->AddText(p + ImVec2(20 * s, 178 * s), C(DIM), c.devType ? lightTypeName(c.devType, c.key) : kindWord(c.kind));
+        dl->AddText(p + ImVec2(16 * s, 172 * s), C(DIM), c.devType ? lightTypeName(c.devType, c.key) : kindWord(c.kind));
         ImGui::PopFont();
         ImGui::PushFont(fSemi);
         dl->PushClipRect(p, p + ImVec2(cw - 16 * s, ch), true);
-        dl->AddText(p + ImVec2(20 * s, 196 * s), C(c.connected ? TEXT : MUTED), c.key.c_str());
+        dl->AddText(p + ImVec2(16 * s, 190 * s), C(c.connected ? TEXT : TEXT_SOFT), c.key.c_str());
         dl->PopClipRect();
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
-        ImVec2 sp = p + ImVec2(20 * s, 228 * s);
+        ImVec2 sp = p + ImVec2(16 * s, 220 * s);
         uint32_t dc = c.connected ? GREEN : c.asleep ? AMBER : DIM;
-        statusDot(sp + ImVec2(4 * s, 8 * s), dc, 3.5f * s);
+        float fh = ImGui::GetFontSize();
+        statusDot(sp + ImVec2(3 * s, std::round(fh * 0.5f + 0.5f * s)), dc, 3.f * s);
         std::string st = !c.note.empty() ? c.note : c.connected ? "Connected" : c.asleep ? "Asleep" : "Not connected";
-        dl->AddText(sp + ImVec2(16 * s, 0), C(c.connected ? TEXT : MUTED), st.c_str());
+        dl->PushClipRect(p, p + ImVec2(cw - (c.connected && c.hasBattery ? 92 : 12) * s, ch), true);
+        dl->AddText(sp + ImVec2(14 * s, 0), C(c.connected ? TEXT_SOFT : MUTED), st.c_str());
+        dl->PopClipRect();
         if (c.connected && c.hasBattery && c.battery >= 0) {
             char b[32];
-            snprintf(b, sizeof b, "%d%%%s", c.battery, c.charging ? " \xE2\x86\x91" : "");
+            snprintf(b, sizeof b, "%d%%", c.battery);
             ImVec2 ts = ImGui::CalcTextSize(b);
-            float bx = p.x + cw - 20 * s - ts.x;
-            dl->AddText(ImVec2(bx, sp.y), C(TEXT), b);
-            batteryIcon(ImVec2(bx - 34 * s, sp.y + 2 * s), 24 * s, 12 * s, c.battery, c.charging);
+            float bx = p.x + cw - 16 * s - ts.x;
+            dl->AddText(ImVec2(bx, sp.y), C(c.battery <= 15 && !c.charging ? RED : TEXT_SOFT), b);
+            batteryIcon(ImVec2(bx - 30 * s, sp.y + std::round((fh - 11 * s) / 2)), 22 * s, 11 * s, c.battery, c.charging);
         }
         ImGui::PopFont();
         if (hov) ImGui::SetTooltip(c.connected ? "Click to customize" : "Not connected: you can still change its settings");
@@ -252,8 +255,7 @@ static void pageHome(const DeviceStatus& d) {
         ImGui::EndPopup();
     }
     ImGui::Dummy(ImVec2(0, 14 * s));
-    muted("Don't see a device? Plug it in, switch it on or move it to wake it up; it shows up here by itself. "
-          "Right-click a device that isn't connected to forget it.");
+    muted("Missing one? Plug it in or move it to wake it. Right-click a device that isn't connected to forget it.");
 }
 
 // ---------------------------------------------------------------- mouse picture (Buttons page)
@@ -351,10 +353,10 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
     float avail = ImGui::GetContentRegionAvail().x;
     bool own = L.touched();
     beginCard("##lightmain", ImVec2(avail, 0));
-    cardTitle(I_COLOR, "Lighting", keyboard ? "Colours and effects for this profile." : "Colours and effects of this mouse for this profile.");
+    cardTitle("Lighting", keyboard ? "Colours and effects for this profile." : "Colours and effects of this mouse for this profile.");
     bool v = own;
     if (toggleRow("Plume controls the lighting",
-                  "Off: the device keeps its own lighting (what it shows without any software). On: pick colours and effects here.", &v)) {
+                  "When off, the device shows its own built-in lighting.", &v)) {
         if (v) {
             for (auto& z : caps.zones) L.zones[z.index].effect = FX_STATIC;
             if (caps.zones.empty() && caps.perKey) L.perKeyOn = true;
@@ -372,7 +374,7 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
         ImGui::PushID(z.index);
         LightSetting& ls = L.zones[z.index];
         beginCard("##zone", ImVec2(avail, 0));
-        cardTitle(nullptr, zoneName(z.location).c_str());
+        cardTitle(zoneName(z.location).c_str());
         std::vector<int> fx;
         for (int e : knownEffects())
             if (std::find(z.effects.begin(), z.effects.end(), e) != z.effects.end()) fx.push_back(e);
@@ -404,7 +406,7 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
             ImGui::TextDisabled("Speed");
             ImGui::SetNextItemWidth(std::min(avail - 40 * s, 360 * s));
             float sec = ls.periodMs / 1000.f;
-            if (ImGui::SliderFloat("##speed", &sec, 1.f, 20.f, "%.1f s per cycle")) {
+            if (sliderF("##speed", &sec, 1.f, 20.f, "%.1f s per cycle")) {
                 ls.periodMs = (int)std::lround(sec * 1000);
                 g_dirty = true;
             }
@@ -412,7 +414,7 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
         if (ls.effect == FX_CYCLE || ls.effect == FX_BREATHE) {
             ImGui::TextDisabled("Brightness of the effect");
             ImGui::SetNextItemWidth(std::min(avail - 40 * s, 360 * s));
-            if (ImGui::SliderInt("##int", &ls.intensity, 1, 100, "%d %%")) g_dirty = true;
+            if (slider("##int", &ls.intensity, 1, 100, "%d %%")) g_dirty = true;
         }
         endCard();
         ImGui::Dummy(ImVec2(0, 8 * s));
@@ -420,7 +422,7 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
     }
     if (caps.brightnessMax) {
         beginCard("##bright", ImVec2(avail, 0));
-        cardTitle(nullptr, "Overall brightness");
+        cardTitle("Overall brightness");
         bool keep = L.brightness < 0;
         if (checkbox("Leave as it is", &keep)) {
             L.brightness = keep ? -1 : 80;
@@ -428,7 +430,7 @@ static void lightingEditor(const LightCaps& caps, LightSettings& L, bool keyboar
         }
         if (!keep) {
             ImGui::SetNextItemWidth(std::min(avail - 40 * s, 360 * s));
-            if (ImGui::SliderInt("##b", &L.brightness, 0, 100, "%d %%")) g_dirty = true;
+            if (slider("##b", &L.brightness, 0, 100, "%d %%")) g_dirty = true;
         }
         endCard();
         ImGui::Dummy(ImVec2(0, 8 * s));
@@ -463,12 +465,7 @@ static const KeyboardStatus* kbdStatus() {
 static void kbdBanner() {
     const KeyboardStatus* st = kbdStatus();
     if (st && st->connected) return;
-    ImVec2 p = ImGui::GetCursorScreenPos();
-    float w = ImGui::GetContentRegionAvail().x, h = 44 * s;
-    DL()->AddRectFilled(p, p + ImVec2(w, h), C(MUTED, 22), 10 * s);
-    DL()->AddText(p + ImVec2(14 * s, (h - ImGui::GetFontSize()) / 2), C(TEXT),
-                  I_INFO "   Not connected. Changes are saved and applied when it connects.");
-    ImGui::Dummy(ImVec2(w, h + 6 * s));
+    noticeStrip("Not connected. Changes are saved and apply when it connects.", DIM);
 }
 
 // the binding editor for keyboard keys and wheel buttons (same actions as mouse buttons)
@@ -478,7 +475,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
     ImGui::TextDisabled("Action");
     ImGui::SetNextItemWidth(std::min(w, 320 * s));
     std::string cur = b.act == Act::Default ? defaultText : actName(b.act);
-    if (ImGui::BeginCombo("##act", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
+    if (beginCombo("##act", cur.c_str(), ImGuiComboFlags_HeightLarge)) {
         for (int i = 0; i < (int)Act::COUNT; ++i) {
             Act a = (Act)i;
             if (a == Act::DpiShift) continue;
@@ -496,7 +493,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
     ImGui::Dummy(ImVec2(0, 2 * s));
     switch (b.act) {
         case Act::Key: {
-            ImGui::TextDisabled("Key (held as long as you hold it)");
+            ImGui::TextDisabled("Key, held while you hold it");
             if (keyField("key", &b.vk, {1, p.id, id}, 190 * s)) g_dirty = true;
             const char* mn[4] = {"Ctrl", "Shift", "Alt", "Win"};
             for (int i = 0; i < 4; ++i) {
@@ -517,7 +514,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
         case Act::Macro: {
             if (app::cfg.macros.empty()) {
                 muted("You don't have any macros yet.");
-                if (accentButton(I_ADD "  Create a macro")) {
+                if (button(I_ADD "  Create a macro")) {
                     Macro& m = createMacro();
                     b.macro = m.id;
                     g_page = P_MACROS;
@@ -526,7 +523,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
             }
             Macro* m = macroById(b.macro);
             ImGui::SetNextItemWidth(std::min(w, 320 * s));
-            if (ImGui::BeginCombo("##macro", m ? m->name.c_str() : "Choose a macro")) {
+            if (beginCombo("##macro", m ? m->name.c_str() : "Choose a macro")) {
                 for (auto& x : app::cfg.macros)
                     if (ImGui::Selectable(x.name.c_str(), x.id == b.macro)) b.macro = x.id, g_dirty = true;
                 ImGui::EndCombo();
@@ -540,14 +537,14 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
         }
         case Act::DpiUp:
         case Act::DpiDown:
-        case Act::DpiCycle: muted("Changes your mouse's DPI (stages from the mouse's DPI & Speed page)."); break;
+        case Act::DpiCycle: muted("Changes your mouse's DPI, using the stages on its DPI & Speed page."); break;
         case Act::Disabled: muted("Does nothing."); break;
         default: break;
     }
 }
 
 static void pageKbKeys() {
-    profileHeader("Keys", "G-keys, M-keys and the MR key: give them keys, mouse buttons or macros.", false);
+    profileHeader("Keys", "Give the G-keys, M-keys and MR key a key, a mouse button or a macro.", false);
     kbdBanner();
     Profile& p = *app::profileById(g_editId);
     const KeyboardModel* km = editKbdModel();
@@ -560,7 +557,7 @@ static void pageKbKeys() {
     if (km->mr) ids.push_back(KEY_MR);
     // picture
     beginCard("##kbpic", ImVec2(avail, 300 * s));
-    cardTitle(I_KEYBOARD, km->key.c_str());
+    cardTitle(km->key.c_str());
     ImVec2 o = ImGui::GetCursorScreenPos();
     ImVec2 sz(ImGui::GetContentRegionAvail().x, 230 * s);
     ImGui::InvisibleButton("##kb", sz);
@@ -582,12 +579,11 @@ static void pageKbKeys() {
     endCard();
     ImGui::Dummy(ImVec2(0, 10 * s));
     if (ids.empty()) {
-        muted("This keyboard has no G-keys, M-keys or MR key. Its lighting and settings are on the other pages.");
+        muted("This keyboard has no G-keys, M-keys or MR key. Lighting and settings are on the other pages.");
         return;
     }
     if (std::find(ids.begin(), ids.end(), g_selKey) == ids.end()) g_selKey = ids[0];
-    muted("Keys you leave on \"Normal\" keep doing what they do now. Once you set one, Plume handles the keyboard's G-keys "
-          "(the ones you didn't set do nothing).");
+    muted("Keys left on Normal keep their job. Once you set one, Plume takes over the G-keys, and any you didn't set do nothing.");
     ImGui::Dummy(ImVec2(0, 6 * s));
     for (int id : ids) {
         bool sel = g_selKey == id;
@@ -598,16 +594,18 @@ static void pageKbKeys() {
         if (ImGui::IsItemClicked()) g_selKey = id;
         ImGui::PushFont(fSemi);
         std::string nm = keyName(id);
-        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), C(sel ? ACCENT : BADGE), 8 * s);
+        // a keycap outline: neutral, with an accent edge when it's the one being edited
+        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), C(T.tint, T.fieldAlpha), 8 * s);
+        DL()->AddRect(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), sel ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
         std::string sh = id == KEY_MR ? "MR" : nm;
         ImVec2 ts = ImGui::CalcTextSize(sh.c_str());
-        DL()->AddText(rp + ImVec2(17 * s, 20 * s) - ts / 2, C(sel ? ON_ACCENT : TEXT), sh.c_str());
+        DL()->AddText(ImFloor(rp + ImVec2(17 * s, 20 * s) - ts / 2), C(sel ? TEXT : TEXT_SOFT), sh.c_str());
         DL()->AddText(rp + ImVec2(48 * s, 1 * s), C(TEXT), nm.c_str());
         ImGui::PopFont();
         Binding cb = ks.get(id);
         ImGui::PushFont(fSmall);
         std::string sum = cb.act == Act::Default ? "Normal" : bindingSummary(cb, app::cfg);
-        DL()->AddText(rp + ImVec2(48 * s, 22 * s), C(cb.act == Act::Default ? MUTED : ACCENT_TEXT), sum.c_str());
+        DL()->AddText(rp + ImVec2(48 * s, 22 * s), C(cb.act == Act::Default ? MUTED : TEXT_SOFT), sum.c_str());
         ImGui::PopFont();
         if (sel) {
             ImGui::Dummy(ImVec2(0, 4 * s));
@@ -637,7 +635,7 @@ static void pageKbLight() {
     if (km->light.perKey && ks.light.touched()) {
         LightSettings& L = ks.light;
         beginCard("##paint", ImVec2(avail - 14 * s, 0));
-        cardTitle(I_EDIT, "Paint keys", "Every key can have its own colour. Pick a colour, then click or drag over keys.");
+        cardTitle("Paint keys", "Pick a colour, then click or drag over keys.");
         if (toggleRow("Paint keys one by one", nullptr, &L.perKeyOn)) g_dirty = true;
         if (L.perKeyOn) {
             ImGui::TextDisabled("Brush colour");
@@ -681,7 +679,7 @@ static void pageKbLight() {
                 L.keys.clear();
                 g_dirty = true;
             }
-            muted("Left-click paints, right-click removes a key's own colour.");
+            muted("Left-click paints. Right-click takes a key's own colour off.");
         }
         endCard();
     }
@@ -697,17 +695,16 @@ static void pageKbSettings() {
     KeyboardSettings& ks = editKbd(p);
     float avail = ImGui::GetContentRegionAvail().x;
     beginCard("##game", ImVec2(avail, 0));
-    cardTitle(I_GAME, "Game mode");
+    cardTitle("Game mode");
     if (toggleRow("Turn off the Windows key",
-                  "While this profile is active, the Windows key does nothing, so you can't open the Start menu by accident "
-                  "in the middle of a game. Works with any keyboard.",
+                  "So the Start menu can't open mid-game. Works with any keyboard.",
                   &ks.winLock))
         g_dirty = true;
     endCard();
     ImGui::Dummy(ImVec2(0, 8 * s));
     if (km->fnInvert) {
         beginCard("##fn", ImVec2(avail, 0));
-        cardTitle(I_KEYBOARD, "Top row keys", "What the F1 to F12 keys do when you press them without Fn.");
+        cardTitle("Top row keys", "What the F1 to F12 keys do when you press them without Fn.");
         std::vector<std::string> items = {"Leave as it is", "F1 - F12", "Media keys"};
         int sel = ks.fnInvert < 0 ? 0 : ks.fnInvert == 1 ? 1 : 2;
         if (segmented("##fnseg", items, &sel)) {
@@ -719,7 +716,7 @@ static void pageKbSettings() {
     }
     if (!km->rates.empty()) {
         beginCard("##rate", ImVec2(avail, 0));
-        cardTitle(I_BOLT, "Report rate", "How often the keyboard reports to the PC.");
+        cardTitle("Report rate", "How often the keyboard reports to the PC.");
         std::vector<std::string> items = {"Leave as it is"};
         for (int r : km->rates) items.push_back(std::to_string(r) + " Hz");
         int sel = 0;
@@ -733,7 +730,7 @@ static void pageKbSettings() {
         ImGui::Dummy(ImVec2(0, 8 * s));
     }
     beginCard("##kinfo", ImVec2(avail, 0));
-    cardTitle(I_INFO, "About this keyboard");
+    cardTitle("About this keyboard");
     const KeyboardStatus* st = kbdStatus();
     textColored(fBody, MUTED, "Connection: %s", st && st->connected ? st->via.c_str() : "not connected");
     if (km->hasBattery) {
@@ -758,34 +755,16 @@ static const WheelStatus* wheelStatus() {
 
 static void wheelBanner() {
     const WheelStatus* st = wheelStatus();
-    float w = ImGui::GetContentRegionAvail().x;
-    auto banner = [&](uint32_t col, const std::string& text, const char* button, int cmd) {
-        ImVec2 p = ImGui::GetCursorScreenPos();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + w - (button ? 260 * s : 30 * s));
-        ImVec2 ts = ImGui::CalcTextSize(text.c_str(), nullptr, false, w - (button ? 260 * s : 30 * s));
-        float h = std::max(44 * s, ts.y + 22 * s);
-        DL()->AddRectFilled(p, p + ImVec2(w, h), C(col, 26), 10 * s);
-        ImGui::SetCursorScreenPos(p + ImVec2(14 * s, (h - ts.y) / 2));
-        ImGui::PushStyleColor(ImGuiCol_Text, V(col == MUTED ? TEXT : col));
-        ImGui::TextWrapped("%s", text.c_str());
-        ImGui::PopStyleColor();
-        ImGui::PopTextWrapPos();
-        if (button) {
-            ImGui::SetCursorScreenPos(p + ImVec2(w - 240 * s, (h - 34 * s) / 2));
-            if (accentButton(button, ImVec2(226 * s, 34 * s))) wheels::post(cmd);
-        }
-        ImGui::SetCursorScreenPos(p + ImVec2(0, h + 8 * s));
-        ImGui::Dummy(ImVec2(0, 0));
-    };
     if (!st || !st->connected) {
-        banner(MUTED, I_INFO "   Wheel not connected. Changes are saved and applied when it connects.", nullptr, 0);
+        noticeStrip("Wheel not connected. Changes are saved and apply when it connects.", DIM);
         return;
     }
-    if (st->compat)
-        banner(AMBER, "This wheel started in compatibility mode (it acts like an old Driving Force). Switch it to its full " + st->compatName +
-                          " mode to get the full rotation range, centering and LEDs. It reconnects by itself.",
-               I_REFRESH "  Switch to full mode", 2);
-    if (!st->note.empty()) banner(MUTED, std::string(I_INFO "   ") + st->note, nullptr, 0);
+    if (st->compat) {
+        std::string t = "This wheel started in compatibility mode, so it acts like an old Driving Force. Switch it to " + st->compatName +
+                        " mode for full rotation, centering and LEDs. It reconnects by itself.";
+        if (noticeStrip(t.c_str(), AMBER, I_REFRESH "  Switch to full mode")) wheels::post(2);
+    }
+    if (!st->note.empty()) noticeStrip(st->note.c_str(), DIM);
 }
 
 static float steerDeg(const WheelLive& l, int range) {
@@ -806,7 +785,7 @@ static void pageWheel() {
     float leftW = std::min(340 * s, avail * 0.40f);
     float h = std::max(420 * s, ImGui::GetContentRegionAvail().y - 4 * s);
     beginCard("##wpic", ImVec2(leftW, h));
-    cardTitle(I_CAR, wm->key.c_str());
+    cardTitle(wm->key.c_str());
     ImVec2 o = ImGui::GetCursorScreenPos();
     float R = std::min(leftW - 60 * s, h - 160 * s) / 2;
     int leds = wm->leds ? (ws.leds == 2 ? 5 : ws.leds == 1 ? (int)std::lround(std::fabs(steerDeg(lv, 900)) / 450.f * 5) : 0) : -1;
@@ -818,7 +797,7 @@ static void pageWheel() {
     ImGui::BeginChild("##wset", ImVec2(0, h), 0, ImGuiWindowFlags_NoBackground);
     float rw = ImGui::GetContentRegionAvail().x;
     beginCard("##range", ImVec2(rw, 0));
-    cardTitle(I_CAR, "Rotation range", "How far the wheel turns from lock to lock. Most racing games like 900°, karts and arcade games less.");
+    cardTitle("Rotation range", "Lock to lock. Most racing games suit 900°, arcade games less.");
     if (!wm->range) {
         muted("Plume can't change this wheel's range.");
     } else {
@@ -833,7 +812,7 @@ static void pageWheel() {
         if (segmented("##rpre", items, &sel)) ws.range = presets[sel], g_dirty = true;
         ImGui::Dummy(ImVec2(0, 4 * s));
         ImGui::SetNextItemWidth(rw - 40 * s);
-        if (ImGui::SliderInt("##rng", &ws.range, wm->minRange, wm->maxRange, "%d\xC2\xB0")) {
+        if (slider("##rng", &ws.range, wm->minRange, wm->maxRange, "%d\xC2\xB0")) {
             ws.range = std::clamp((ws.range + 5) / 10 * 10, wm->minRange, wm->maxRange);
             g_dirty = true;
         }
@@ -842,35 +821,34 @@ static void pageWheel() {
     ImGui::Dummy(ImVec2(0, 8 * s));
     if (wm->autocenter) {
         beginCard("##center", ImVec2(rw, 0));
-        cardTitle(nullptr, "Centering spring", "Pulls the wheel back to the middle when no game controls it.");
+        cardTitle("Centering spring", "Pulls the wheel back to the middle when no game controls it.");
         bool keep = ws.autocenter < 0;
         if (checkbox("Leave as it is", &keep)) ws.autocenter = keep ? -1 : 30, g_dirty = true;
         if (!keep) {
             ImGui::SetNextItemWidth(rw - 40 * s);
-            if (ImGui::SliderInt("##ac", &ws.autocenter, 0, 100, ws.autocenter == 0 ? "Off" : "%d %%")) g_dirty = true;
+            if (slider("##ac", &ws.autocenter, 0, 100, ws.autocenter == 0 ? "Off" : "%d %%", 0, "%d %%")) g_dirty = true;
         }
         endCard();
         ImGui::Dummy(ImVec2(0, 8 * s));
     }
     if (wm->gain) {
         beginCard("##gain", ImVec2(rw, 0));
-        cardTitle(nullptr, "Force strength", "How strong all force feedback effects are.");
+        cardTitle("Force strength", "How strong all force feedback effects are.");
         ImGui::SetNextItemWidth(rw - 40 * s);
-        if (ImGui::SliderInt("##gn", &ws.gain, 0, 100, "%d %%")) g_dirty = true;
+        if (slider("##gn", &ws.gain, 0, 100, "%d %%")) g_dirty = true;
         endCard();
         ImGui::Dummy(ImVec2(0, 8 * s));
     }
     if (wm->leds) {
         beginCard("##leds", ImVec2(rw, 0));
-        cardTitle(nullptr, "Rev lights", "The LEDs on top of the wheel (games that support them take them over).");
+        cardTitle("Rev lights", "The LEDs on top of the wheel. Games that support them take over.");
         std::vector<std::string> items = {"Off", "Follow steering", "All on"};
         int sel = std::clamp(ws.leds, 0, 2);
         if (segmented("##ledseg", items, &sel)) ws.leds = sel, g_dirty = true;
         endCard();
         ImGui::Dummy(ImVec2(0, 8 * s));
     }
-    muted("Force feedback in games comes from the game itself, through Logitech's wheel driver; Plume sets the wheel up, "
-          "it doesn't replace that driver.");
+    muted("In-game force feedback still comes through Logitech's wheel driver. Plume sets the wheel up around it.");
     ImGui::EndChild();
 }
 
@@ -887,12 +865,12 @@ static void pageWheelButtons() {
         muted("Connect the wheel once so Plume can see its buttons.");
         return;
     }
-    muted("Press a button on the wheel to find it in the list. Games still see the button; Plume adds what you choose on top.");
+    muted("Press a button on the wheel to find it. Games still see it, and Plume adds your action on top.");
     ImGui::Dummy(ImVec2(0, 6 * s));
     float avail = ImGui::GetContentRegionAvail().x;
     // live grid
     beginCard("##grid", ImVec2(avail, 0));
-    cardTitle(I_TEST, "Buttons");
+    cardTitle("Buttons");
     float cell = 46 * s;
     int cols = std::max(1, (int)((avail - 40 * s) / (cell + 6 * s)));
     for (int i = 0; i < n; ++i) {
@@ -905,13 +883,15 @@ static void pageWheelButtons() {
         bool down = (lv.buttons >> i) & 1;
         bool bound = ws.get(id).act != Act::Default;
         if (down) g_selWheelBtn = id;
-        DL()->AddRectFilled(q, q + ImVec2(cell, cell * 0.8f), C(down ? ACCENT : g_selWheelBtn == id ? BTN_HI : FRAME), 8 * s);
-        if (bound) DL()->AddCircleFilled(q + ImVec2(cell - 7 * s, 7 * s), 3 * s, C(ACCENT2), 10);
+        bool selB = g_selWheelBtn == id;
+        DL()->AddRectFilled(q, q + ImVec2(cell, cell * 0.8f), C(down ? ACCENT : selB ? BTN_HI : FRAME), 8 * s);
+        if (!down) DL()->AddRect(q, q + ImVec2(cell, cell * 0.8f), selB ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
+        if (bound) DL()->AddCircleFilled(q + ImVec2(cell - 7 * s, 7 * s), 2.f * s, C(down ? ON_ACCENT : TEXT_SOFT), 10);
         char t[8];
         snprintf(t, sizeof t, "%d", i + 1);
         ImGui::PushFont(fSemi);
         ImVec2 ts = ImGui::CalcTextSize(t);
-        DL()->AddText(q + ImVec2(cell, cell * 0.8f) / 2 - ts / 2, C(down ? ON_ACCENT : TEXT), t);
+        DL()->AddText(ImFloor(q + ImVec2(cell, cell * 0.8f) / 2 - ts / 2), C(down ? ON_ACCENT : selB ? TEXT : TEXT_SOFT), t);
         ImGui::PopFont();
         ImGui::PopID();
     }
@@ -919,7 +899,7 @@ static void pageWheelButtons() {
     ImGui::Dummy(ImVec2(0, 8 * s));
     if (g_selWheelBtn < WHEEL_BTN_BASE || g_selWheelBtn >= WHEEL_BTN_BASE + n) g_selWheelBtn = WHEEL_BTN_BASE;
     beginCard("##bind", ImVec2(avail, 0));
-    cardTitle(I_EDIT, keyName(g_selWheelBtn).c_str());
+    cardTitle(keyName(g_selWheelBtn).c_str());
     ImGui::PushID(g_selWheelBtn);
     simpleBindingEditor(p, ws.bind, g_selWheelBtn, "Normal (only the game sees it)");
     ImGui::PopID();
@@ -936,13 +916,12 @@ static void pageWheelTest() {
     WheelLive lv = wheels::live(g_editWheel);
     float avail = ImGui::GetContentRegionAvail().x;
     if (!lv.ok) {
-        muted("Waiting for the wheel. If it's connected, Windows may not list it as a game controller yet; try unplugging it "
-              "and plugging it back in.");
+        muted("Waiting for the wheel. If it's plugged in, unplug it and plug it back in so Windows lists it as a controller.");
         return;
     }
     float h = 300 * s;
     beginCard("##tw", ImVec2(avail * 0.5f - 7 * s, h));
-    cardTitle(I_CAR, "Steering");
+    cardTitle("Steering");
     ImVec2 o = ImGui::GetCursorScreenPos();
     float R = std::min(avail * 0.5f - 80 * s, h - 110 * s) / 2;
     float deg = steerDeg(lv, ws.range);
@@ -952,7 +931,7 @@ static void pageWheelTest() {
     endCard();
     ImGui::SameLine(0, 14 * s);
     beginCard("##tp", ImVec2(0, h));
-    cardTitle(nullptr, "Pedals");
+    cardTitle("Pedals");
     // pedals are the other axes (which one is which depends on the wheel); show up to three
     float lvls[3];
     int cnt = 0;
@@ -965,7 +944,7 @@ static void pageWheelTest() {
     endCard();
     ImGui::Dummy(ImVec2(0, 8 * s));
     beginCard("##axes", ImVec2(avail, 0));
-    cardTitle(nullptr, "All axes");
+    cardTitle("All axes");
     const char* an[6] = {"X (steering)", "Y", "Z", "R", "U", "V"};
     for (int a = 0; a < std::max(1, std::min(lv.nAxes, 6)); ++a) {
         float t = lv.axes[a] / 65535.f;
@@ -973,8 +952,8 @@ static void pageWheelTest() {
         ImGui::SameLine(120 * s);
         ImVec2 q = ImGui::GetCursorScreenPos();
         float bw = ImGui::GetContentRegionAvail().x - 70 * s;
-        DL()->AddRectFilled(q + ImVec2(0, 5 * s), q + ImVec2(bw, 13 * s), C(FRAME), 4 * s);
-        DL()->AddRectFilled(q + ImVec2(0, 5 * s), q + ImVec2(bw * t, 13 * s), C(ACCENT), 4 * s);
+        DL()->AddRectFilled(q + ImVec2(0, 7 * s), q + ImVec2(bw, 11 * s), C(T.tint, T.fieldAlpha), 2 * s);
+        if (t > 0.f) DL()->AddRectFilled(q + ImVec2(0, 7 * s), q + ImVec2(std::max(4 * s, bw * t), 11 * s), C(ACCENT), 2 * s);
         ImGui::Dummy(ImVec2(bw, 18 * s));
         ImGui::SameLine();
         ImGui::TextDisabled("%d%%", (int)std::lround(t * 100));
@@ -983,6 +962,6 @@ static void pageWheelTest() {
     int pressed = 0;
     for (int i = 0; i < 32; ++i)
         if ((lv.buttons >> i) & 1) pressed = i + 1;
-    if (pressed) textColored(fBody, ACCENT_TEXT, "Button %d is pressed", pressed);
+    if (pressed) textColored(fBody, TEXT, "Button %d is pressed", pressed);
     endCard();
 }

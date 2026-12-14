@@ -15,7 +15,7 @@ int main() {
     CHECK(kStagger * kStaggerMax <= kStandard, "stagger total %.3f", kStagger * kStaggerMax);
 
     // easing: fixed ends, monotonic, no overshoot; Out/Decel front-loaded, In back-loaded
-    for (Ease e : {Ease::Linear, Ease::Out, Ease::In, Ease::Decel}) {
+    for (Ease e : {Ease::Linear, Ease::Out, Ease::In, Ease::Decel, Ease::Weighted}) {
         CHECK(ease(e, 0) == 0 && ease(e, 1) == 1, "ease %d ends", (int)e);
         CHECK(ease(e, -1) == 0 && ease(e, 2) == 1, "ease %d clamps", (int)e);
         float prev = 0;
@@ -28,6 +28,10 @@ int main() {
     CHECK(ease(Ease::Out, 0.5f) > 0.8f, "out front-loaded");
     CHECK(ease(Ease::Decel, 0.5f) > ease(Ease::Out, 0.5f), "decel slows harder");
     CHECK(ease(Ease::In, 0.5f) < 0.2f, "in back-loaded");
+    // weighted = cubic-bezier(0.2, 0, 0, 1): matches the CSS curve, starts with weight and settles without a bump
+    CHECK(near(bezier(0.2f, 0.f, 0.f, 1.f, 0.5f), 0.8778f, 1e-3f), "weighted mid %.4f", ease(Ease::Weighted, 0.5f));
+    CHECK(ease(Ease::Weighted, 0.1f) > ease(Ease::Linear, 0.1f) && ease(Ease::Weighted, 0.9f) > 0.995f, "weighted shape");
+    CHECK(near(bezier(0.f, 0.f, 1.f, 1.f, 0.37f), 0.37f, 1e-3f), "bezier identity");
 
     Tweens tw;
     bool run = false;

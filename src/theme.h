@@ -1,4 +1,4 @@
-// Plume's colour themes: Dark (frosted midnight glass) and OLED (true black), plus a custom accent colour.
+// Plume's colour themes: Dark (neutral charcoal glass) and OLED (true black with dark glass), plus one accent colour.
 // Every window (main window, tray flyout, OSD popup) reads its colours from one Palette, so switching
 // the theme only swaps these values; nothing is rebuilt. Colours are 0xRRGGBB.
 #pragma once
@@ -10,15 +10,16 @@ namespace theme {
 // The numbers are kept from older versions (0 and 1 were System and Light, removed in 1.9); config.json stores
 // the names, and "system" / "light" from an older config load as Dark.
 enum Mode : int { Dark = 2, Oled = 3 };
-constexpr uint32_t kDefaultAccent = 0x7389A9;  // steel / periwinkle blue (Frosted theme, 1.9)
+constexpr uint32_t kDefaultAccent = 0x7389A9;  // steel blue
 constexpr uint32_t kLegacyAccent = 0x7C5CFF;   // Plume violet, the default up to 1.8.x (still offered as a preset)
 constexpr int kDefaultMode = Dark;
 
 struct Palette {
     int mode = Dark;     // Dark or Oled
 
-    // surfaces
-    uint32_t bg, sidebar, card, cardHi, popup, well;  // well = recessed area (code boxes, picture stages)
+    // Layers, back to front: canvas (bg, shaded from bgTop at the top of the window), recessed wells and elevated
+    // cards, then frosted glass (navigation, popups, dialogs, floating bars).
+    uint32_t bg, bgTop, sidebar, card, cardHi, popup, well;  // well = recessed area (code boxes, picture stages)
     uint32_t border, divider, frame, frameHover, frameActive;
     uint32_t button, buttonHover, buttonActive, buttonDim;
     uint32_t scroll, scrollHover, scrollActive;
@@ -26,35 +27,29 @@ struct Palette {
     uint32_t hoverOverlay;  // drawn with a low alpha over a surface on hover (white)
     int hoverAlpha;
     float dimAlpha;      // modal backdrop
-    int shadowAlpha;     // soft ambient shadow under glass surfaces (0 = none, e.g. OLED where it can't show)
+    int shadowAlpha;     // soft diffused shadow under raised glass (0 = none, e.g. OLED where it can't show)
 
-    // Cinematic Glass: translucent surfaces over an ambient backdrop. Dear ImGui has no backdrop blur, so glass is
-    // drawn as a semi-opaque fill (the "fallback" look) over soft accent glows, with a hairline border and a
-    // specular highlight along the top edge. Alphas are 0..255.
-    int glassAlpha;          // card / panel fill opacity (card colour drawn at this alpha over the backdrop)
-    int sidebarAlpha;        // sidebar panel opacity
+    // Glass. Dear ImGui has no backdrop blur, so glass is a translucent fill over the canvas with a 1px white hairline,
+    // a white specular line along the inside of the top edge and a faint sheen fading out by mid-height. Alphas 0..255.
+    int glassAlpha;          // card / panel fill opacity
+    int sidebarAlpha;        // navigation panel opacity
     int popupAlpha;          // menus, combos, tooltips, dialogs (kept high so text over busy content stays readable)
     uint32_t hairline;       // 1px glass border colour
-    int hairlineAlpha;
+    int hairlineAlpha;       // on cards and panels (0.08..0.11)
+    int popupHairlineAlpha;  // on floating glass: popups, dialogs, tooltips (0.12..0.14)
     uint32_t specular;       // inner highlight along the top edge of glass
     int specularAlpha;
-    int sheenAlpha;          // vertical glass sheen: how much lighter the top of a glass surface is (fades out by mid-height)
-    int rimAlpha;            // soft accent rim glow around glass surfaces (OLED: the glass edge catches the accent light)
+    int sheenAlpha;          // vertical sheen: how much lighter the top of a glass surface is
 
-    // Frosted chrome (1.9): a warm ambient glow behind the content (Dark only), the window header strip, the
-    // sidebar edge and translucent pill controls. Alphas are 0..255; colours are drawn at that alpha over the
-    // surface underneath, so controls pick up the glass and the glow behind them.
     uint32_t header;         // window header strip (seamless with the chrome)
-    uint32_t warm, warmMid;  // ambient glow: centre colour, and the colour it fades through on its way out
-    int warmAlpha, warmMidAlpha;  // 0 = no ambient glow (OLED)
-    int sideEdgeAlpha;       // hairline between the sidebar and the content (white / black at this alpha)
+    int sideEdgeAlpha;       // hairline between the sidebar and the content (white at this alpha)
     uint32_t tint;           // colour of translucent fills (white)
-    int navAlpha;            // active navigation capsule
+    int navAlpha;            // selected navigation row
     int fieldAlpha, fieldHoverAlpha, fieldActiveAlpha;  // recessed inputs, selects, segmented tracks
-    int ctlAlpha, ctlHoverAlpha, ctlActiveAlpha;        // secondary (utility) pill buttons
+    int ctlAlpha, ctlHoverAlpha, ctlActiveAlpha;        // secondary (glass) buttons
     int ctlEdgeAlpha;        // their 1px border
     uint32_t ctlText;        // their text
-    int pillFillAlpha, pillEdgeAlpha;  // semantic status pills: fill and border, tinted with the status colour
+    int statusEdgeAlpha;     // hairline tinted with a status colour (danger zone, destructive buttons)
 
     // text
     uint32_t text, textSoft, textNav, muted, dim, iconLine;

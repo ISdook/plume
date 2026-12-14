@@ -74,47 +74,49 @@ Palette build(int mode, uint32_t accent) {
     p.mode = mode;
 
     if (mode == Oled) {
-        // Pure black (Frosted OLED): canvas, sidebar and card interiors are all #000000 so OLED pixels stay off.
-        // Hierarchy comes from crisp 1px white hairlines (11%) and faint white pill fills (7%), never from grey slabs.
-        p.bg = 0x000000; p.sidebar = 0x000000; p.card = 0x000000; p.cardHi = 0x0B0C0F; p.popup = 0x000000; p.well = 0x000000;
-        p.border = 0x1C1C1C; p.divider = 0x161616; p.frame = 0x121212; p.frameHover = 0x1A1A1A; p.frameActive = 0x222222;
-        p.button = 0x121212; p.buttonHover = 0x1C1C1C; p.buttonActive = 0x262626; p.buttonDim = 0x0A0A0A;
-        p.scroll = 0x262626; p.scrollHover = 0x333333; p.scrollActive = 0x404040;
-        p.toggleOff = 0x2A2A2E; p.toggleOffHover = 0x34343A; p.badge = 0x141414; p.badgeLine = 0x262626;
-        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 12; p.dimAlpha = 0.72f; p.shadowAlpha = 0;
-        p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
-        p.hairline = 0xFFFFFF; p.hairlineAlpha = 28; p.specular = 0xFFFFFF; p.specularAlpha = 0;
-        p.sheenAlpha = 0; p.rimAlpha = 0;
-        p.header = 0x000000; p.warm = 0x000000; p.warmMid = 0x000000; p.warmAlpha = 0; p.warmMidAlpha = 0;
-        p.sideEdgeAlpha = 28; p.tint = 0xFFFFFF; p.navAlpha = 18;
-        p.fieldAlpha = 18; p.fieldHoverAlpha = 24; p.fieldActiveAlpha = 30;
-        p.ctlAlpha = 18; p.ctlHoverAlpha = 28; p.ctlActiveAlpha = 38; p.ctlEdgeAlpha = 31; p.ctlText = 0xECEFF4;
-        p.pillFillAlpha = 31; p.pillEdgeAlpha = 71;
-        p.text = 0xF3F5F8; p.textSoft = 0xC9CED8; p.textNav = 0xBFC5D0; p.muted = 0x9BA3B4; p.dim = 0x6E7687; p.iconLine = 0xAEB4C0;
-        p.green = 0x52C99A; p.amber = 0xEAB354; p.red = 0xF07178; p.cyan = 0x67D4EA;
-        p.dangerBg = 0x1E0E0F; p.dangerHover = 0x2E1416; p.dangerText = 0xF07178;
-        p.artBody = 0xD6D9E4; p.artBodyOff = 0x6E7280; p.artDark = 0x202226; p.artPad = 0x141518;
+        // True OLED: the canvas and the navigation are #000000 so those pixels stay off. Cards and floating glass are
+        // near-black dark glass, separated by luminous white hairlines and a white specular line along the top edge.
+        // Nothing glows, and no shadows (they can't show on black).
+        p.bg = 0x000000; p.bgTop = 0x000000; p.sidebar = 0x000000; p.card = 0x060709; p.cardHi = 0x0D0E11; p.popup = 0x08090B;
+        p.well = 0x000000;
+        p.border = 0x1E1F22; p.divider = 0x151618; p.frame = 0x111214; p.frameHover = 0x18191C; p.frameActive = 0x202124;
+        p.button = 0x111214; p.buttonHover = 0x1A1B1E; p.buttonActive = 0x232427; p.buttonDim = 0x0A0A0B;
+        p.scroll = 0x2A2B2E; p.scrollHover = 0x38393D; p.scrollActive = 0x46474B;
+        p.toggleOff = 0x2A2B30; p.toggleOffHover = 0x34353B; p.badge = 0x141416; p.badgeLine = 0x29292C;
+        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 12; p.dimAlpha = 0.74f; p.shadowAlpha = 0;
+        p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 252;
+        p.hairline = 0xFFFFFF; p.hairlineAlpha = 28; p.popupHairlineAlpha = 36;
+        p.specular = 0xFFFFFF; p.specularAlpha = 26; p.sheenAlpha = 0;
+        p.header = 0x000000; p.sideEdgeAlpha = 26; p.tint = 0xFFFFFF; p.navAlpha = 16;
+        p.fieldAlpha = 14; p.fieldHoverAlpha = 20; p.fieldActiveAlpha = 26;
+        p.ctlAlpha = 14; p.ctlHoverAlpha = 22; p.ctlActiveAlpha = 30; p.ctlEdgeAlpha = 30; p.ctlText = 0xECEEF2;
+        p.statusEdgeAlpha = 70;
+        p.text = 0xF2F3F6; p.textSoft = 0xC6CAD2; p.textNav = 0xB8BDC6; p.muted = 0x949BA8; p.dim = 0x6A707C; p.iconLine = 0xAAAFB9;
+        p.green = 0x4FC48C; p.amber = 0xE7B052; p.red = 0xF0716F; p.cyan = 0x67D4EA;
+        p.dangerBg = 0x1B0D0D; p.dangerHover = 0x2A1314; p.dangerText = 0xF0716F;
+        p.artBody = 0xD4D7DE; p.artBodyOff = 0x6C707A; p.artDark = 0x1E1F23; p.artPad = 0x121316;
     } else {
-        // Frosted Dark: deep midnight-navy canvas, a darker sidebar, translucent frosted cards (72%) that pick up a
-        // soft warm amber glow behind the right side of the content, and 8% white hairlines.
-        p.bg = 0x0A0C12; p.sidebar = 0x080A0F; p.card = 0x11141D; p.cardHi = 0x181C28; p.popup = 0x11141D; p.well = 0x080A0F;
-        p.border = 0x22252D; p.divider = 0x191B21; p.frame = 0x131620; p.frameHover = 0x181B26; p.frameActive = 0x1E222E;
-        p.button = 0x1A1D26; p.buttonHover = 0x22252F; p.buttonActive = 0x2A2D37; p.buttonDim = 0x14171F;
-        p.scroll = 0x2A2D36; p.scrollHover = 0x363943; p.scrollActive = 0x43464F;
-        p.toggleOff = 0x2A2E3A; p.toggleOffHover = 0x333845; p.badge = 0x1F222B; p.badgeLine = 0x2C2F38;
-        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 10; p.dimAlpha = 0.62f; p.shadowAlpha = 56;
-        p.glassAlpha = 184; p.sidebarAlpha = 255; p.popupAlpha = 246;
-        p.hairline = 0xFFFFFF; p.hairlineAlpha = 20; p.specular = 0xFFFFFF; p.specularAlpha = 18;
-        p.sheenAlpha = 5; p.rimAlpha = 0;
-        p.header = 0x11141D; p.warm = 0xA55C26; p.warmMid = 0x5F3A23; p.warmAlpha = 56; p.warmMidAlpha = 26;
-        p.sideEdgeAlpha = 15; p.tint = 0xFFFFFF; p.navAlpha = 20;
-        p.fieldAlpha = 10; p.fieldHoverAlpha = 16; p.fieldActiveAlpha = 22;
-        p.ctlAlpha = 15; p.ctlHoverAlpha = 24; p.ctlActiveAlpha = 34; p.ctlEdgeAlpha = 31; p.ctlText = 0xECEFF4;
-        p.pillFillAlpha = 31; p.pillEdgeAlpha = 71;
-        p.text = 0xF3F5F8; p.textSoft = 0xC9CED8; p.textNav = 0xBFC5D0; p.muted = 0x9BA3B4; p.dim = 0x6E7687; p.iconLine = 0xAEB4C0;
-        p.green = 0x52C99A; p.amber = 0xEAB354; p.red = 0xF07178; p.cyan = 0x67D4EA;
-        p.dangerBg = 0x2A171B; p.dangerHover = 0x3A1D22; p.dangerText = 0xF07178;
-        p.artBody = 0xD6D9E4; p.artBodyOff = 0x8A8FA0; p.artDark = 0x2A2E3A; p.artPad = 0x1C1F2A;
+        // Dark: a neutral charcoal canvas (#0E1015 at the top of the window shading down to #090A0D), a recessed
+        // navigation panel, elevated glass cards (~80%) with 8.6% white hairlines and a 10% specular top edge, and
+        // soft diffused shadows. No colour in the chrome: the accent is kept for active and primary things.
+        p.bg = 0x0A0B0E; p.bgTop = 0x0E1015; p.sidebar = 0x0B0C10; p.card = 0x15171C; p.cardHi = 0x1B1D23; p.popup = 0x17191E;
+        p.well = 0x08090B;
+        p.border = 0x25272D; p.divider = 0x1C1E23; p.frame = 0x14161A; p.frameHover = 0x191B20; p.frameActive = 0x1F2127;
+        p.button = 0x1B1D22; p.buttonHover = 0x22242A; p.buttonActive = 0x2A2C32; p.buttonDim = 0x15171B;
+        p.scroll = 0x2C2E34; p.scrollHover = 0x383A41; p.scrollActive = 0x45474E;
+        p.toggleOff = 0x2B2D33; p.toggleOffHover = 0x34363D; p.badge = 0x1E2025; p.badgeLine = 0x2D2F35;
+        p.hoverOverlay = 0xFFFFFF; p.hoverAlpha = 10; p.dimAlpha = 0.60f; p.shadowAlpha = 46;
+        p.glassAlpha = 204; p.sidebarAlpha = 255; p.popupAlpha = 248;
+        p.hairline = 0xFFFFFF; p.hairlineAlpha = 22; p.popupHairlineAlpha = 32;
+        p.specular = 0xFFFFFF; p.specularAlpha = 26; p.sheenAlpha = 4;
+        p.header = 0x0E1015; p.sideEdgeAlpha = 18; p.tint = 0xFFFFFF; p.navAlpha = 14;
+        p.fieldAlpha = 9; p.fieldHoverAlpha = 14; p.fieldActiveAlpha = 19;
+        p.ctlAlpha = 12; p.ctlHoverAlpha = 19; p.ctlActiveAlpha = 27; p.ctlEdgeAlpha = 28; p.ctlText = 0xECEEF2;
+        p.statusEdgeAlpha = 70;
+        p.text = 0xF0F2F5; p.textSoft = 0xC6CAD2; p.textNav = 0xB8BDC6; p.muted = 0x969DAA; p.dim = 0x6A707C; p.iconLine = 0xAAAFB9;
+        p.green = 0x4FC48C; p.amber = 0xE7B052; p.red = 0xF0716F; p.cyan = 0x67D4EA;
+        p.dangerBg = 0x2A1617; p.dangerHover = 0x381C1E; p.dangerText = 0xF0716F;
+        p.artBody = 0xD4D7DE; p.artBodyOff = 0x868B96; p.artDark = 0x2A2C32; p.artPad = 0x1C1E23;
     }
 
     // accent tokens
@@ -149,16 +151,16 @@ Palette blend(const Palette& a, const Palette& b, float t) {
     auto ci = [&](int x, int y) { return (int)std::lround(x + (y - x) * t); };
 #define PL_COL(f) p.f = mix(a.f, b.f, t);
 #define PL_INT(f) p.f = ci(a.f, b.f);
-    PL_COL(bg) PL_COL(sidebar) PL_COL(card) PL_COL(cardHi) PL_COL(popup) PL_COL(well)
+    PL_COL(bg) PL_COL(bgTop) PL_COL(sidebar) PL_COL(card) PL_COL(cardHi) PL_COL(popup) PL_COL(well)
     PL_COL(border) PL_COL(divider) PL_COL(frame) PL_COL(frameHover) PL_COL(frameActive)
     PL_COL(button) PL_COL(buttonHover) PL_COL(buttonActive) PL_COL(buttonDim)
     PL_COL(scroll) PL_COL(scrollHover) PL_COL(scrollActive)
     PL_COL(toggleOff) PL_COL(toggleOffHover) PL_COL(badge) PL_COL(badgeLine) PL_COL(hoverOverlay)
     PL_INT(hoverAlpha) PL_INT(shadowAlpha) PL_INT(glassAlpha) PL_INT(sidebarAlpha) PL_INT(popupAlpha)
-    PL_COL(hairline) PL_INT(hairlineAlpha) PL_COL(specular) PL_INT(specularAlpha) PL_INT(sheenAlpha) PL_INT(rimAlpha)
-    PL_COL(header) PL_COL(warm) PL_COL(warmMid) PL_INT(warmAlpha) PL_INT(warmMidAlpha) PL_INT(sideEdgeAlpha) PL_COL(tint)
+    PL_COL(hairline) PL_INT(hairlineAlpha) PL_INT(popupHairlineAlpha) PL_COL(specular) PL_INT(specularAlpha) PL_INT(sheenAlpha)
+    PL_COL(header) PL_INT(sideEdgeAlpha) PL_COL(tint)
     PL_INT(navAlpha) PL_INT(fieldAlpha) PL_INT(fieldHoverAlpha) PL_INT(fieldActiveAlpha)
-    PL_INT(ctlAlpha) PL_INT(ctlHoverAlpha) PL_INT(ctlActiveAlpha) PL_INT(ctlEdgeAlpha) PL_COL(ctlText) PL_INT(pillFillAlpha) PL_INT(pillEdgeAlpha)
+    PL_INT(ctlAlpha) PL_INT(ctlHoverAlpha) PL_INT(ctlActiveAlpha) PL_INT(ctlEdgeAlpha) PL_COL(ctlText) PL_INT(statusEdgeAlpha)
     PL_COL(text) PL_COL(textSoft) PL_COL(textNav) PL_COL(muted) PL_COL(dim) PL_COL(iconLine)
     PL_COL(green) PL_COL(amber) PL_COL(red) PL_COL(cyan) PL_COL(dangerBg) PL_COL(dangerHover) PL_COL(dangerText)
     PL_COL(artBody) PL_COL(artBodyOff) PL_COL(artDark) PL_COL(artPad)

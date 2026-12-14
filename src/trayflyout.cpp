@@ -4,9 +4,9 @@
 #include "app.h"
 #include "updater.h"
 #include "theme.h"
+#include "icons.h"
 #include <d2d1.h>
 #include <dwrite.h>
-#include <wincodec.h>
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -19,7 +19,7 @@ using namespace app;
 namespace {
 
 // palette: the main window's theme (theme.h), loaded every time the flyout is laid out
-uint32_t BG, PANEL, HOVER, PRESS, LINE, EDGE, TEXT, TEXT_SOFT, MUTED, DIM, CHIP, GREEN, AMBER, RED, CYAN, TOGGLE_OFF;
+uint32_t BG, PANEL, HOVER, PRESS, LINE, EDGE, TEXT, TEXT_SOFT, MUTED, DIM, CHIP, GREEN, AMBER, RED, TOGGLE_OFF;
 uint32_t ACCENT,   // accent fill
     ACCENT_HI,     // accent fill, hovered
     ACCENT_DOWN,   // accent fill, pressed
@@ -32,14 +32,14 @@ void loadPalette() {
     // OLED: the flyout floats over the desktop, so it is smoked glass rather than a black slab
     BG = t.mode == theme::Oled ? t.popup : t.bg, PANEL = t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
     LINE = t.divider, EDGE = t.border, TEXT = t.text, TEXT_SOFT = t.textSoft, MUTED = t.muted, DIM = t.dim, CHIP = t.frame;
-    GREEN = t.green, AMBER = t.amber, RED = t.red, CYAN = t.cyan, TOGGLE_OFF = t.toggleOff;
+    GREEN = t.green, AMBER = t.amber, RED = t.red, TOGGLE_OFF = t.toggleOff;
     ACCENT = t.accent, ACCENT_HI = t.accentHover, ACCENT_DOWN = t.accentActive, ACCENT_TX = t.accentText, ON_ACCENT = t.onAccent;
     EXIT_HOT = t.dangerBg, EXIT_DOWN = t.dangerHover;
 }
-// Segoe Fluent Icons / Segoe MDL2 Assets
-const wchar_t IC_DESKTOP = 0xE7F4, IC_GAME = 0xE7FC, IC_CHECK = 0xE73E, IC_MORE = 0xE712, IC_AUTO = 0xE8AB,
-              IC_BATTERY = 0xE83F, IC_DOWNLOAD = 0xE896, IC_SYNC = 0xE895, IC_OPEN = 0xE8A7, IC_POWER = 0xE7E8,
-              IC_BOLT = 0xE945;
+// the same stroke icons as the main window (icons.h), drawn with Direct2D
+const icons::Id IC_DESKTOP = icons::Monitor, IC_GAME = icons::Gamepad, IC_CHECK = icons::Check, IC_MORE = icons::More,
+                IC_AUTO = icons::Auto, IC_BATTERY = icons::Battery, IC_DOWNLOAD = icons::Download, IC_SYNC = icons::Refresh,
+                IC_OPEN = icons::External, IC_POWER = icons::Power, IC_BOLT = icons::Bolt;
 
 enum Kind { K_NONE, K_HEADER, K_PROFILE, K_MORE, K_STAGE, K_AUTO, K_BATT, K_UPDATE, K_CHECK, K_OPEN, K_EXIT };
 struct Item {
@@ -71,13 +71,12 @@ const float W = 304, MARGIN = 20;  // panel width and shadow margin (DIPs)
 HWND g_wnd = nullptr;
 ID2D1Factory* g_d2d = nullptr;
 IDWriteFactory* g_dw = nullptr;
-IWICImagingFactory* g_wic = nullptr;
 ID2D1DCRenderTarget* g_rt = nullptr;
 ID2D1SolidColorBrush* g_br = nullptr;
-ID2D1Bitmap* g_logo = nullptr;
+ID2D1StrokeStyle* g_round = nullptr;  // round caps and joins for icon strokes
 std::map<int, IDWriteTextFormat*> g_fmt;  // size*10 + weight flag
 IDWriteInlineObject* g_ellipsis = nullptr;
-std::wstring g_textFont = L"Segoe UI", g_iconFont;
+std::wstring g_textFont = L"Segoe UI";
 HDC g_mem = nullptr;
 HBITMAP g_dib = nullptr, g_oldBmp = nullptr;
 int g_dibW = 0, g_dibH = 0;
@@ -127,30 +126,28 @@ bool initFactories() {
         release(g_d2d);
         return false;
     }
-    CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&g_wic));  // optional (logo)
     if (hasFamily(L"Segoe UI Variable Text")) g_textFont = L"Segoe UI Variable Text";
-    if (hasFamily(L"Segoe Fluent Icons")) g_iconFont = L"Segoe Fluent Icons";
-    else if (hasFamily(L"Segoe MDL2 Assets")) g_iconFont = L"Segoe MDL2 Assets";
+    D2D1_STROKE_STYLE_PROPERTIES sp = D2D1::StrokeStyleProperties(D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND, D2D1_CAP_STYLE_ROUND,
+                                                                  D2D1_LINE_JOIN_ROUND);
+    g_d2d->CreateStrokeStyle(sp, nullptr, 0, &g_round);
     return true;
 }
 
-// weight: 0 regular, 1 semibold, 2 icon font
+// weight: 0 regular, 1 semibold
 IDWriteTextFormat* fmt(float size, int weight) {
     int key = (int)std::lround(size * 10) * 4 + weight;
     auto it = g_fmt.find(key);
     if (it != g_fmt.end()) return it->second;
     IDWriteTextFormat* f = nullptr;
-    const wchar_t* fam = weight == 2 ? g_iconFont.c_str() : g_textFont.c_str();
+    const wchar_t* fam = g_textFont.c_str();
     g_dw->CreateTextFormat(fam, nullptr, weight == 1 ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * s, L"en-us", &f);
     if (f) {
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
-        if (weight != 2) {
-            if (!g_ellipsis) g_dw->CreateEllipsisTrimmingSign(f, &g_ellipsis);
-            DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
-            f->SetTrimming(&tr, g_ellipsis);
-        }
+        if (!g_ellipsis) g_dw->CreateEllipsisTrimmingSign(f, &g_ellipsis);
+        DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};
+        f->SetTrimming(&tr, g_ellipsis);
     }
     g_fmt[key] = f;
     return f;
@@ -161,7 +158,6 @@ void releaseDrawing() {
         if (kv.second) kv.second->Release();
     g_fmt.clear();
     release(g_ellipsis);
-    release(g_logo);
     release(g_br);
     release(g_rt);
     if (g_mem) {
@@ -181,19 +177,6 @@ bool ensureTarget() {
     if (FAILED(g_d2d->CreateDCRenderTarget(&p, &g_rt))) return false;
     g_rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);  // ClearType needs an opaque target
     g_rt->CreateSolidColorBrush(col(WHITE), &g_br);
-    // the app icon for the header
-    if (g_wic) {
-        int px = (int)std::lround(30 * s);
-        HICON ic = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, px, px, LR_DEFAULTCOLOR);
-        IWICBitmap* wb = nullptr;
-        IWICFormatConverter* cv = nullptr;
-        if (ic && SUCCEEDED(g_wic->CreateBitmapFromHICON(ic, &wb)) && SUCCEEDED(g_wic->CreateFormatConverter(&cv)) &&
-            SUCCEEDED(cv->Initialize(wb, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)))
-            g_rt->CreateBitmapFromWicBitmap(cv, nullptr, &g_logo);
-        release(cv);
-        release(wb);
-        if (ic) DestroyIcon(ic);
-    }
     return g_br != nullptr;
 }
 
@@ -280,17 +263,52 @@ float textWidth(const std::wstring& t, float size, int weight) {
     l->Release();
     return m.widthIncludingTrailingWhitespace / s;
 }
-void icon(wchar_t g, float size, float cx, float cy, uint32_t c, float a = 1) {
-    if (g_iconFont.empty()) return;
-    text(std::wstring(1, g), size, 2, rc(cx - 12, cy - 12, 24, 24), c, DWRITE_TEXT_ALIGNMENT_CENTER, a);
+// one icon from icons.h centred on (cx, cy), `size` DIPs square, at the set's single stroke weight
+void icon(icons::Id id, float size, float cx, float cy, uint32_t c, float a = 1) {
+    float k = size / 24.f * s, ox = (cx - size / 2) * s, oy = (cy - size / 2) * s;
+    float w = std::max(1.25f * s, icons::kStroke * k);
+    auto P = [&](float x, float y) { return D2D1::Point2F(ox + x * k, oy + y * k); };
+    g_br->SetColor(col(c, a));
+    for (const icons::Prim& p : icons::shape(id)) {
+        switch (p.t) {
+            case icons::Prim::Line:
+                if (std::fabs(p.a - p.c) < 0.01f && std::fabs(p.b - p.d) < 0.01f)  // a point: a round dot of stroke width
+                    g_rt->FillEllipse(D2D1::Ellipse(P(p.a, p.b), w / 2, w / 2), g_br);
+                else g_rt->DrawLine(P(p.a, p.b), P(p.c, p.d), g_br, w, g_round);
+                break;
+            case icons::Prim::Circle: g_rt->DrawEllipse(D2D1::Ellipse(P(p.a, p.b), p.c * k, p.c * k), g_br, w, g_round); break;
+            case icons::Prim::Dot: g_rt->FillEllipse(D2D1::Ellipse(P(p.a, p.b), p.c * k, p.c * k), g_br); break;
+            case icons::Prim::Rect: {
+                D2D1_POINT_2F a0 = P(p.a, p.b), a1 = P(p.a + p.c, p.b + p.d);
+                g_rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(a0.x, a0.y, a1.x, a1.y), p.e * k, p.e * k), g_br, w, g_round);
+                break;
+            }
+            case icons::Prim::Arc: {
+                const float rad = 3.14159265f / 180.f;
+                ID2D1PathGeometry* g = nullptr;
+                ID2D1GeometrySink* sink = nullptr;
+                if (SUCCEEDED(g_d2d->CreatePathGeometry(&g)) && SUCCEEDED(g->Open(&sink))) {
+                    sink->BeginFigure(P(p.a + p.c * std::cos(p.d * rad), p.b + p.c * std::sin(p.d * rad)), D2D1_FIGURE_BEGIN_HOLLOW);
+                    sink->AddArc(D2D1::ArcSegment(P(p.a + p.c * std::cos(p.e * rad), p.b + p.c * std::sin(p.e * rad)),
+                                                  D2D1::SizeF(p.c * k, p.c * k), 0, D2D1_SWEEP_DIRECTION_CLOCKWISE,
+                                                  p.e - p.d > 180 ? D2D1_ARC_SIZE_LARGE : D2D1_ARC_SIZE_SMALL));
+                    sink->EndFigure(D2D1_FIGURE_END_OPEN);
+                    if (SUCCEEDED(sink->Close())) g_rt->DrawGeometry(g, g_br, w, g_round);
+                }
+                release(sink);
+                release(g);
+                break;
+            }
+        }
+    }
 }
 void line(float x0, float y, float x1) {
     g_br->SetColor(col(LINE));
     g_rt->DrawLine(D2D1::Point2F(x0 * s, (y + 0.5f) * s), D2D1::Point2F(x1 * s, (y + 0.5f) * s), g_br, 1 * s);
 }
 void sectionLabel(float y, const wchar_t* left, const std::wstring& right) {
-    text(left, 10.5f, 1, rc(20, y, 150, 20), DIM);
-    if (!right.empty()) text(right, 11.5f, 0, rc(W - 170, y, 150, 20), MUTED, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(left, 12, 1, rc(20, y, 150, 20), MUTED);
+    if (!right.empty()) text(right, 12, 0, rc(W - 170, y, 150, 20), DIM, DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 void toggleSwitch(float x, float y, float t) {  // 36 x 20, t = 0 off .. 1 on
     D2D1_COLOR_F off = col(TOGGLE_OFF), on = col(ACCENT);
@@ -331,44 +349,43 @@ void build(const Snap& n, bool draw) {
     // header: logo, name, mouse, battery
     {
         int i = add(K_HEADER, 0, rc(8, y, W - 16, 58));
-        rowBg(i, 10, PANEL, 1);
+        rowBg(i, 8);
         if (draw) {
-            if (g_logo) g_rt->DrawBitmap(g_logo, rc(20, y + 14, 30, 30));
-            else fill(rc(20, y + 14, 30, 30), 8, ACCENT);
+            icon(icons::Mark, 24, 34, y + 29, TEXT);
             std::wstring sub;
             uint32_t subC = MUTED;
             if (n.devState == DeviceStatus::Connected) {
                 sub = n.devName.empty() ? L"Logitech mouse" : n.devName;
             } else if (n.devState == DeviceStatus::Waiting) {
-                sub = L"Waiting for the mouse…", subC = AMBER;
+                sub = L"Waiting for the mouse", subC = AMBER;
             } else {
                 sub = L"No mouse connected", subC = DIM;
             }
             float right = W - 20;
             if (n.devState == DeviceStatus::Connected && n.battery >= 0) {
-                uint32_t bc = n.charging ? CYAN : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : GREEN;
+                // colour only when it means something: low battery or charging
+                uint32_t bc = n.charging ? GREEN : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : TEXT_SOFT;
                 std::wstring pct = std::to_wstring(n.battery) + L"%";
-                float tw = textWidth(pct, 12, 1);
-                float pw = tw + 42 + (n.charging && !g_iconFont.empty() ? 12 : 0);
+                float tw = textWidth(pct, 12, 0);
+                float pw = tw + 26 + (n.charging ? 14 : 0);
                 float px = right - pw, py = y + 17;
-                fill(rc(px, py, pw, 24), 12, bc, 0.14f);
-                battery(px + 10, py + 7, n.battery, bc);
-                float tx = px + 34;
-                if (n.charging && !g_iconFont.empty()) {
-                    icon(IC_BOLT, 10, tx + 4, py + 12, bc);
-                    tx += 12;
+                battery(px, py + 7, n.battery, bc);
+                float tx = px + 26;
+                if (n.charging) {
+                    icon(IC_BOLT, 12, tx + 5, py + 12, bc);
+                    tx += 14;
                 }
-                text(pct, 12, 1, rc(tx, py, tw + 4, 24), bc);
-                right = px - 8;
+                text(pct, 12, 0, rc(tx, py, tw + 4, 24), bc);
+                right = px - 10;
             }
-            text(L"Plume", 15, 1, rc(60, y + 9, right - 60, 22), TEXT);
-            text(sub, 11.5f, 0, rc(60, y + 30, right - 60, 18), subC);
+            text(L"Plume", 15, 1, rc(56, y + 9, right - 56, 22), TEXT);
+            text(sub, 12, 0, rc(56, y + 30, right - 56, 18), subC);
         }
         y += 58 + 10;
     }
 
     // profiles
-    if (draw) sectionLabel(y, L"PROFILE", n.autoSwitch ? L"switches with your games" : L"");
+    if (draw) sectionLabel(y, L"Profile", n.autoSwitch ? L"Follows your games" : L"");
     y += 22;
     int shown = (int)n.profiles.size() > MAX_PROFILES ? MAX_PROFILES - 1 : (int)n.profiles.size();
     // keep the active profile visible when the list is cut
@@ -383,10 +400,10 @@ void build(const Snap& n, bool draw) {
         const auto& p = n.profiles[pi];
         bool act = p.id == n.activeId;
         int i = add(K_PROFILE, pi, rc(8, y, W - 16, 34));
-        rowBg(i, 8, ACCENT, act ? 0.12f : 0);
+        rowBg(i, 8, WHITE, act ? 0.05f : 0);
         if (draw) {
-            if (act) fill(rc(8, y + 9, 3, 16), 1.5f, ACCENT_TX);
-            icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 14, 32, y + 17, act ? ACCENT_TX : MUTED);
+            if (act) fill(rc(8, y + 9, 3, 16), 1.5f, ACCENT);
+            icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 16, 32, y + 17, act ? TEXT : MUTED);
             text(p.name, 13, act ? 1 : 0, rc(52, y, W - 52 - 44, 34), act ? TEXT : TEXT_SOFT);
             if (act) icon(IC_CHECK, 13, W - 30, y + 17, ACCENT_TX);
         }
@@ -396,8 +413,8 @@ void build(const Snap& n, bool draw) {
         int i = add(K_MORE, 0, rc(8, y, W - 16, 34));
         rowBg(i, 8);
         if (draw) {
-            icon(IC_MORE, 14, 32, y + 17, MUTED);
-            text(L"All " + std::to_wstring(n.profiles.size()) + L" profiles…", 13, 0, rc(52, y, W - 96, 34), MUTED);
+            icon(IC_MORE, 16, 32, y + 17, MUTED);
+            text(L"All " + std::to_wstring(n.profiles.size()) + L" profiles", 13, 0, rc(52, y, W - 96, 34), MUTED);
         }
         y += 34 + 2;
     }
@@ -405,7 +422,7 @@ void build(const Snap& n, bool draw) {
 
     // DPI stages
     if (!n.stages.empty()) {
-        if (draw) sectionLabel(y, L"DPI", n.dpi ? std::to_wstring(n.dpi) + L" DPI" : L"");
+        if (draw) sectionLabel(y, L"DPI", n.dpi ? std::to_wstring(n.dpi) : L"");
         y += 24;
         int cnt = (int)n.stages.size();
         int perRow = std::min(cnt, 5);
@@ -432,18 +449,18 @@ void build(const Snap& n, bool draw) {
     y += 8;
 
     // switches
-    auto toggleRow = [&](Kind k, wchar_t ic, const wchar_t* label, float t) {
+    auto toggleRow = [&](Kind k, icons::Id ic, const wchar_t* label, float t) {
         int i = add(k, 0, rc(8, y, W - 16, 36));
         rowBg(i, 8);
         if (draw) {
-            icon(ic, 14, 32, y + 18, MUTED);
+            icon(ic, 16, 32, y + 18, MUTED);
             text(label, 13, 0, rc(52, y, W - 52 - 64, 36), TEXT);
             toggleSwitch(W - 20 - 36, y + 8, t);
         }
         y += 36 + 2;
     };
     toggleRow(K_AUTO, IC_AUTO, L"Automatic game profiles", g_tAuto);
-    toggleRow(K_BATT, IC_BATTERY, L"Battery % in tray icon", g_tBatt);
+    toggleRow(K_BATT, IC_BATTERY, L"Battery level in tray icon", g_tBatt);
     y += 6;
     if (draw) line(16, y, W - 16);
     y += 8;
@@ -455,18 +472,18 @@ void build(const Snap& n, bool draw) {
         bool busy = u.state == State::Checking || u.state == State::Downloading || u.state == State::Installing;
         Kind k = u.state == State::Available ? K_UPDATE : busy ? K_NONE : K_CHECK;
         int i = add(k, 0, rc(8, y, W - 16, 36));
-        if (k != K_NONE) rowBg(i, 8, ACCENT, k == K_UPDATE ? 0.14f : 0);
+        if (k != K_NONE) rowBg(i, 8, WHITE, k == K_UPDATE ? 0.05f : 0);
         if (draw) {
             if (u.state == State::Available) {
-                icon(IC_DOWNLOAD, 14, 32, y + 18, ACCENT_TX);
-                text(L"Update to Plume " + toWide(u.latest), 13, 1, rc(52, y, W - 52 - 70, 36), TEXT);
-                fill(rc(W - 20 - 40, y + 9, 40, 18), 9, ACCENT);
-                text(L"New", 10.5f, 1, rc(W - 20 - 40, y + 9, 40, 18), ON_ACCENT, DWRITE_TEXT_ALIGNMENT_CENTER);
+                icon(IC_DOWNLOAD, 16, 32, y + 18, ACCENT_TX);
+                text(L"Update to Plume " + toWide(u.latest), 13, 1, rc(52, y, W - 52 - 40, 36), TEXT);
+                g_br->SetColor(col(ACCENT));
+                g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((W - 26) * s, (y + 18) * s), 3.5f * s, 3.5f * s), g_br);
             } else if (busy) {
-                icon(u.state == State::Checking ? IC_SYNC : IC_DOWNLOAD, 14, 32, y + 18, MUTED);
-                std::wstring t = u.state == State::Checking ? L"Checking for updates…"
-                                 : u.state == State::Installing ? L"Installing the update…"
-                                                                : L"Downloading the update…";
+                icon(u.state == State::Checking ? IC_SYNC : IC_DOWNLOAD, 16, 32, y + 18, MUTED);
+                std::wstring t = u.state == State::Checking ? L"Checking for updates"
+                                 : u.state == State::Installing ? L"Installing the update"
+                                                                : L"Downloading the update";
                 text(t, 13, 0, rc(52, y, W - 52 - 60, 36), MUTED);
                 if (u.state == State::Downloading) {
                     text(std::to_wstring(u.progress) + L"%", 12, 1, rc(W - 80, y, 60, 36), ACCENT_TX, DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -474,7 +491,7 @@ void build(const Snap& n, bool draw) {
                     fill(rc(52, y + 30, (W - 52 - 20) * std::max(0, std::min(100, u.progress)) / 100.f, 3), 1.5f, ACCENT);
                 }
             } else {
-                icon(IC_SYNC, 14, 32, y + 18, MUTED);
+                icon(IC_SYNC, 16, 32, y + 18, MUTED);
                 text(L"Check for updates", 13, 0, rc(52, y, W - 52 - 100, 36), TEXT);
                 if (u.state == State::UpToDate)
                     text(L"Up to date", 11.5f, 0, rc(W - 120, y, 100, 36), GREEN, DWRITE_TEXT_ALIGNMENT_TRAILING);
@@ -491,22 +508,22 @@ void build(const Snap& n, bool draw) {
         int i = add(K_OPEN, 0, rc(8, y, openW, 38));
         if (draw) {
             bool hot = i == g_hot;
-            fill(g_items[i].r, 9, i == g_pressed && hot ? ACCENT_DOWN : hot ? ACCENT_HI : ACCENT);
-            if (g_kbd && i == g_focus) stroke(g_items[i].r, 9, ON_ACCENT, 1, 1.5f);
-            float tw = textWidth(L"Open Plume", 13, 1) + (g_iconFont.empty() ? 0 : 22);
+            fill(g_items[i].r, 8, i == g_pressed && hot ? ACCENT_DOWN : hot ? ACCENT_HI : ACCENT);
+            if (g_kbd && i == g_focus) stroke(g_items[i].r, 8, ON_ACCENT, 1, 1.5f);
+            float tw = textWidth(L"Open Plume", 13, 1) + 22;
             float x0 = 8 + (openW - tw) / 2;
-            if (!g_iconFont.empty()) icon(IC_OPEN, 13, x0 + 7, y + 19, ON_ACCENT), x0 += 22;
+            icon(IC_OPEN, 14, x0 + 7, y + 19, ON_ACCENT), x0 += 22;
             text(L"Open Plume", 13, 1, rc(x0, y, openW, 38), ON_ACCENT);
         }
         int e = add(K_EXIT, 0, rc(8 + openW + gap, y, exitW, 38));
         if (draw) {
             bool hot = e == g_hot;
-            fill(g_items[e].r, 9, e == g_pressed && hot ? EXIT_DOWN : hot ? EXIT_HOT : CHIP);
-            if (g_kbd && e == g_focus) stroke(g_items[e].r, 9, ACCENT_TX, 1, 1.5f);
-            float tw = textWidth(L"Exit", 13, 0) + (g_iconFont.empty() ? 0 : 22);
+            fill(g_items[e].r, 8, e == g_pressed && hot ? EXIT_DOWN : hot ? EXIT_HOT : CHIP);
+            if (g_kbd && e == g_focus) stroke(g_items[e].r, 8, ACCENT_TX, 1, 1.5f);
+            float tw = textWidth(L"Exit", 13, 0) + 22;
             float x0 = 8 + openW + gap + (exitW - tw) / 2;
             uint32_t c = hot ? RED : TEXT;
-            if (!g_iconFont.empty()) icon(IC_POWER, 13, x0 + 7, y + 19, c), x0 += 22;
+            icon(IC_POWER, 14, x0 + 7, y + 19, c), x0 += 22;
             text(L"Exit", 13, 0, rc(x0, y, exitW, 38), c);
         }
         y += 38 + 8;
@@ -538,18 +555,12 @@ void render() {
         float k = i / 10.f, grow = k * (MARGIN - 4) * s;
         D2D1_RECT_F sr = D2D1::RectF(panel.left - grow, panel.top - grow + 4 * s, panel.right + grow, panel.bottom + grow + 4 * s);
         g_br->SetColor(D2D1::ColorF(0, 0, 0, 0.035f * (1 - k) + 0.006f));
-        g_rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 14 * s + grow, 14 * s + grow), g_br);
+        g_rt->FillRoundedRectangle(D2D1::RoundedRect(sr, 12 * s + grow, 12 * s + grow), g_br);
     }
     // Cinematic Glass: a smoked translucent panel (the desktop shows faintly through it, since this is a per-pixel
-    // alpha layered window), a vertical sheen, a 1px luminous hairline, a lit top edge and, on OLED, an accent rim
+    // alpha layered window), a faint vertical sheen, a 1px hairline and a lit top edge
     theme::Palette tp = theme::current();
-    float rad = 16 * s;
-    for (int i = 3; i >= 1 && tp.rimAlpha > 0; --i) {
-        float g = i * 2.f * s;
-        D2D1_RECT_F rr = D2D1::RectF(panel.left - g / 2, panel.top - g / 2, panel.right + g / 2, panel.bottom + g / 2);
-        g_br->SetColor(col(tp.accent, tp.rimAlpha / 255.f / (i * 2)));
-        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(rr, rad + g / 2, rad + g / 2), g_br, g);
-    }
+    float rad = 12 * s;
     g_br->SetColor(col(BG, tp.mode == theme::Oled ? 1.f : 0.93f));
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
     int sheen = tp.sheenAlpha;
@@ -566,7 +577,7 @@ void render() {
         release(sc);
     }
     D2D1_RECT_F edge = D2D1::RectF(panel.left + 0.5f, panel.top + 0.5f, panel.right - 0.5f, panel.bottom - 0.5f);
-    g_br->SetColor(col(tp.hairline, tp.hairlineAlpha / 255.f));
+    g_br->SetColor(col(tp.hairline, tp.popupHairlineAlpha / 255.f));
     g_rt->DrawRoundedRectangle(D2D1::RoundedRect(edge, rad, rad), g_br, 1);
     if (tp.specularAlpha > 0) {  // light catching the top edge, brightest in the middle
         D2D1_GRADIENT_STOP st[3] = {{0.f, col(tp.specular, 0)}, {0.5f, col(tp.specular, tp.specularAlpha / 255.f)}, {1.f, col(tp.specular, 0)}};
