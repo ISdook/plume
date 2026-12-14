@@ -603,21 +603,13 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             GetClientRect(h, &rc);
             theme::Palette tp = theme::current();
             auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
-            // Cinematic Glass pill: smoked fill with a vertical sheen, a luminous hairline and a lit top edge (GDI has
-            // no alpha, so each is blended over the fill here; the whole window fades as one layer)
+            // A glass panel: flat popup fill, a 1px hairline and a lit top edge (GDI has no alpha, so each is blended
+            // over the fill here; the whole window fades as one layer)
             uint32_t fillC = tp.popup;
             HBRUSH bg = CreateSolidBrush(ref(fillC));
             FillRect(dc, &rc, bg);
             DeleteObject(bg);
             int s = rc.bottom;  // height
-            int sheen = tp.sheenAlpha;
-            for (int y = 0, n = std::max(1, s * 55 / 100); sheen > 0 && y < n; ++y) {
-                float t = 1.f - (float)y / n;
-                HBRUSH b = CreateSolidBrush(ref(theme::over(tp.specular, (int)(sheen * t * t + 0.5f), fillC)));
-                RECT row = {0, y, rc.right, y + 1};
-                FillRect(dc, &row, b);
-                DeleteObject(b);
-            }
             uint32_t edgeC = theme::over(tp.hairline, tp.hairlineAlpha + 10, fillC);
             HPEN pen = CreatePen(PS_SOLID, 1, ref(edgeC));
             HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
@@ -633,15 +625,15 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                 SelectObject(dc, o2);
                 DeleteObject(sp);
             }
-            RECT bar = {s / 4, s / 3, s / 4 + s / 14 + 1, s - s / 3};
-            HBRUSH ac = CreateSolidBrush(ref(tp.accentText));
+            RECT bar = {s / 4, s / 3, s / 4 + std::max(2, s / 24), s - s / 3};
+            HBRUSH ac = CreateSolidBrush(ref(tp.accent));
             FillRect(dc, &bar, ac);
             DeleteObject(ac);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, ref(tp.text));
             HGDIOBJ old = SelectObject(dc, g_osdFont);
             RECT tr = rc;
-            tr.left += s / 4 + s / 14 + s / 5;
+            tr.left += s / 4 + std::max(2, s / 24) + s / 4;
             tr.right -= s / 4;
             DrawTextW(dc, g_osdText.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             SelectObject(dc, old);
@@ -690,9 +682,9 @@ static void showOsd(const std::wstring& text) {
     UINT dx = 96, dy = 96;
     if (pGetDpi && SUCCEEDED(pGetDpi(mon, 0, &dx, &dy))) dpi = dx;
     float sc = dpi / 96.0f;
-    int w = (int)(300 * sc), hgt = (int)(56 * sc);
+    int w = (int)(240 * sc), hgt = (int)(48 * sc);
     if (g_osdFont) DeleteObject(g_osdFont);
-    g_osdFont = CreateFontW(-(int)(21 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
+    g_osdFont = CreateFontW(-(int)(18 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                             L"Segoe UI Semibold");
     // fit width to text
     HDC dc = GetDC(nullptr);
@@ -701,7 +693,7 @@ static void showOsd(const std::wstring& text) {
     GetTextExtentPoint32W(dc, text.c_str(), (int)text.size(), &ts);
     SelectObject(dc, old);
     ReleaseDC(nullptr, dc);
-    w = std::max(w, (int)(ts.cx + hgt / 4 + hgt / 14 + hgt / 5 + hgt / 4 + 4));
+    w = std::max(w, (int)(ts.cx + hgt / 4 + std::max(2, hgt / 24) + hgt / 4 + hgt / 3 + 4));
     w = std::min(w, (int)(mi.rcWork.right - mi.rcWork.left - 40));
     int x = (mi.rcWork.left + mi.rcWork.right - w) / 2;
     int y = mi.rcWork.bottom - hgt - (int)(90 * sc);

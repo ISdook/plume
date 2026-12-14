@@ -533,7 +533,7 @@ Macro makeTemplate(MacroKind kind, int id) {
             m.perSecond = 10;
             break;
         case MacroKind::KeySpam:
-            m.name = "Spam a key";
+            m.name = "Repeat a key";
             m.mode = MacroMode::Toggle;
             m.keyVk = 'F';
             m.perSecond = 8;

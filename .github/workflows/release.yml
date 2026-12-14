@@ -41,6 +41,11 @@ jobs:
           g++ -std=c++17 -Wall tests/test_motion.cpp -o build/test_motion
           ./build/test_motion
 
+      - name: Run icon tests (every stroke icon fits its box and renders; runs here)
+        run: |
+          g++ -std=c++17 -Wall tests/test_icons.cpp -o build/test_icons
+          ./build/test_icons
+
       - name: Build installer
         run: makensis installer.nsi
 
