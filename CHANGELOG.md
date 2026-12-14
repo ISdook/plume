@@ -1,3 +1,13 @@
+## 2.0.0
+- **A calmer, handcrafted look**: every screen was rebuilt on one Cinematic Glass design. Colour is now almost all neutral, and the accent only marks what's selected, the main button, slider fills and keyboard focus
+- **Dark and OLED, refined**: Dark is a near-black charcoal with frosted glass cards, and OLED stays pure black with dark glass on top. The warm glow and gradients are gone, replaced by thin hairline edges and a faint light line along the top of each panel
+- **One set of icons**: emoji, mixed symbols and the old logo picture became one set of thin line icons, in the window and the tray menu
+- **Cleaner controls**: new sliders with a steady readout, dropdowns that shorten long names instead of running under the arrow, smaller checkboxes, one light knob on every switch, and a quiet status strip when a device is asleep or missing
+- **Accent colours**: six muted presets (steel blue, graphite, sage, sand, clay and Plume violet) plus your own colour
+- **Shorter text everywhere**, and the tray menu, What's new and the on-screen DPI popup follow the same style
+- **Smoother motion**: pages, lists and popups settle with one weighted easing and never bounce
+- **Fixes**: icons drew too small; arrow keys on a focused slider also jumped to the next control; the mouse and profile pickers ran into the page title on a small window; a slider track jumped when its label changed; the settings search showed an old name; new "Repeat a key" macros kept the old name
+
 ## 1.9.0
 - **Frosted Dark**: a deep midnight background with frosted glass cards, a soft warm glow behind the right side, thin hairline edges and a slim header strip
 - **Pure black OLED**: background, sidebar and cards are all pure black, set apart by thin white lines and soft pill fills
