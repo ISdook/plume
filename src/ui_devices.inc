@@ -187,7 +187,7 @@ static void pageHome(const DeviceStatus& d) {
     ImGui::Dummy(ImVec2(0, 12 * s));
     auto cards = deviceCards(d);
     float avail = ImGui::GetContentRegionAvail().x;
-    float gap = 16 * s, cw = 248 * s, ch = 252 * s;
+    float gap = 16 * s, cw = 248 * s, ch = 260 * s;
     int cols = std::max(1, (int)((avail + gap) / (cw + gap)));
     cw = (avail - gap * (cols - 1)) / cols;
     static int ctxCard = -1;
@@ -223,11 +223,11 @@ static void pageHome(const DeviceStatus& d) {
         ImGui::PopFont();
         ImGui::PushFont(fSemi);
         dl->PushClipRect(p, p + ImVec2(cw - 16 * s, ch), true);
-        dl->AddText(p + ImVec2(16 * s, 190 * s), C(c.connected ? TEXT : TEXT_SOFT), c.key.c_str());
+        dl->AddText(p + ImVec2(16 * s, 193 * s), C(c.connected ? TEXT : TEXT_SOFT), c.key.c_str());
         dl->PopClipRect();
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
-        ImVec2 sp = p + ImVec2(16 * s, 220 * s);
+        ImVec2 sp = p + ImVec2(16 * s, 225 * s);
         uint32_t dc = c.connected ? GREEN : c.asleep ? AMBER : DIM;
         float fh = ImGui::GetFontSize();
         statusDot(sp + ImVec2(3 * s, std::round(fh * 0.5f + 0.5f * s)), dc, 3.f * s);
@@ -590,22 +590,22 @@ static void pageKbKeys() {
         ImGui::PushID(id);
         beginCard("##row", ImVec2(avail, 0), sel ? CARD_HI : CARD);
         ImVec2 rp = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##hdr", ImVec2(ImGui::GetContentRegionAvail().x, 40 * s));
+        ImGui::InvisibleButton("##hdr", ImVec2(ImGui::GetContentRegionAvail().x, 46 * s));
         if (ImGui::IsItemClicked()) g_selKey = id;
         ImGui::PushFont(fSemi);
         std::string nm = keyName(id);
         // a keycap outline: neutral, with an accent edge when it's the one being edited
-        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), C(T.tint, T.fieldAlpha), 8 * s);
-        DL()->AddRect(rp + ImVec2(0, 4 * s), rp + ImVec2(34 * s, 36 * s), sel ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
+        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), C(T.tint, T.fieldAlpha), 8 * s);
+        DL()->AddRect(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), sel ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
         std::string sh = id == KEY_MR ? "MR" : nm;
         ImVec2 ts = ImGui::CalcTextSize(sh.c_str());
-        DL()->AddText(ImFloor(rp + ImVec2(17 * s, 20 * s) - ts / 2), C(sel ? TEXT : TEXT_SOFT), sh.c_str());
-        DL()->AddText(rp + ImVec2(48 * s, 1 * s), C(TEXT), nm.c_str());
+        DL()->AddText(ImFloor(rp + ImVec2(18 * s, 22 * s) - ts / 2), C(sel ? TEXT : TEXT_SOFT), sh.c_str());
+        DL()->AddText(rp + ImVec2(50 * s, 1 * s), C(TEXT), nm.c_str());
         ImGui::PopFont();
         Binding cb = ks.get(id);
         ImGui::PushFont(fSmall);
         std::string sum = cb.act == Act::Default ? "Normal" : bindingSummary(cb, app::cfg);
-        DL()->AddText(rp + ImVec2(48 * s, 22 * s), C(cb.act == Act::Default ? MUTED : TEXT_SOFT), sum.c_str());
+        DL()->AddText(rp + ImVec2(50 * s, 24 * s), C(cb.act == Act::Default ? MUTED : TEXT_SOFT), sum.c_str());
         ImGui::PopFont();
         if (sel) {
             ImGui::Dummy(ImVec2(0, 4 * s));

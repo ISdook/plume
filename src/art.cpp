@@ -16,7 +16,7 @@ enum : uint32_t {
     TEXT = 0xE8EAF2, KEYCAP = 0x232428, KEYCAP_HI = 0x2C2E33,
 };
 // follow the app theme: the accent, and the labels drawn next to (not on) the devices
-static uint32_t ACCENT = 0x7389A9, MUTED = 0x969DAA, DIM = 0x6A707C;
+static uint32_t ACCENT = 0x7389A9, MUTED = 0xACB2BD, DIM = 0x818793;
 void setTheme(uint32_t accent, uint32_t muted, uint32_t dim) {
     ACCENT = accent, MUTED = muted, DIM = dim;
 }

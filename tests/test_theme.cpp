@@ -35,7 +35,10 @@ int main() {
         uint32_t hover = over(p.tint, p.navAlpha, glassSide);
         for (uint32_t s : {p.bg, p.bgTop, p.card, p.cardHi, p.sidebar, p.popup, p.frame, glassCard, glassTop, glassSide, glassPop, hover}) {
             CHECK(contrast(p.text, s) >= 7, "%s text on %06X", names[m], s);
-            CHECK(contrast(p.muted, s) >= 4.0, "%s muted on %06X = %.2f", names[m], s, contrast(p.muted, s));
+            // descriptions and secondary labels: comfortably readable (AAA), not just legible; hints and counts AA-large
+            CHECK(contrast(p.muted, s) >= 7.0, "%s muted on %06X = %.2f", names[m], s, contrast(p.muted, s));
+            CHECK(contrast(p.textNav, s) >= 9.0, "%s nav text on %06X = %.2f", names[m], s, contrast(p.textNav, s));
+            CHECK(contrast(p.dim, s) >= 4.0, "%s dim on %06X = %.2f", names[m], s, contrast(p.dim, s));
         }
         for (uint32_t c : {p.green, p.amber, p.red, p.cyan, p.dangerText})
             CHECK(contrast(c, p.card) >= 4.5, "%s status %06X on card = %.2f", names[m], c, contrast(c, p.card));
@@ -63,7 +66,7 @@ int main() {
         CHECK(d.bgTop == 0x0E1015 && d.bg >= 0x090A0D && d.bg <= 0x0E1015, "dark canvas range");
         CHECK(d.sidebar == 0x0B0C10 && d.card == 0x15171C && d.header == d.bgTop, "dark surfaces");
         CHECK(d.glassAlpha == 204 && d.hairline == 0xFFFFFF && d.hairlineAlpha == 22 && d.sideEdgeAlpha == 18, "dark glass alphas");
-        CHECK(d.text == 0xF0F2F5 && d.muted == 0x969DAA && d.dim == 0x6A707C, "dark text colours");
+        CHECK(d.text == 0xF2F4F7 && d.muted == 0xACB2BD && d.dim == 0x818793, "dark text colours");
         CHECK(d.green == 0x4FC48C && d.amber == 0xE7B052 && d.red == 0xF0716F, "status colours");
         CHECK(luminance(d.bg) < luminance(over(d.card, d.glassAlpha, d.bg)), "dark: glass lifts off a deep base");
         CHECK(luminance(d.well) < luminance(d.bg), "dark: wells are recessed below the canvas");
