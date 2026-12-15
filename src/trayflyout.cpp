@@ -66,7 +66,7 @@ struct Snap {
 };
 
 const int MAX_PROFILES = 6;
-const float W = 304, MARGIN = 20;  // panel width and shadow margin (DIPs)
+const float W = 320, MARGIN = 20;  // panel width and shadow margin (DIPs)
 
 HWND g_wnd = nullptr;
 ID2D1Factory* g_d2d = nullptr;
@@ -307,8 +307,8 @@ void line(float x0, float y, float x1) {
     g_rt->DrawLine(D2D1::Point2F(x0 * s, (y + 0.5f) * s), D2D1::Point2F(x1 * s, (y + 0.5f) * s), g_br, 1 * s);
 }
 void sectionLabel(float y, const wchar_t* left, const std::wstring& right) {
-    text(left, 12, 1, rc(20, y, 150, 20), MUTED);
-    if (!right.empty()) text(right, 12, 0, rc(W - 170, y, 150, 20), DIM, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    text(left, 13, 1, rc(20, y, 150, 20), MUTED);
+    if (!right.empty()) text(right, 13, 0, rc(W - 170, y, 150, 20), DIM, DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 void toggleSwitch(float x, float y, float t) {  // 36 x 20, t = 0 off .. 1 on
     D2D1_COLOR_F off = col(TOGGLE_OFF), on = col(ACCENT);
@@ -366,7 +366,7 @@ void build(const Snap& n, bool draw) {
                 // colour only when it means something: low battery or charging
                 uint32_t bc = n.charging ? GREEN : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : TEXT_SOFT;
                 std::wstring pct = std::to_wstring(n.battery) + L"%";
-                float tw = textWidth(pct, 12, 0);
+                float tw = textWidth(pct, 13, 0);
                 float pw = tw + 26 + (n.charging ? 14 : 0);
                 float px = right - pw, py = y + 17;
                 battery(px, py + 7, n.battery, bc);
@@ -375,11 +375,11 @@ void build(const Snap& n, bool draw) {
                     icon(IC_BOLT, 12, tx + 5, py + 12, bc);
                     tx += 14;
                 }
-                text(pct, 12, 0, rc(tx, py, tw + 4, 24), bc);
+                text(pct, 13, 0, rc(tx, py, tw + 4, 24), bc);
                 right = px - 10;
             }
-            text(L"Plume", 15, 1, rc(56, y + 9, right - 56, 22), TEXT);
-            text(sub, 12, 0, rc(56, y + 30, right - 56, 18), subC);
+            text(L"Plume", 16, 1, rc(56, y + 9, right - 56, 22), TEXT);
+            text(sub, 13, 0, rc(56, y + 31, right - 56, 19), subC);
         }
         y += 58 + 10;
     }
@@ -404,7 +404,7 @@ void build(const Snap& n, bool draw) {
         if (draw) {
             if (act) fill(rc(8, y + 9, 3, 16), 1.5f, ACCENT);
             icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 16, 32, y + 17, act ? TEXT : MUTED);
-            text(p.name, 13, act ? 1 : 0, rc(52, y, W - 52 - 44, 34), act ? TEXT : TEXT_SOFT);
+            text(p.name, 14, act ? 1 : 0, rc(52, y, W - 52 - 44, 34), act ? TEXT : TEXT_SOFT);
             if (act) icon(IC_CHECK, 13, W - 30, y + 17, ACCENT_TX);
         }
         y += 34 + 2;
@@ -438,7 +438,7 @@ void build(const Snap& n, bool draw) {
                 if (g_kbd && i == g_focus) stroke(rr, 8, sel ? ON_ACCENT : ACCENT_TX, 1, 1.5f);
                 D2D1_RECT_F tr = rr;
                 tr.left /= s, tr.top /= s, tr.right /= s, tr.bottom /= s;
-                text(std::to_wstring(n.stages[k]), 13, sel ? 1 : 0, rc(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top),
+                text(std::to_wstring(n.stages[k]), 14, sel ? 1 : 0, rc(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top),
                      sel ? ON_ACCENT : TEXT_SOFT, DWRITE_TEXT_ALIGNMENT_CENTER);
             }
         }
@@ -454,7 +454,7 @@ void build(const Snap& n, bool draw) {
         rowBg(i, 8);
         if (draw) {
             icon(ic, 16, 32, y + 18, MUTED);
-            text(label, 13, 0, rc(52, y, W - 52 - 64, 36), TEXT);
+            text(label, 14, 0, rc(52, y, W - 52 - 64, 36), TEXT);
             toggleSwitch(W - 20 - 36, y + 8, t);
         }
         y += 36 + 2;
@@ -476,7 +476,7 @@ void build(const Snap& n, bool draw) {
         if (draw) {
             if (u.state == State::Available) {
                 icon(IC_DOWNLOAD, 16, 32, y + 18, ACCENT_TX);
-                text(L"Update to Plume " + toWide(u.latest), 13, 1, rc(52, y, W - 52 - 40, 36), TEXT);
+                text(L"Update to Plume " + toWide(u.latest), 14, 1, rc(52, y, W - 52 - 40, 36), TEXT);
                 g_br->SetColor(col(ACCENT));
                 g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((W - 26) * s, (y + 18) * s), 3.5f * s, 3.5f * s), g_br);
             } else if (busy) {
@@ -484,19 +484,19 @@ void build(const Snap& n, bool draw) {
                 std::wstring t = u.state == State::Checking ? L"Checking for updates"
                                  : u.state == State::Installing ? L"Installing the update"
                                                                 : L"Downloading the update";
-                text(t, 13, 0, rc(52, y, W - 52 - 60, 36), MUTED);
+                text(t, 14, 0, rc(52, y, W - 52 - 60, 36), MUTED);
                 if (u.state == State::Downloading) {
-                    text(std::to_wstring(u.progress) + L"%", 12, 1, rc(W - 80, y, 60, 36), ACCENT_TX, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    text(std::to_wstring(u.progress) + L"%", 13, 1, rc(W - 80, y, 60, 36), ACCENT_TX, DWRITE_TEXT_ALIGNMENT_TRAILING);
                     fill(rc(52, y + 30, W - 52 - 20, 3), 1.5f, CHIP);
                     fill(rc(52, y + 30, (W - 52 - 20) * std::max(0, std::min(100, u.progress)) / 100.f, 3), 1.5f, ACCENT);
                 }
             } else {
                 icon(IC_SYNC, 16, 32, y + 18, MUTED);
-                text(L"Check for updates", 13, 0, rc(52, y, W - 52 - 100, 36), TEXT);
+                text(L"Check for updates", 14, 0, rc(52, y, W - 52 - 100, 36), TEXT);
                 if (u.state == State::UpToDate)
-                    text(L"Up to date", 11.5f, 0, rc(W - 120, y, 100, 36), GREEN, DWRITE_TEXT_ALIGNMENT_TRAILING);
+                    text(L"Up to date", 12.5f, 0, rc(W - 120, y, 100, 36), GREEN, DWRITE_TEXT_ALIGNMENT_TRAILING);
                 else if (u.state == State::Error)
-                    text(L"Couldn't check", 11.5f, 0, rc(W - 130, y, 110, 36), RED, DWRITE_TEXT_ALIGNMENT_TRAILING, 0.9f);
+                    text(L"Couldn't check", 12.5f, 0, rc(W - 130, y, 110, 36), RED, DWRITE_TEXT_ALIGNMENT_TRAILING, 0.9f);
             }
         }
         y += 36 + 8;
@@ -510,21 +510,21 @@ void build(const Snap& n, bool draw) {
             bool hot = i == g_hot;
             fill(g_items[i].r, 8, i == g_pressed && hot ? ACCENT_DOWN : hot ? ACCENT_HI : ACCENT);
             if (g_kbd && i == g_focus) stroke(g_items[i].r, 8, ON_ACCENT, 1, 1.5f);
-            float tw = textWidth(L"Open Plume", 13, 1) + 22;
+            float tw = textWidth(L"Open Plume", 14, 1) + 22;
             float x0 = 8 + (openW - tw) / 2;
             icon(IC_OPEN, 14, x0 + 7, y + 19, ON_ACCENT), x0 += 22;
-            text(L"Open Plume", 13, 1, rc(x0, y, openW, 38), ON_ACCENT);
+            text(L"Open Plume", 14, 1, rc(x0, y, openW, 38), ON_ACCENT);
         }
         int e = add(K_EXIT, 0, rc(8 + openW + gap, y, exitW, 38));
         if (draw) {
             bool hot = e == g_hot;
             fill(g_items[e].r, 8, e == g_pressed && hot ? EXIT_DOWN : hot ? EXIT_HOT : CHIP);
             if (g_kbd && e == g_focus) stroke(g_items[e].r, 8, ACCENT_TX, 1, 1.5f);
-            float tw = textWidth(L"Exit", 13, 0) + 22;
+            float tw = textWidth(L"Exit", 14, 0) + 22;
             float x0 = 8 + openW + gap + (exitW - tw) / 2;
             uint32_t c = hot ? RED : TEXT;
             icon(IC_POWER, 14, x0 + 7, y + 19, c), x0 += 22;
-            text(L"Exit", 13, 0, rc(x0, y, exitW, 38), c);
+            text(L"Exit", 14, 0, rc(x0, y, exitW, 38), c);
         }
         y += 38 + 8;
     }

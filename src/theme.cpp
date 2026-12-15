@@ -91,7 +91,7 @@ Palette build(int mode, uint32_t accent) {
         p.fieldAlpha = 14; p.fieldHoverAlpha = 20; p.fieldActiveAlpha = 26;
         p.ctlAlpha = 14; p.ctlHoverAlpha = 22; p.ctlActiveAlpha = 30; p.ctlEdgeAlpha = 30; p.ctlText = 0xECEEF2;
         p.statusEdgeAlpha = 70;
-        p.text = 0xF2F3F6; p.textSoft = 0xC6CAD2; p.textNav = 0xB8BDC6; p.muted = 0x949BA8; p.dim = 0x6A707C; p.iconLine = 0xAAAFB9;
+        p.text = 0xF4F5F7; p.textSoft = 0xD4D7DD; p.textNav = 0xCBCFD6; p.muted = 0xAEB4BF; p.dim = 0x838995; p.iconLine = 0xAAAFB9;
         p.green = 0x4FC48C; p.amber = 0xE7B052; p.red = 0xF0716F; p.cyan = 0x67D4EA;
         p.dangerBg = 0x1B0D0D; p.dangerHover = 0x2A1314; p.dangerText = 0xF0716F;
         p.artBody = 0xD4D7DE; p.artBodyOff = 0x6C707A; p.artDark = 0x1E1F23; p.artPad = 0x121316;
@@ -113,7 +113,7 @@ Palette build(int mode, uint32_t accent) {
         p.fieldAlpha = 9; p.fieldHoverAlpha = 14; p.fieldActiveAlpha = 19;
         p.ctlAlpha = 12; p.ctlHoverAlpha = 19; p.ctlActiveAlpha = 27; p.ctlEdgeAlpha = 28; p.ctlText = 0xECEEF2;
         p.statusEdgeAlpha = 70;
-        p.text = 0xF0F2F5; p.textSoft = 0xC6CAD2; p.textNav = 0xB8BDC6; p.muted = 0x969DAA; p.dim = 0x6A707C; p.iconLine = 0xAAAFB9;
+        p.text = 0xF2F4F7; p.textSoft = 0xD4D7DD; p.textNav = 0xCBCFD6; p.muted = 0xACB2BD; p.dim = 0x818793; p.iconLine = 0xAAAFB9;
         p.green = 0x4FC48C; p.amber = 0xE7B052; p.red = 0xF0716F; p.cyan = 0x67D4EA;
         p.dangerBg = 0x2A1617; p.dangerHover = 0x381C1E; p.dangerText = 0xF0716F;
         p.artBody = 0xD4D7DE; p.artBodyOff = 0x868B96; p.artDark = 0x2A2C32; p.artPad = 0x1C1E23;

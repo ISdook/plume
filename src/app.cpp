@@ -682,9 +682,9 @@ static void showOsd(const std::wstring& text) {
     UINT dx = 96, dy = 96;
     if (pGetDpi && SUCCEEDED(pGetDpi(mon, 0, &dx, &dy))) dpi = dx;
     float sc = dpi / 96.0f;
-    int w = (int)(240 * sc), hgt = (int)(48 * sc);
+    int w = (int)(250 * sc), hgt = (int)(52 * sc);
     if (g_osdFont) DeleteObject(g_osdFont);
-    g_osdFont = CreateFontW(-(int)(18 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
+    g_osdFont = CreateFontW(-(int)(20 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
                             L"Segoe UI Semibold");
     // fit width to text
     HDC dc = GetDC(nullptr);

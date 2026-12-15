@@ -101,6 +101,10 @@ static float s = 1.f;  // DPI scale
 static bool g_rebuildFonts = false, g_running = false;
 static UINT g_resizeW = 0, g_resizeH = 0;
 static ImFont *fBody, *fSemi, *fHead, *fTitle, *fBig, *fSmall;
+// the type scale (unscaled px, see buildFonts)
+static constexpr float kFontBody = 16.f, kFontSmall = 14.f, kFontHead = 18.f, kFontTitle = 26.f, kFontBig = 48.f;
+// a list row with a title and a line under it (macros, profiles, macro templates)
+static constexpr float kListRowH = 56.f;
 
 enum Page {
     P_HOME, P_DPI, P_BUTTONS, P_MLIGHT,       // home, mouse pages
@@ -209,8 +213,9 @@ static bool recreateDevice() {
 // ---------------------------------------------------------------- fonts + style
 static bool fileExists(const char* p) { return GetFileAttributesA(p) != INVALID_FILE_ATTRIBUTES; }
 
-// Type scale (unscaled px): body 14.5 regular / semibold, small 12.5, card headings 16 semibold, page titles 22
-// semibold, and 44 semibold for the big DPI readout. Segoe UI's figures are tabular (every digit has the same
+// Type scale (unscaled px, whole pixels so every line sits on the pixel grid): body 16 regular / semibold, small 14
+// (descriptions, captions), card headings 18 semibold, page titles 26 semibold, and 48 semibold for the big DPI
+// readout. Every text size, and every line height derived from one, comes from these constants. Segoe UI's figures are tabular (every digit has the same
 // width), so numbers that change in place don't jitter. Plume's stroke icons (icons.h) are rasterized straight
 // into the atlas for every text font at U+E000 + id, sized to the font and centred on its capital letters.
 static void buildFonts() {
@@ -229,22 +234,26 @@ static void buildFonts() {
     std::string reg = fonts + "segoeui.ttf", semi = fonts + "seguisb.ttf";
     if (!fileExists(semi.c_str())) semi = reg;
 
+    // Sharper text: stb_truetype draws Segoe UI without hinting, so small sizes come out thin and grey. Three
+    // horizontal subpixel positions keep letter spacing even and edges crisp; a little extra coverage (strongest on
+    // the smallest sizes) gives strokes the weight Windows' own text has. Text is always drawn on whole pixels.
     auto add = [&](const std::string& path, float px, const ImWchar* glyphs = nullptr) -> ImFont* {
         ImFontConfig fc;
-        fc.OversampleH = 2;
+        fc.OversampleH = 3;
         fc.OversampleV = 1;
+        fc.RasterizerMultiply = px <= kFontBody ? 1.2f : 1.08f;
         if (fileExists(path.c_str())) return io.Fonts->AddFontFromFileTTF(path.c_str(), px * s, &fc, glyphs ? glyphs : ranges.Data);
         fc.SizePixels = px * s;
         return io.Fonts->AddFontDefault(&fc);
     };
-    fBody = add(reg, 14.5f);
-    fSemi = add(semi, 14.5f);
-    fSmall = add(reg, 12.5f);
-    fHead = add(semi, 16.f);
-    fTitle = add(semi, 22.f);
+    fBody = add(reg, kFontBody);
+    fSemi = add(semi, kFontBody);
+    fSmall = add(reg, kFontSmall);
+    fHead = add(semi, kFontHead);
+    fTitle = add(semi, kFontTitle);
     // the big font only ever shows DPI numbers: baking just those glyphs keeps the font atlas (and startup) small
     static const ImWchar bigGlyphs[] = {0x0020, 0x0020, 0x002C, 0x0039, 0};  // space , - . / 0-9
-    fBig = add(semi, 44.f, bigGlyphs);
+    fBig = add(semi, kFontBig, bigGlyphs);
 
     struct IconRect {
         ImFont* font;
@@ -252,7 +261,7 @@ static void buildFonts() {
     };
     std::vector<IconRect> rects;
     // ImFont::FontSize is only set by Build(), so size the icons from the sizes the fonts were requested at
-    const std::pair<ImFont*, float> iconFonts[] = {{fBody, 14.5f}, {fSemi, 14.5f}, {fSmall, 12.5f}, {fHead, 16.f}, {fTitle, 22.f}};
+    const std::pair<ImFont*, float> iconFonts[] = {{fBody, kFontBody}, {fSemi, kFontBody}, {fSmall, kFontSmall}, {fHead, kFontHead}, {fTitle, kFontTitle}};
     for (auto [f, size] : iconFonts) {
         int px = std::max(10, (int)std::lround(size * s * 1.15f));
         for (int i = 0; i < icons::Count; ++i)
@@ -1367,7 +1376,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     // device card (as tall as what it shows), then the theme switch below it
     bool kbPage = g_devPicked && g_devKind == DevKind::Keyboard && g_page >= P_KKEYS && g_page <= P_KSET;
     bool whPage = g_devPicked && g_devKind == DevKind::Wheel && g_page >= P_WHEEL && g_page <= P_WTEST;
-    const float cardH = (kbPage || whPage || d.state == DeviceStatus::Connected ? 132 : 112) * s, bottom = kThemeSwBlock * s;
+    const float cardH = (kbPage || whPage || d.state == DeviceStatus::Connected ? 150 : 120) * s, bottom = kThemeSwBlock * s;
     // the menu scrolls (slim pill scrollbar, only when needed) when a short window can't fit every item
     ImGui::BeginChild("##nav", ImVec2(sbW - 24 * s, std::max(60 * s, height - 72 * s - cardH - bottom - 20 * s - (badge ? 46 * s : 0))), 0,
                       ImGuiWindowFlags_NoBackground);
@@ -1462,32 +1471,32 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
             for (auto& x : g_wheelStatus)
                 if (x.key == g_editWheel) con = x.connected, via = x.compat ? "compatibility mode" : "USB";
         }
-        statusDot(q + ImVec2(3 * s, 8 * s), con ? GREEN : DIM, 3 * s);
+        statusDot(q + ImVec2(3 * s, 10 * s), con ? GREEN : DIM, 3 * s);
         ImGui::PushFont(fSmall);
         DL()->AddText(q + ImVec2(16 * s, 1 * s), C(MUTED), con ? "Connected" : "Not connected");
         ImGui::PopFont();
         ImGui::PushFont(fSemi);
         DL()->PushClipRect(q, q + ImVec2(w - 32 * s, 200 * s), true);
-        DL()->AddText(q + ImVec2(0, 24 * s), C(con ? TEXT : MUTED), name.c_str());
+        DL()->AddText(q + ImVec2(0, 25 * s), C(con ? TEXT : MUTED), name.c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
         if (con) {
-            DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), via.c_str());
+            DL()->AddText(q + ImVec2(0, 49 * s), C(DIM), via.c_str());
             if (hasB && batt >= 0) {
-                batteryIcon(q + ImVec2(0, 76 * s), 26 * s, 13 * s, batt, chg);
+                batteryIcon(q + ImVec2(0, 80 * s), 26 * s, 13 * s, batt, chg);
                 char b[64];
                 snprintf(b, sizeof b, "%d%%%s", batt, chg ? "  charging" : "");
-                DL()->AddText(q + ImVec2(36 * s, 74 * s), C(TEXT), b);
+                DL()->AddText(q + ImVec2(36 * s, 77 * s), C(TEXT), b);
             }
         } else {
-            DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), kbPage ? "Switch it on or plug it in." : "Plug it in.");
+            DL()->AddText(q + ImVec2(0, 49 * s), C(DIM), kbPage ? "Switch it on or plug it in." : "Plug it in.");
         }
         ImGui::PopFont();
         return;
     }
     uint32_t dot = d.state == DeviceStatus::Connected ? GREEN : (d.state == DeviceStatus::Waiting ? AMBER : DIM);
-    statusDot(q + ImVec2(3 * s, 8 * s), dot, 3 * s);
+    statusDot(q + ImVec2(3 * s, 10 * s), dot, 3 * s);
     const char* status = d.state == DeviceStatus::Connected ? "Connected" : (d.state == DeviceStatus::Waiting ? "Asleep" : "Not found");
     ImGui::PushFont(fSmall);
     DL()->AddText(q + ImVec2(16 * s, 1 * s), C(MUTED), status);
@@ -1495,30 +1504,30 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     ImGui::PushFont(fSemi);
     std::string nm = d.state == DeviceStatus::Connected ? d.name : (app::mouseKey.empty() ? "Logitech mouse" : app::mouseKey);
     DL()->PushClipRect(q, q + ImVec2(w - 32 * s, 200 * s), true);
-    DL()->AddText(q + ImVec2(0, 24 * s), C(d.state == DeviceStatus::Connected ? TEXT : MUTED), nm.c_str());
+    DL()->AddText(q + ImVec2(0, 25 * s), C(d.state == DeviceStatus::Connected ? TEXT : MUTED), nm.c_str());
     DL()->PopClipRect();
     ImGui::PopFont();
     ImGui::PushFont(fSmall);
     if (d.state == DeviceStatus::Connected) {
-        DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), d.via.c_str());
+        DL()->AddText(q + ImVec2(0, 49 * s), C(DIM), d.via.c_str());
         if (d.hasBattery) {
-            batteryIcon(q + ImVec2(0, 76 * s), 26 * s, 13 * s, d.battery, d.charging);
+            batteryIcon(q + ImVec2(0, 80 * s), 26 * s, 13 * s, d.battery, d.charging);
             char b[64];
             if (d.battery >= 0) snprintf(b, sizeof b, "%d%%%s", d.battery, d.charging ? "  charging" : "");
             else snprintf(b, sizeof b, "Battery \xE2\x80\x94");
-            DL()->AddText(q + ImVec2(36 * s, 74 * s), C(TEXT), b);
+            DL()->AddText(q + ImVec2(36 * s, 77 * s), C(TEXT), b);
         } else {
-            DL()->AddText(q + ImVec2(0, 74 * s), C(MUTED), "Wired");
+            DL()->AddText(q + ImVec2(0, 77 * s), C(MUTED), "Wired");
         }
         char l[64];
         snprintf(l, sizeof l, "%d DPI  \xC2\xB7  %d Hz", d.currentDpi, d.currentHz ? d.currentHz : 1000);
-        DL()->AddText(q + ImVec2(0, 100 * s), C(MUTED), l);
+        DL()->AddText(q + ImVec2(0, 106 * s), C(MUTED), l);
     } else if (d.state == DeviceStatus::Waiting) {
-        DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), "Receiver found");
-        DL()->AddText(q + ImVec2(0, 62 * s), C(MUTED), "Move it to wake it.");
+        DL()->AddText(q + ImVec2(0, 49 * s), C(DIM), "Receiver found");
+        DL()->AddText(q + ImVec2(0, 68 * s), C(MUTED), "Move it to wake it.");
     } else {
-        DL()->AddText(q + ImVec2(0, 46 * s), C(DIM), "Plug in its receiver");
-        DL()->AddText(q + ImVec2(0, 62 * s), C(DIM), "or cable.");
+        DL()->AddText(q + ImVec2(0, 49 * s), C(DIM), "Plug in its receiver");
+        DL()->AddText(q + ImVec2(0, 68 * s), C(DIM), "or cable.");
     }
     ImGui::PopFont();
 }
@@ -1828,14 +1837,14 @@ static void pageDpi(const DeviceStatus& d) {
 
     ImGui::Dummy(ImVec2(0, 6 * s));
     float half = (avail - 14 * s) / 2;
-    float cardH = 168 * s;
+    float cardH = 188 * s;
     beginCard("##sniper", ImVec2(half, cardH));
     cardTitle("DPI shift (sniper)", "Hold a button set to \"DPI shift\" for precise aim. Set one on the Buttons page.");
     ImGui::PushFont(fTitle);
     ImGui::Text("%d", ms.shiftDpi);
     ImGui::PopFont();
     ImGui::SameLine();
-    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 6 * s);
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + 8 * s);
     ImGui::TextDisabled("DPI");
     ImGui::SetNextItemWidth(-1);
     int sv = ms.shiftDpi;
@@ -2000,7 +2009,7 @@ static void pageButtons(const DeviceStatus& d) {
         ImGui::PushID(btn);
         beginCard("##row", ImVec2(ImGui::GetContentRegionAvail().x, 0), sel ? CARD_HI : CARD);
         ImVec2 rp = ImGui::GetCursorScreenPos();
-        ImGui::InvisibleButton("##hdr", ImVec2(ImGui::GetContentRegionAvail().x, 40 * s));
+        ImGui::InvisibleButton("##hdr", ImVec2(ImGui::GetContentRegionAvail().x, 46 * s));
         if (ImGui::IsItemClicked()) g_selBtn = btn;
         // the number matches the picture; plain figures, no badge
         char num[4];
@@ -2013,7 +2022,7 @@ static void pageButtons(const DeviceStatus& d) {
         ImGui::PushFont(fSmall);
         Binding cb = ms.get(btn);
         std::string sum = cb.act == Act::Default ? defaultLabel(btn, mm) : bindingSummary(cb, app::cfg);
-        DL()->AddText(rp + ImVec2(32 * s, 22 * s), C(cb.act == Act::Default ? MUTED : TEXT_SOFT), sum.c_str());
+        DL()->AddText(rp + ImVec2(32 * s, 24 * s), C(cb.act == Act::Default ? MUTED : TEXT_SOFT), sum.c_str());
         ImGui::PopFont();
         if (sel) {
             ImGui::Dummy(ImVec2(0, 4 * s));
@@ -2144,7 +2153,7 @@ static void customStepsEditor(Macro* m) {
         itemFxBegin(ImGui::GetID("##fx"));
         stepIcon(st.kind, rp + ImVec2(4 * s, 7 * s));
         ImGui::SetCursorScreenPos(rp + ImVec2(32 * s, 2 * s));
-        ImGui::SetNextItemWidth(120 * s);
+        ImGui::SetNextItemWidth(140 * s);
         if (beginCombo("##kind", stepKindName(st.kind))) {
             for (int k = 0; k < (int)StepKind::COUNT; ++k)
                 if (ImGui::Selectable(stepKindName((StepKind)k), (int)st.kind == k)) {
@@ -2162,11 +2171,11 @@ static void customStepsEditor(Macro* m) {
         ImGui::SameLine(0, 8 * s);
         if (st.kind == StepKind::KeyDown || st.kind == StepKind::KeyUp) {
             uint8_t vk = (uint8_t)st.value;
-            if (keyField("k", &vk, {2, m->id, i}, 140 * s)) st.value = vk, g_dirty = true;
+            if (keyField("k", &vk, {2, m->id, i}, 150 * s)) st.value = vk, g_dirty = true;
         } else if (st.kind == StepKind::MouseDown || st.kind == StepKind::MouseUp) {
-            if (mouseCombo("##mb", &st.value, 140 * s)) g_dirty = true;
+            if (mouseCombo("##mb", &st.value, 150 * s)) g_dirty = true;
         } else {
-            ImGui::SetNextItemWidth(140 * s);
+            ImGui::SetNextItemWidth(150 * s);
             if (ImGui::DragInt("##ms", &st.value, 1.f, 0, 60000, "%d ms", ImGuiSliderFlags_AlwaysClamp)) g_dirty = true;
         }
         ImGui::SameLine();
@@ -2179,7 +2188,7 @@ static void customStepsEditor(Macro* m) {
         ImGui::PushStyleColor(ImGuiCol_Text, V(DANGER_TEXT));
         if (button(I_CANCEL, ImVec2(30 * s, 0))) remove = i;
         ImGui::PopStyleColor(2);
-        ImGui::SetCursorScreenPos(rp + ImVec2(0, 40 * s));
+        ImGui::SetCursorScreenPos(rp + ImVec2(0, 42 * s));
         ImGui::Dummy(ImVec2(0, 0));
         itemFxEnd(localPos(rp));
         ImGui::PopID();
@@ -2230,7 +2239,7 @@ static void templatePicker() {
         for (auto& t : ts) {
             ImGui::PushID(t.title);
             ImVec2 p = ImGui::GetCursorScreenPos();
-            float w = ImGui::GetContentRegionAvail().x, h = 50 * s;
+            float w = ImGui::GetContentRegionAvail().x, h = kListRowH * s;
             if (ImGui::InvisibleButton("##t", ImVec2(w, h))) {
                 Macro m = makeTemplate(t.kind, newId());
                 app::cfg.macros.push_back(m);
@@ -2246,10 +2255,10 @@ static void templatePicker() {
             DL()->AddText(ImVec2(std::round(p.x + 12 * s), std::round(p.y + (h - is.y) / 2)), C(hov ? TEXT : TEXT_SOFT), t.icon);
             ImGui::PopFont();
             ImGui::PushFont(fSemi);
-            DL()->AddText(p + ImVec2(44 * s, 7 * s), C(TEXT), t.title);
+            DL()->AddText(p + ImVec2(44 * s, 8 * s), C(TEXT), t.title);
             ImGui::PopFont();
             ImGui::PushFont(fSmall);
-            DL()->AddText(p + ImVec2(44 * s, 27 * s), C(MUTED), t.desc);
+            DL()->AddText(p + ImVec2(44 * s, 31 * s), C(MUTED), t.desc);
             ImGui::PopFont();
             ImGui::PopID();
         }
@@ -2335,7 +2344,7 @@ static void pageMacros() {
         ImVec2 rp = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         itemFxBegin(ImGui::GetID("##fx"));  // rows fade in when added and slide up when one above is deleted
-        ImGui::InvisibleButton("##m", ImVec2(w, 50 * s));
+        ImGui::InvisibleButton("##m", ImVec2(w, kListRowH * s));
         bool sel = g_selMacro == m.id, hov = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) {
             g_selMacro = m.id;
@@ -2343,24 +2352,24 @@ static void pageMacros() {
         }
         float hv = tw(ImGui::GetID("##hv"), hov && !sel ? 1.f : 0.f, fd(motion::kFast));
         float sv = tw(ImGui::GetID("##sv"), sel ? 1.f : 0.f, fd(motion::kStandard));
-        if (hv > 0.f) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(HOVER_OVL, (int)(HOVER_A * hv)), 8 * s);
+        if (hv > 0.f) DL()->AddRectFilled(rp, rp + ImVec2(w, kListRowH * s), C(HOVER_OVL, (int)(HOVER_A * hv)), 8 * s);
         if (sv > 0.f) {
-            DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(0xFFFFFF, (int)(13 * sv)), 8 * s);
-            DL()->AddRectFilled(rp + ImVec2(0, 15 * s), rp + ImVec2(2 * s, 35 * s), C(ACCENT, (int)(255 * sv)), 1 * s);
+            DL()->AddRectFilled(rp, rp + ImVec2(w, kListRowH * s), C(0xFFFFFF, (int)(13 * sv)), 8 * s);
+            DL()->AddRectFilled(rp + ImVec2(0, 18 * s), rp + ImVec2(2 * s, 38 * s), C(ACCENT, (int)(255 * sv)), 1 * s);
         }
         bool running = actions::macroRunning(m.id);
         ImGui::PushFont(fSemi);
-        DL()->PushClipRect(rp, rp + ImVec2(w - 24 * s, 50 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 7 * s), C(m.enabled ? TEXT : DIM), m.name.c_str());
+        DL()->PushClipRect(rp, rp + ImVec2(w - 24 * s, kListRowH * s), true);
+        DL()->AddText(rp + ImVec2(12 * s, 8 * s), C(m.enabled ? TEXT : DIM), m.name.c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
-        DL()->PushClipRect(rp, rp + ImVec2(w - 6 * s, 50 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 28 * s), C(m.enabled ? MUTED : DIM),
+        DL()->PushClipRect(rp, rp + ImVec2(w - 6 * s, kListRowH * s), true);
+        DL()->AddText(rp + ImVec2(12 * s, 31 * s), C(m.enabled ? MUTED : DIM),
                       ((m.enabled ? "" : "Off  ·  ") + macroSummary(m)).c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
-        if (running) statusDot(rp + ImVec2(w - 14 * s, 17 * s), GREEN, 3.5f * s);
+        if (running) statusDot(rp + ImVec2(w - 14 * s, 19 * s), GREEN, 3.5f * s);
         itemFxEnd(localPos(rp));
         ImGui::PopID();
     }
@@ -2656,28 +2665,28 @@ static void pageProfiles() {
         ImVec2 rp = ImGui::GetCursorScreenPos();
         float w = ImGui::GetContentRegionAvail().x;
         itemFxBegin(ImGui::GetID("##fx"));  // rows fade in when added and slide up when one above is deleted
-        ImGui::InvisibleButton("##p", ImVec2(w, 50 * s));
+        ImGui::InvisibleButton("##p", ImVec2(w, kListRowH * s));
         bool sel = g_selProfile == p.id, hov = ImGui::IsItemHovered();
         if (ImGui::IsItemClicked()) g_selProfile = p.id;
         float hv = tw(ImGui::GetID("##hv"), hov && !sel ? 1.f : 0.f, fd(motion::kFast));
         float sv = tw(ImGui::GetID("##sv"), sel ? 1.f : 0.f, fd(motion::kStandard));
-        if (hv > 0.f) DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(HOVER_OVL, (int)(HOVER_A * hv)), 8 * s);
+        if (hv > 0.f) DL()->AddRectFilled(rp, rp + ImVec2(w, kListRowH * s), C(HOVER_OVL, (int)(HOVER_A * hv)), 8 * s);
         if (sv > 0.f) {
-            DL()->AddRectFilled(rp, rp + ImVec2(w, 50 * s), C(0xFFFFFF, (int)(13 * sv)), 8 * s);
-            DL()->AddRectFilled(rp + ImVec2(0, 15 * s), rp + ImVec2(2 * s, 35 * s), C(ACCENT, (int)(255 * sv)), 1 * s);
+            DL()->AddRectFilled(rp, rp + ImVec2(w, kListRowH * s), C(0xFFFFFF, (int)(13 * sv)), 8 * s);
+            DL()->AddRectFilled(rp + ImVec2(0, 18 * s), rp + ImVec2(2 * s, 38 * s), C(ACCENT, (int)(255 * sv)), 1 * s);
         }
         ImGui::PushFont(fSemi);
-        DL()->PushClipRect(rp, rp + ImVec2(w - 26 * s, 50 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 7 * s), C(TEXT), p.name.c_str());
+        DL()->PushClipRect(rp, rp + ImVec2(w - 26 * s, kListRowH * s), true);
+        DL()->AddText(rp + ImVec2(12 * s, 8 * s), C(TEXT), p.name.c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
         std::string sub = i == 0 ? "Desktop and other apps" : (p.exes.empty() ? "No programs linked" : p.exes[0] + (p.exes.size() > 1 ? "  +" + std::to_string(p.exes.size() - 1) : ""));
-        DL()->PushClipRect(rp, rp + ImVec2(w - 8 * s, 50 * s), true);
-        DL()->AddText(rp + ImVec2(12 * s, 28 * s), C(MUTED), sub.c_str());
+        DL()->PushClipRect(rp, rp + ImVec2(w - 8 * s, kListRowH * s), true);
+        DL()->AddText(rp + ImVec2(12 * s, 31 * s), C(MUTED), sub.c_str());
         DL()->PopClipRect();
         ImGui::PopFont();
-        if (p.id == app::activeProfileId) statusDot(rp + ImVec2(w - 14 * s, 17 * s), GREEN, 3.f * s);
+        if (p.id == app::activeProfileId) statusDot(rp + ImVec2(w - 14 * s, 19 * s), GREEN, 3.f * s);
         itemFxEnd(localPos(rp));
         ImGui::PopID();
     }
