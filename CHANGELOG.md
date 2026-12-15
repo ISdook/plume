@@ -1,4 +1,5 @@
 ## 2.0.0
+- **Larger, clearer text**: text is bigger on every screen (16 px, with 14 px descriptions), letters render sharper, and grey descriptions and sidebar labels are brighter in Dark and OLED. The tray menu and the on-screen DPI popup got bigger text too
 - **A calmer, handcrafted look**: every screen was rebuilt on one Cinematic Glass design. Colour is now almost all neutral, and the accent only marks what's selected, the main button, slider fills and keyboard focus
 - **Dark and OLED, refined**: Dark is a near-black charcoal with frosted glass cards, and OLED stays pure black with dark glass on top. The warm glow and gradients are gone, replaced by thin hairline edges and a faint light line along the top of each panel
 - **One set of icons**: emoji, mixed symbols and the old logo picture became one set of thin line icons, in the window and the tray menu

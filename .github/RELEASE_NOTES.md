@@ -2,14 +2,23 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-1.9.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-1.9.0.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-2.0.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-2.0.0.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 1.9.0
+## What's new in 2.0.0
+- **Larger, clearer text**: bigger text on every screen, sharper letters, and brighter descriptions in Dark and OLED
+- **A calmer, handcrafted look**: every screen rebuilt on one Cinematic Glass design, with colour kept for what's selected
+- **Dark and OLED, refined**: near-black charcoal with frosted glass, or pure black with dark glass, set apart by thin hairline edges
+- **One set of thin line icons** in the window and the tray menu
+- **Cleaner controls**: steady slider readouts, dropdowns that shorten long names, one light knob on every switch
+- **Six muted accent presets** plus your own colour
+- **Fixes**: icon sizes, slider arrow keys, pickers overlapping the title on small windows, and more
+
+## Also new in 1.9.0
 - **Frosted Dark**: deep midnight background, frosted glass cards, a soft warm glow and thin hairline edges
 - **Pure black OLED**: background, sidebar and cards all pure black, set apart by thin white lines
 - **Steel blue accent** is the new default (your own accent colour is kept); Plume violet is still in the list
