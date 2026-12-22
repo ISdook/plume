@@ -75,6 +75,13 @@ static const char* kWords[] = {"glass", "theme", "tray", "update", "mouse", "zoo
 // so pages that need a device can be rendered and measured.
 static bool demo = getenv("PLUME_DEMO") && *getenv("PLUME_DEMO");
 static void demoStep() {
+    // the made-up mouse reports the DPI of the active stage, as a real one does (so the header and pills agree)
+    int demoDpi = 1600;
+    {
+        MouseSettings ms = app::activeSettings();
+        int st = app::currentStage;
+        if (st >= 0 && st < (int)ms.stages.size()) demoDpi = ms.stages[st];
+    }
     // PLUME_FLYOUT=<path.bmp>: after the window has settled, paint the tray menu into that file (PLUME_FLYHOT: the
     // hovered item's index), then go on as usual
     static int demoFrames = 0;
@@ -90,7 +97,7 @@ static void demoStep() {
         std::lock_guard<std::mutex> lk(app::devMx);
         DeviceStatus& d = app::dev;
         d.state = DeviceStatus::Connected, d.name = "PRO X SUPERLIGHT", d.via = "LIGHTSPEED receiver";
-        d.battery = 87, d.charging = false, d.currentDpi = 1600, d.currentHz = 1000, d.hasDpi = d.hasRate = true;
+        d.battery = 87, d.charging = false, d.currentDpi = demoDpi, d.currentHz = 1000, d.hasDpi = d.hasRate = true;
         d.hostMode = true, d.hasBattery = true, d.rates = {125, 250, 500, 1000, 2000, 4000, 8000};
     }
     static bool once = false;
