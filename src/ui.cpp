@@ -1768,7 +1768,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     ImGui::SetCursorPos(ImVec2(22 * s, 22 * s));
     ImGui::PushFont(fTitle);
     float lh = ImGui::GetTextLineHeight();
-    int mpx = (int)std::lround(34 * s);
+    int mpx = (int)std::lround(40 * s);
     ImVec2 mp = ImGui::GetCursorScreenPos() + ImVec2(0, std::round((lh - mpx) * 0.5f));
     if (ID3D11ShaderResourceView* mark = markTexture(mpx)) {
         ImGui::Dummy(ImVec2((float)mpx, lh));
