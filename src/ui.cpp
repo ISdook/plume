@@ -139,6 +139,24 @@ static int g_selMacro = -1;  // macro id
 static int g_selProfile = -1;
 static bool g_dirty = false;
 
+// Settings pages, in the order the sidebar lists them, under small group headings (AniTrack's layout).
+enum SetCat { SC_STARTUP, SC_LOOK, SC_DEVICES, SC_UPDATES, SC_DATA, SC_ADVANCED, SC_ABOUT, SC_COUNT };
+struct SetCatInfo { const char* icon; const char* name; const char* sub; };
+static const SetCatInfo kSetCats[SC_COUNT] = {
+    {I_POWER, "General", "Starting with Windows, closing the window and the tray icon."},
+    {I_COLOR, "Appearance", "Theme, glass and accent colour."},
+    {I_MOUSE, "Devices & profiles", "Your mouse and how game profiles switch."},
+    {I_REFRESH, "Updates", "New versions and what changed."},
+    {I_FOLDER, "Backup & data", "Where your profiles, macros and settings are kept."},
+    {I_SHIELD, "Advanced", "Administrator rights, and closing Plume completely."},
+    {I_INFO, "About", "What Plume is and where it comes from."},
+};
+struct SetGroup { const char* name; int first; };
+static const SetGroup kSetGroups[] = {{"GENERAL", SC_STARTUP}, {"DEVICES", SC_DEVICES}, {"APP", SC_UPDATES}};
+static int g_setCat = SC_LOOK;
+static int g_beforeSettings = P_HOME;  // the page Settings was opened from (its Done button goes back there)
+static bool g_navFilled = false;       // navigation pills drawn as filled accent pills (the Settings sidebar)
+
 // key capture (target resolved every frame so it can't dangle)
 struct CaptureTarget {
     int type = 0;  // 0 none, 1 binding (a=profile id, b=button), 2 macro step (a=macro id, b=step index),
@@ -1467,12 +1485,20 @@ static void navPill(ImGuiWindow* win, ImVec2 p, float w) {
     ImGui::GetStyle().Alpha = 1.f;
     // a quiet raised row (8px radius) with a short accent bar on its left edge; both slide to the new page together
     ImVec2 a0(p.x, win->Pos.y - win->Scroll.y + y), a1(p.x + w, a0.y + np.h);
+    float pr = g_navFilled ? (a1.y - a0.y) * 0.5f : 8 * s;  // Settings: a filled capsule
+    if (g_navFilled) DL()->AddRectFilled(a0, a1, C(ACCENT, (int)(78 * a)), pr);  // the accent fill under the glass
     if (liquid()) {  // a clear Liquid Glass capsule gliding over the glass navigation
-        lg::Shape sh = lgShape(LG::Pill, 8 * s);
+        lg::Shape sh = lgShape(LG::Pill, pr);
         sh.tintA += T.navAlpha / 255.f;
+        if (g_navFilled) sh.accentRim *= 1.6f;
         liquidAt(DL(), a0, a1, sh, a);
     } else {
-        DL()->AddRectFilled(a0, a1, C(T.tint, (int)(T.navAlpha * a)), 8 * s);
+        DL()->AddRectFilled(a0, a1, C(T.tint, (int)(T.navAlpha * a)), pr);
+    }
+    if (g_navFilled) {
+        DL()->AddRect(a0, a1, C(ACCENT_TEXT, (int)(110 * a)), pr, 0, std::max(1.f, s));
+        ImGui::GetStyle().Alpha = keep;
+        return;  // a filled pill needs no side bar
     }
     float bh = 16 * s, by = std::round(a0.y + (np.h - bh) * 0.5f);
     DL()->AddRectFilled(ImVec2(a0.x, by), ImVec2(a0.x + 3 * s, by + bh), C(ACCENT_TEXT, (int)(255 * a)), 1.5f * s);
@@ -1619,7 +1645,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
             ImVec2 bp = ImGui::GetCursorScreenPos();
             bool go = ImGui::InvisibleButton("##updbadge", ImVec2(bw, bh));
             bool hov = ImGui::IsItemHovered();
-            if (go) g_page = P_SETTINGS;
+            if (go) g_page = P_SETTINGS, g_setCat = SC_UPDATES;
             float hv = tw(ImGui::GetID("##updhv"), hov ? 1.f : 0.f, fd(motion::kFast));
             // a glass row like the device card; the accent dot is the only colour
             if (liquid()) {
@@ -3088,7 +3114,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
                            bool showStrength = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
-    cardTitle("Look and colour");
+    cardTitle("Look and colour", "How Plume's windows look. Changes show straight away.");
 
     if (showTheme) {
         float segW = 200 * s;
@@ -3215,15 +3241,6 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
 
 // The Settings page: categories on the left (with search), the chosen category's cards on the right.
 // Every setting keeps its storage key and default; changing one saves it straight away (g_dirty).
-enum SetCat { SC_LOOK, SC_STARTUP, SC_DEVICES, SC_UPDATES, SC_ADVANCED, SC_COUNT };
-struct SetCatInfo { const char* icon; const char* name; const char* sub; };
-static const SetCatInfo kSetCats[SC_COUNT] = {
-    {I_COLOR, "Appearance", "Theme, glass and accent colour."},
-    {I_POWER, "Startup & tray", "Sign-in, closing the window and the tray icon."},
-    {I_MOUSE, "Devices & profiles", "Your mouse and how game profiles switch."},
-    {I_REFRESH, "Updates & about", "New versions and what changed."},
-    {I_SHIELD, "Advanced", "Administrator rights and your settings file."},
-};
 struct SetEntry { int cat; const char* id; const char* label; const char* keys; };
 // what the search box looks through (label, the category name and these extra words)
 static const SetEntry kSetEntries[] = {
@@ -3243,12 +3260,11 @@ static const SetEntry kSetEntries[] = {
     {SC_UPDATES, "version", "Check for updates", "update version download install github release"},
     {SC_UPDATES, "autoUpdate", "Update automatically", "auto update automatic install"},
     {SC_UPDATES, "whatsNew", "What's new", "changelog changes release notes new"},
-    {SC_UPDATES, "about", "About Plume", "about hid++ g hub logitech version"},
+    {SC_ABOUT, "about", "About Plume", "about hid++ g hub logitech version github"},
     {SC_ADVANCED, "runAsAdmin", "Start with administrator rights", "admin administrator elevated uac games restart"},
-    {SC_ADVANCED, "folder", "Open settings folder", "config json file folder appdata backup"},
+    {SC_DATA, "folder", "Open settings folder", "config json file folder appdata backup restore data"},
     {SC_ADVANCED, "exit", "Exit Plume", "quit close exit stop danger"},
 };
-static int g_setCat = SC_LOOK;
 static std::string g_setSearch;
 
 static std::string lowerAscii(std::string t) {
@@ -3341,7 +3357,7 @@ static void settingsStartup() {
     Settings& st = app::cfg.s;
     if (showAny({"startWithWindows", "startMinimized"})) {
         beginCard("##startup", ImVec2(-1, 0));
-        cardTitle("When Windows starts");
+        cardTitle("When Windows starts", "How Plume comes up when you sign in.");
         if (toggleSetting("startWithWindows", "Start with Windows", "Plume starts quietly in the tray when you sign in.",
                           &st.startWithWindows)) {
             g_dirty = true;
@@ -3355,7 +3371,7 @@ static void settingsStartup() {
     }
     if (showAny({"closeToTray", "trayBattery"})) {
         beginCard("##tray", ImVec2(-1, 0));
-        cardTitle("Tray icon");
+        cardTitle("Tray icon", "The Plume icon by the clock, and closing this window.");
         if (toggleSetting("closeToTray", "Keep running in the tray",
                           "Closing this window keeps your settings working in the background.", &st.closeToTray))
             g_dirty = true;
@@ -3374,7 +3390,7 @@ static void settingsDevices(const DeviceStatus& d) {
     Settings& st = app::cfg.s;
     if (showAny({"mouse", "restoreOnboard"})) {
         beginCard("##device", ImVec2(-1, 0));
-        cardTitle("Mouse");
+        cardTitle("Mouse", "The mouse Plume is talking to right now.");
         if (showSet("mouse")) {
             std::string label, help;
             if (d.state == DeviceStatus::Connected) {
@@ -3405,14 +3421,12 @@ static void settingsDevices(const DeviceStatus& d) {
         if (toggleSetting("restoreOnboard", "Hand control back to the mouse on exit",
                           "When Plume closes, the mouse uses the profile saved on it.", &st.restoreOnboard))
             g_dirty = true;
-        if (showSet("mouse"))
-            muted("Quit G HUB first. With both running, settings jump around.");
         endCard();
         ImGui::Dummy(ImVec2(0, 6 * s));
     }
     if (showAny({"autoSwitch", "osd"})) {
         beginCard("##behave", ImVec2(-1, 0));
-        cardTitle("Game profiles");
+        cardTitle("Game profiles", "What happens when you switch to a game.");
         if (toggleSetting("autoSwitch", "Automatic game profiles", "Switch profiles when a linked game is in focus.", &st.autoSwitch)) {
             g_dirty = true;
             if (st.autoSwitch) {
@@ -3431,7 +3445,7 @@ static void settingsUpdates() {
     Settings& st = app::cfg.s;
     if (showAny({"version", "autoUpdate", "whatsNew"})) {
         beginCard("##updates", ImVec2(-1, 0));
-        cardTitle("Updates");
+        cardTitle("Updates", "Plume checks GitHub for new versions.");
         if (showSet("version")) {
             updater::Status us = updater::status();
             bool busy = us.state == updater::State::Checking || us.state == updater::State::Downloading ||
@@ -3502,11 +3516,14 @@ static void settingsUpdates() {
         endCard();
         ImGui::Dummy(ImVec2(0, 6 * s));
     }
+}
+
+static void settingsAbout() {
     if (showSet("about")) {
         beginCard("##about", ImVec2(-1, 0));
-        cardTitle("About");
-        muted("Plume " PLUME_VERSION " is a small stand-in for G HUB. It talks to Logitech devices directly over HID++ "
-              "through the standard Windows driver, so no other Logitech software is needed.");
+        cardTitle("Plume " PLUME_VERSION, "A small stand-in for G HUB.");
+        muted("It talks to Logitech devices directly over HID++ through the standard Windows driver, so no other Logitech "
+              "software is needed.");
         muted("New versions come from github.com/" PLUME_REPO ".");
         endCard();
         ImGui::Dummy(ImVec2(0, 6 * s));
@@ -3515,9 +3532,9 @@ static void settingsUpdates() {
 
 static void settingsAdvanced() {
     Settings& st = app::cfg.s;
-    if (showAny({"runAsAdmin", "folder"})) {
+    if (showSet("runAsAdmin")) {
         beginCard("##advanced", ImVec2(-1, 0));
-        cardTitle("Administrator and files");
+        cardTitle("Administrator rights", "Only needed for games that run as administrator.");
         if (toggleSetting("runAsAdmin", "Start with administrator rights",
                           "For remaps and macros in games that run as administrator. Windows asks once.",
                           &st.runAsAdmin)) {
@@ -3535,21 +3552,12 @@ static void settingsAdvanced() {
                 rowEnd();
             }
         }
-        if (showSet("folder")) {
-            const char* of = I_FOLDER "  Open folder";
-            rowBegin("Settings folder", "Holds config.json. Copy it to back up profiles, macros and settings.", buttonW(of));
-            if (button(of)) {
-                std::wstring dir = configDir();
-                ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
-            }
-            rowEnd();
-        }
         endCard();
         ImGui::Dummy(ImVec2(0, 6 * s));
     }
     if (showSet("exit")) {
         beginCard("##danger", ImVec2(-1, 0));
-        cardTitle("Exit");
+        cardTitle("Exit", "Close Plume completely, tray icon included.");
         const char* ex = I_POWER "  Exit Plume";
         rowBegin("Exit Plume", "Closes Plume and its tray icon.", buttonW(ex, true));
         if (dangerButton(ex)) ImGui::OpenPopup("##confirmexit");
@@ -3560,6 +3568,75 @@ static void settingsAdvanced() {
         endCard();
         ImGui::Dummy(ImVec2(0, 6 * s));
     }
+}
+
+static void settingsData() {
+    if (showSet("folder")) {
+        beginCard("##data", ImVec2(-1, 0));
+        cardTitle("Your settings file", "Profiles, macros and settings all live in one file, config.json.");
+        const char* of = I_FOLDER "  Open folder";
+        rowBegin("Settings folder", "Holds config.json. Copy it to back up profiles, macros and settings.", buttonW(of));
+        if (button(of)) {
+            std::wstring dir = configDir();
+            ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        }
+        rowEnd();
+        endCard();
+        ImGui::Dummy(ImVec2(0, 6 * s));
+    }
+}
+
+// "Good to know": a short list under a page's cards (AniTrack's layout), facts about the page's settings
+static void goodToKnow(int cat) {
+    const char* tips[4] = {};
+    switch (cat) {
+        case SC_STARTUP:
+            tips[0] = "With \"Keep running in the tray\" on, closing the window keeps remaps, macros and profiles working.";
+            tips[1] = "Click the tray icon for the tray menu: profiles, DPI stages and battery.";
+            break;
+        case SC_LOOK:
+            tips[0] = "OLED keeps the background pure black, so those pixels stay off.";
+            tips[1] = T.glass == theme::Liquid ? "Glass strength and Glow are kept separately for Dark and OLED."
+                                               : "Liquid Glass adds bending, light on the edges and two more sliders.";
+            tips[2] = "With Windows' transparency effects off, Plume uses Solid glass.";
+            break;
+        case SC_DEVICES:
+            tips[0] = "Quit G HUB first. With both running, settings jump around.";
+            tips[1] = "Each mouse keeps its own DPI, polling rate and buttons.";
+            break;
+        case SC_UPDATES:
+            tips[0] = "New versions come from github.com/" PLUME_REPO ".";
+            tips[1] = "Automatic updates wait until you're not in a game.";
+            break;
+        case SC_DATA:
+            tips[0] = "To restore a backup, close Plume completely, put config.json back, then open Plume.";
+            break;
+        case SC_ADVANCED:
+            tips[0] = "Exiting stops remaps, macros and game profiles until you open Plume again.";
+            break;
+        case SC_ABOUT:
+            tips[0] = "\"What's new\" on the Updates page lists the changes in each version.";
+            break;
+    }
+    if (!tips[0]) return;
+    ImGui::Dummy(ImVec2(0, 6 * s));
+    textColored(fSemi, TEXT_SOFT, "Good to know");
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    ImGui::PushFont(fSmall);
+    for (const char* tip : tips) {
+        if (!tip) continue;
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        float fh = ImGui::GetFontSize();
+        statusDot(p + ImVec2(4 * s, std::round(fh * 0.5f + 1 * s)), ACCENT_TEXT, 2.5f * s);
+        ImGui::SetCursorScreenPos(p + ImVec2(16 * s, 0));
+        ImGui::PushTextWrapPos(0);
+        ImGui::PushStyleColor(ImGuiCol_Text, V(MUTED));
+        ImGui::TextWrapped("%s", tip);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+        ImGui::Dummy(ImVec2(0, 2 * s));
+    }
+    ImGui::PopFont();
 }
 
 static void settingsCategory(int cat, const DeviceStatus& d) {
@@ -3574,15 +3651,31 @@ static void settingsCategory(int cat, const DeviceStatus& d) {
         case SC_STARTUP: settingsStartup(); break;
         case SC_DEVICES: settingsDevices(d); break;
         case SC_UPDATES: settingsUpdates(); break;
+        case SC_DATA: settingsData(); break;
         case SC_ADVANCED: settingsAdvanced(); break;
+        case SC_ABOUT: settingsAbout(); break;
     }
 }
 
 static void pageSettings(const DeviceStatus& d) {
-    ImGui::PushFont(fTitle);
-    ImGui::TextUnformatted("Settings");
-    ImGui::PopFont();
-    muted("Plume " PLUME_VERSION ". Changes are saved as you make them.");
+    // header: the title, and Done on the right (back to the page Settings was opened from)
+    {
+        ImVec2 hp = ImGui::GetCursorPos();
+        float avail = ImGui::GetContentRegionAvail().x;
+        ImGui::PushFont(fTitle);
+        ImGui::TextUnformatted("Settings");
+        ImGui::PopFont();
+        muted("Changes are saved as you make them.");
+        ImVec2 after = ImGui::GetCursorPos();
+        const char* done = "Done";
+        float bw = std::max(96 * s, buttonW(done, true));
+        ImGui::SetCursorPos(ImVec2(hp.x + avail - bw - 10 * s, hp.y + 4 * s));
+        if (accentButton(done, ImVec2(bw, 0))) {
+            g_page = g_beforeSettings;
+            g_capture = {};
+        }
+        ImGui::SetCursorPos(after);
+    }
     ImGui::Dummy(ImVec2(0, 6 * s));
     float availY = ImGui::GetContentRegionAvail().y - 4 * s;
     float navW = 220 * s;
@@ -3600,7 +3693,7 @@ static void pageSettings(const DeviceStatus& d) {
     while (!q.empty() && q.back() == ' ') q.pop_back();
     while (!q.empty() && q.front() == ' ') q.erase(0, 1);
 
-    // ---- left: search + categories
+    // ---- left (LiteDock's look, AniTrack's structure): badge, search, then the pages under group headings
     if (narrow) {
         ImGui::SetNextItemWidth(-1);
         inputTextHint("##setsearch", I_SEARCH "  Search settings", &g_setSearch, ImGuiInputTextFlags_EscapeClearsAll);
@@ -3624,13 +3717,51 @@ static void pageSettings(const DeviceStatus& d) {
         ImGui::Dummy(ImVec2(0, 4 * s));
         availY = ImGui::GetContentRegionAvail().y - 4 * s;
     } else {
-    beginCard("##setnav", ImVec2(navW, 0));
+    beginCard("##setnav", ImVec2(navW, availY));
+    {  // LiteDock's badge: the app mark on an accent tile, the name and the version
+        ImVec2 bp = ImGui::GetCursorScreenPos();
+        float bs = 40 * s;
+        DL()->AddRectFilled(bp, bp + ImVec2(bs, bs), C(ACCENT), 11 * s);
+        DL()->AddRect(bp, bp + ImVec2(bs, bs), C(0xFFFFFF, 50), 11 * s, 0, std::max(1.f, s));
+        specularEdge(DL(), bp, bp + ImVec2(bs, bs), 11 * s, 90);
+        ImGui::PushFont(fHead);
+        ImVec2 ms = ImGui::CalcTextSize(I_MARK);
+        DL()->AddText(ImFloor(bp + (ImVec2(bs, bs) - ms) * 0.5f), C(ON_ACCENT), I_MARK);
+        ImGui::PopFont();
+        // name and version stacked, centred on the tile
+        ImGui::PushFont(fSemi);
+        float h1 = ImGui::GetFontSize();
+        ImGui::PopFont();
+        ImGui::PushFont(fSmall);
+        float h2 = ImGui::GetFontSize();
+        ImGui::PopFont();
+        float ty = std::round(bp.y + (bs - h1 - h2 - 2 * s) * 0.5f), tx = bp.x + bs + 12 * s;
+        ImGui::PushFont(fSemi);
+        DL()->AddText(ImVec2(tx, ty), C(TEXT), "Plume");
+        ImGui::PopFont();
+        ImGui::PushFont(fSmall);
+        DL()->AddText(ImVec2(tx, ty + h1 + 2 * s), C(MUTED), "Version " PLUME_VERSION);
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(bs, bs));
+        ImGui::Dummy(ImVec2(0, 4 * s));
+    }
     if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_RouteGlobal)) ImGui::SetKeyboardFocusHere();
     ImGui::SetNextItemWidth(-1);
     inputTextHint("##setsearch", I_SEARCH "  Search settings", &g_setSearch, ImGuiInputTextFlags_EscapeClearsAll);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Search all settings (Ctrl+F). Esc clears it.");
-    ImGui::Dummy(ImVec2(0, 6 * s));
+    ImGui::Dummy(ImVec2(0, 2 * s));
+    // the pages scroll inside the sidebar card if a short window can't show them all
+    ImGui::BeginChild("##setpages", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
+    g_navFilled = true;
+    int group = 0;
     for (int c = 0; c < SC_COUNT; ++c) {
+        if (group < IM_ARRAYSIZE(kSetGroups) && kSetGroups[group].first == c) {  // small uppercase group heading
+            ImGui::Dummy(ImVec2(0, (group ? 10 : 4) * s));
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 14 * s);
+            textColored(fSmall, DIM, "%s", kSetGroups[group].name);
+            ImGui::Dummy(ImVec2(0, 0));
+            ++group;
+        }
         int hits = 0;
         if (!q.empty())
             for (const SetEntry& e : kSetEntries) hits += e.cat == c && setMatches(e, q);
@@ -3661,6 +3792,8 @@ static void pageSettings(const DeviceStatus& d) {
             q.clear();
         }
     }
+    g_navFilled = false;
+    ImGui::EndChild();
     endCard();
     ImGui::SameLine(0, 16 * s);
     }
@@ -3671,6 +3804,7 @@ static void pageSettings(const DeviceStatus& d) {
         g_setQuery = nullptr;
         setCatHeader(g_setCat);
         settingsCategory(g_setCat, d);
+        goodToKnow(g_setCat);
     } else {
         g_setQuery = &q;
         bool any = false;
@@ -3861,6 +3995,7 @@ static void drawFrame() {
         g_kbStatus = app::keyboards;
         g_wheelStatus = app::wheels;
     }
+    if (g_page != P_SETTINGS) g_beforeSettings = g_page;  // where Settings' Done button goes back to
     wheels::setTesting(g_page == P_WHEEL || g_page == P_WBUTTONS || g_page == P_WTEST);
     hooks::suspendHotkeys(g_capture.type != 0);  // let Plume capture e.g. F8 while you choose a key
     // Follow what's happening: a game profile turning on, a different mouse, the DPI button
