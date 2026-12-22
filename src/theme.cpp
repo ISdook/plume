@@ -78,7 +78,7 @@ static uint32_t readableOn(uint32_t c, uint32_t to, double ratio, std::initializ
 }
 
 // ---------------------------------------------------------------- palettes
-Palette build(int mode, uint32_t accent, int glass, int glow) {
+Palette build(int mode, uint32_t accent, int glass, int glow, int strength) {
     if (mode != Oled) mode = Dark;
     if (glass != Frosted && glass != Solid) glass = Liquid;
     accent &= 0xFFFFFF;
@@ -151,6 +151,15 @@ Palette build(int mode, uint32_t accent, int glass, int glow) {
 
     // Solid: opaque surfaces with crisp, slightly stronger edges and no light effects (also what Windows'
     // "Transparency effects: off" asks for). Frosted keeps the layered fills; only Liquid uses the GPU pass.
+    // Glass strength scales the optics, never the smoke behind text
+    {
+        float k = std::clamp(strength, 0, strengthMax(mode)) / 100.f;
+        p.lgStrength = k;
+        p.lgBlur *= k, p.lgRefract *= k;
+        p.lgSaturate = 1.f + (p.lgSaturate - 1.f) * k;
+        p.lgSpecTop = std::min(0.6f, p.lgSpecTop * k), p.lgSpecBottom = std::min(0.3f, p.lgSpecBottom * k);
+        p.lgRim = std::min(0.35f, p.lgRim * k), p.lgAccentRim = std::min(0.4f, p.lgAccentRim * k);
+    }
     if (glass == Frosted) p.ambientAlpha = 0;  // Frosted is 2.0.0's look: no light behind the glass
     if (glass == Solid) {
         p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
@@ -163,9 +172,10 @@ Palette build(int mode, uint32_t accent, int glass, int glow) {
     {
         // the Glow setting scales the brightness the light may reach (0 = no light at all)
         if (glow < 0) glow = mode == Oled ? kDefaultGlowOled : kDefaultGlowDark;
-        glow = std::clamp(glow, 0, kGlowMax);
-        // the brightness the light may add over the canvas: 100% is the designed strength
-        const double base = mode == Oled ? 0.022 : 0.050, lbg = luminance(p.bg);
+        glow = std::clamp(glow, 0, glowMax(mode));
+        // the brightness the light may add over the canvas at its brightest: 100% is the designed strength (on OLED
+        // that is the peak of the thin halo right at a panel's edge)
+        const double base = mode == Oled ? 0.020 : 0.050, lbg = luminance(p.bg);
         const double cap = lbg + (base - lbg) * glow / 100.0;
         if (glow == 0) p.ambientAlpha = 0;
         else if (p.ambientAlpha > 0) p.ambientAlpha = 255;  // the brightness cap below decides how strong it gets
@@ -233,7 +243,7 @@ Palette blend(const Palette& a, const Palette& b, float t) {
     p.lgTintA = cf(a.lgTintA, b.lgTintA), p.lgPopupTintA = cf(a.lgPopupTintA, b.lgPopupTintA), p.lgPillTintA = cf(a.lgPillTintA, b.lgPillTintA);
     p.lgSpecTop = cf(a.lgSpecTop, b.lgSpecTop), p.lgSpecBottom = cf(a.lgSpecBottom, b.lgSpecBottom), p.lgRim = cf(a.lgRim, b.lgRim);
     p.lgAccentRim = cf(a.lgAccentRim, b.lgAccentRim), p.lgBlur = cf(a.lgBlur, b.lgBlur), p.lgSaturate = cf(a.lgSaturate, b.lgSaturate);
-    p.lgRefract = cf(a.lgRefract, b.lgRefract), p.lgBezel = cf(a.lgBezel, b.lgBezel);
+    p.lgRefract = cf(a.lgRefract, b.lgRefract), p.lgBezel = cf(a.lgBezel, b.lgBezel), p.lgStrength = cf(a.lgStrength, b.lgStrength);
     return p;
 }
 
@@ -245,6 +255,7 @@ static uint32_t g_accent = kDefaultAccent;
 static int g_glass = kDefaultGlass;   // the user's choice
 static bool g_transp = true;          // Windows' transparency effects, read by set() and refreshSystem()
 static int g_glowDark = kDefaultGlowDark, g_glowOled = kDefaultGlowOled;
+static int g_strDark = kDefaultStrength, g_strOled = kDefaultStrength;
 static std::atomic<uint32_t> g_gen{1};
 
 bool motionEnabled() {
@@ -272,7 +283,8 @@ int effectiveGlass(int choice, bool transparencyOn) {
 }
 
 static void rebuild() {
-    Palette p = build(g_mode, g_accent, effectiveGlass(g_glass, g_transp), g_mode == Oled ? g_glowOled : g_glowDark);
+    Palette p = build(g_mode, g_accent, effectiveGlass(g_glass, g_transp), g_mode == Oled ? g_glowOled : g_glowDark,
+                      g_mode == Oled ? g_strOled : g_strDark);
     g_cur = p;
     g_gen.fetch_add(1);
 }
@@ -294,9 +306,16 @@ void set(int mode, uint32_t accent, int glass) {
 }
 void setGlow(int dark, int oled) {
     std::lock_guard<std::mutex> lk(g_mx);
-    dark = std::clamp(dark, 0, kGlowMax), oled = std::clamp(oled, 0, kGlowMax);
+    dark = std::clamp(dark, 0, kGlowMax), oled = std::clamp(oled, 0, kGlowMaxOled);
     if (dark == g_glowDark && oled == g_glowOled) return;
     g_glowDark = dark, g_glowOled = oled;
+    rebuild();
+}
+void setStrength(int dark, int oled) {
+    std::lock_guard<std::mutex> lk(g_mx);
+    dark = std::clamp(dark, 0, kStrengthMax), oled = std::clamp(oled, 0, kStrengthMaxOled);
+    if (dark == g_strDark && oled == g_strOled) return;
+    g_strDark = dark, g_strOled = oled;
     rebuild();
 }
 int glassChoice() {

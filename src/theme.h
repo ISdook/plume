@@ -21,8 +21,17 @@ enum Glass : int { Liquid = 0, Frosted = 1, Solid = 2 };
 constexpr int kDefaultGlass = Liquid;
 // Glow: strength of the coloured light behind Liquid Glass, in percent of the designed strength (0 = off).
 // Kept separately for Dark and OLED; OLED starts lower so its canvas stays mostly black.
-constexpr int kGlowMax = 140;
-constexpr int kDefaultGlowDark = 100, kDefaultGlowOled = 60;
+// OLED is kept OLED-friendly: its canvas stays #000000 and the light is only a thin, faint halo at the panels'
+// edges (no wide lit areas), with a lower range.
+constexpr int kGlowMax = 140, kGlowMaxOled = 100;
+constexpr int kDefaultGlowDark = 100, kDefaultGlowOled = 50;
+inline int glowMax(int mode) { return mode == Oled ? kGlowMaxOled : kGlowMax; }
+// Glass strength: the whole Liquid Glass effect (blur, bending, colour boost, bevels and rims) in percent of the
+// designed strength, per theme. 0 leaves plain smoked panels with a hairline; the smoke itself never changes, so
+// text contrast doesn't depend on it.
+constexpr int kStrengthMax = 150, kStrengthMaxOled = 120;  // OLED: no bright static rims at the top of the range
+constexpr int kDefaultStrength = 100;
+inline int strengthMax(int mode) { return mode == Oled ? kStrengthMaxOled : kStrengthMax; }
 
 struct Palette {
     int mode = Dark;     // Dark or Oled
@@ -63,6 +72,7 @@ struct Palette {
     float lgSpecTop, lgSpecBottom, lgRim;   // top-left specular bevel, bottom bounce rim, Fresnel rim
     float lgAccentRim;       // accent-tinted edge reflection
     float lgBlur, lgSaturate, lgRefract, lgBezel;  // backdrop blur (px), colour boost, rim refraction (px), rim width (px)
+    float lgStrength;        // Glass strength in effect, 0..1.5 (already applied to the lg* numbers above)
     int ambientAlpha;        // static accent-tinted glow on the canvas behind the floating glass (0..255 at its centre)
     uint32_t ambient;        // its colour: the accent's hue, made vivid so the light reads as colour, not grey
 
@@ -99,7 +109,8 @@ struct Palette {
 };
 
 // Build a palette. Any mode other than Oled builds Dark. `glass` is the style in effect (see effectiveGlass()).
-Palette build(int mode, uint32_t accent, int glass = kDefaultGlass, int glow = -1);  // glow -1: the mode's default
+// glow -1: the mode's default; strength in % (kDefaultStrength = the designed look)
+Palette build(int mode, uint32_t accent, int glass = kDefaultGlass, int glow = -1, int strength = kDefaultStrength);
 
 // Current palette, shared by every thread. set() rebuilds it and bumps generation(). The two-argument form keeps
 // the glass style; the style passed in is the user's choice, and the palette gets effectiveGlass() of it.
@@ -107,6 +118,7 @@ void set(int mode, uint32_t accent);
 void set(int mode, uint32_t accent, int glass);
 int glassChoice();          // the style the user chose (before Windows' transparency setting is applied)
 void setGlow(int dark, int oled);  // glow strength per mode (0..kGlowMax %); rebuilds the palette if it changed
+void setStrength(int dark, int oled);  // Glass strength per mode (0..kStrengthMax %); rebuilds if it changed
 // The style to draw: Solid when Windows' "Transparency effects" are off, else the choice.
 int effectiveGlass(int choice, bool transparencyOn);
 bool transparencyEnabled(); // Windows "Transparency effects" (Settings > Personalization > Colors); true off Windows

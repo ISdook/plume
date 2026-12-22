@@ -717,7 +717,8 @@ bool saveConfig(const Config& c) {
                      {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate},
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
                      {"accentV2", true},                         {"glass", theme::glassName(c.s.glass)},
-                     {"glowDark", c.s.glowDark},                 {"glowOled", c.s.glowOled}};
+                     {"glowDark", c.s.glowDark},                 {"glowOled", c.s.glowOled},
+                     {"strengthDark", c.s.strengthDark},         {"strengthOled", c.s.strengthOled}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -827,11 +828,13 @@ bool loadConfig(Config& c) {
             if (!s.value("accentV2", false) && n.s.accent == theme::kLegacyAccent) n.s.accent = theme::kDefaultAccent;
             n.s.glass = s.contains("glass") && s["glass"].is_string() ? theme::glassFromName(s["glass"].get<std::string>())
                                                                       : theme::kDefaultGlass;
-            auto pct = [&](const char* k, int def) {
-                return s.contains(k) && s[k].is_number_integer() ? std::clamp(s[k].get<int>(), 0, theme::kGlowMax) : def;
+            auto pct = [&](const char* k, int def, int mx) {
+                return s.contains(k) && s[k].is_number_integer() ? std::clamp(s[k].get<int>(), 0, mx) : def;
             };
-            n.s.glowDark = pct("glowDark", theme::kDefaultGlowDark);
-            n.s.glowOled = pct("glowOled", theme::kDefaultGlowOled);
+            n.s.glowDark = pct("glowDark", theme::kDefaultGlowDark, theme::kGlowMax);
+            n.s.glowOled = pct("glowOled", theme::kDefaultGlowOled, theme::kGlowMaxOled);
+            n.s.strengthDark = pct("strengthDark", theme::kDefaultStrength, theme::kStrengthMax);
+            n.s.strengthOled = pct("strengthOled", theme::kDefaultStrength, theme::kStrengthMaxOled);
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;

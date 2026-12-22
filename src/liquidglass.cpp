@@ -56,7 +56,8 @@ struct V2P { float4 pos : SV_POSITION; float2 px : TEXCOORD0; };
 
 V2P vsMain(uint id : SV_VertexID) {
     float2 c = float2(id & 1, id >> 1);
-    float2 p = lerp(rect.xy - 1.0, rect.zw + 1.0, c);
+    float grow = misc.w > 1.5 ? shape.y + 1.0 : 1.0;  // a halo reaches beyond the rectangle
+    float2 p = lerp(rect.xy - grow, rect.zw + grow, c);
     V2P o;
     o.px = p;
     o.pos = float4(p.x * screen.z * 2.0 - 1.0, 1.0 - p.y * screen.w * 2.0, 0, 1);
@@ -76,6 +77,17 @@ float3 fetch(float2 p) {
 
 float4 psMain(V2P i) : SV_TARGET {
     float2 p = i.px;
+    if (misc.w > 1.5) {
+        // edge halo (OLED): light only right at the rounded edge, falling off fast on both sides, dithered
+        float dh = sdRound(p);
+        float w = dh > 0.0 ? shape.y : shape.z;
+        float f = dh / max(w, 0.5);
+        float a = tint.a * exp(-2.6 * f * f) * misc.x;
+        float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+        a += (n - 0.5) / 255.0;
+        if (a <= 0.0) discard;
+        return float4(tint.rgb, saturate(a));
+    }
     if (misc.w > 0.5) {
         // ambient glow: a smooth gaussian-like falloff, dithered by half a step so a faint glow shows no bands
         float2 c = (rect.xy + rect.zw) * 0.5;
@@ -316,13 +328,14 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
         s.fade = ((a.col >> IM_COL32_A_SHIFT) & 0xFF) / 255.f;
     }
     if (s.fade <= 0.004f || s.x1 - s.x0 < 1 || s.y1 - s.y0 < 1) return;
-    if (s.glow) s.blur = s.refract = 0, s.clarity = 1;
+    if (s.glow || s.halo) s.blur = s.refract = 0, s.clarity = 1;
 
     // scissor: the command's clip rect, on the back buffer
     float cx0 = std::max(0.f, cmd->ClipRect.x), cy0 = std::max(0.f, cmd->ClipRect.y);
     float cx1 = std::min((float)g_w, cmd->ClipRect.z), cy1 = std::min((float)g_h, cmd->ClipRect.w);
     if (cx1 <= cx0 || cy1 <= cy0) return;
-    if (s.x1 + 1 <= cx0 || s.x0 - 1 >= cx1 || s.y1 + 1 <= cy0 || s.y0 - 1 >= cy1) return;  // scrolled out of its window: nothing to copy
+    float reach = s.halo ? s.haloOut + 1 : 1;
+    if (s.x1 + reach <= cx0 || s.x0 - reach >= cx1 || s.y1 + reach <= cy0 || s.y0 - reach >= cy1) return;  // scrolled out of view
 
     // copy the backdrop this shape can sample: its rectangle plus everything the rim and blur reach
     float m = s.refract * 1.2f + s.blur * (1.f - s.clarity) + 4.f;
@@ -333,7 +346,7 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     box.bottom = (UINT)std::clamp((int)std::ceil(s.y1 + m), 0, (int)g_h);
     box.front = 0, box.back = 1;
     if (box.right <= box.left || box.bottom <= box.top) return;
-    if (!s.glow) g_ctx->CopySubresourceRegion(g_copy, 0, box.left, box.top, 0, g_bb, 0, &box);  // a glow needs no backdrop
+    if (!s.glow && !s.halo) g_ctx->CopySubresourceRegion(g_copy, 0, box.left, box.top, 0, g_bb, 0, &box);  // lights need no backdrop
 
     Consts c{};
     auto rgb = [](uint32_t v, float* o) {
@@ -348,7 +361,8 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     c.pointer[3] = std::max(18.f, std::min(s.x1 - s.x0, s.y1 - s.y0) * 0.9f);
     rgb(s.accent, c.accent), c.accent[3] = s.accentRim;
     c.box[0] = (float)box.left, c.box[1] = (float)box.top, c.box[2] = (float)box.right, c.box[3] = (float)box.bottom;
-    c.misc[0] = std::clamp(s.fade, 0.f, 1.f), c.misc[1] = std::clamp(s.clarity, 0.f, 1.f), c.misc[2] = 0.35f, c.misc[3] = s.glow ? 1.f : 0.f;
+    c.misc[0] = std::clamp(s.fade, 0.f, 1.f), c.misc[1] = std::clamp(s.clarity, 0.f, 1.f), c.misc[2] = 0.35f, c.misc[3] = s.halo ? 2.f : s.glow ? 1.f : 0.f;
+    if (s.halo) c.shape[1] = s.haloOut, c.shape[2] = s.haloIn;
     c.extra[0] = std::clamp(s.rimTint, 0.f, 1.f);
     D3D11_MAPPED_SUBRESOURCE ms;
     if (FAILED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;

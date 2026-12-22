@@ -43,6 +43,8 @@ struct Shape {
     float pointerX = 0, pointerY = 0, pointerA = 0;  // pointer sheen (screen px, 0..1); 0 = none
     bool glow = false;         // not glass: a soft round light of `tint` at `tintA`, dithered (no visible bands),
                                // filling the circle inside the rectangle (the canvas' ambient glow)
+    bool halo = false;         // not glass: a thin light hugging the rounded rectangle's edge (OLED), `haloOut` px
+    float haloOut = 14, haloIn = 6;  // wide outside it and `haloIn` px inside, so the glass rim above can bend it
     // set by add(): where the two marker triangles that carry the shape's on-screen corners and fade live
     int markerVtx = -1;
     bool fullRect = false;     // no marker: use rect below (foreground ghosts)

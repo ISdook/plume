@@ -585,7 +585,7 @@ void render() {
     // Solid (also Windows' "Transparency effects: off"): an opaque panel. Otherwise smoked glass over the desktop.
     g_br->SetColor(col(BG, tp.glass == theme::Solid || tp.mode == theme::Oled ? 1.f : 0.93f));
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
-    if (g_liquid && tp.ambientAlpha > 0) {
+    if (g_liquid && tp.ambientAlpha > 0 && tp.mode != theme::Oled) {  // OLED: no lit areas
         // the same faint static accent light the main window's canvas has, from the top left of the panel
         D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.ambient, tp.ambientAlpha * 0.6f / 255.f)}, {1.f, col(tp.ambient, 0)}};
         ID2D1GradientStopCollection* sc = nullptr;

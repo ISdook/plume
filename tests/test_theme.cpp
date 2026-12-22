@@ -101,8 +101,8 @@ int main() {
     // ---- Liquid Glass
     for (int m = Dark; m <= Oled; ++m)
         for (uint32_t a : accents)
-        for (int gl : {-1, kGlowMax}) {  // the default glow, and the Glow slider at its maximum
-            bool mx = gl == kGlowMax;
+        for (int gl : {-1, glowMax(m)}) {  // the default glow, and the Glow slider at its maximum
+            bool mx = gl == glowMax(m);
             Palette p = build(m, a, Liquid, gl);
             CHECK(p.glass == Liquid, "%s liquid flag", names[m]);
             // what Liquid Glass surfaces show: smoked tint over the canvas, over the brightest ambient glow, and a
@@ -121,7 +121,7 @@ int main() {
                 CHECK(contrast(p.focus, s) >= 3.0, "%s %06X liquid focus ring", names[m], a);  // UI controls: 3:1
             }
             // the light behind the glass stays a dark coloured light: capped by brightness, never a pale background
-            double base = m == Oled ? 0.022 : 0.050, pct = mx ? kGlowMax : (m == Oled ? kDefaultGlowOled : kDefaultGlowDark);
+            double base = m == Oled ? 0.020 : 0.050, pct = mx ? glowMax(m) : (m == Oled ? kDefaultGlowOled : kDefaultGlowDark);
             CHECK(p.ambientAlpha > 0 && luminance(glow) <= luminance(p.bg) + (base - luminance(p.bg)) * pct / 100 + 0.001,
                   "%s %06X glow %d too bright", names[m], a, gl);
         }
@@ -147,10 +147,27 @@ int main() {
     for (int m = Dark; m <= Oled; ++m) {
         CHECK(build(m, kDefaultAccent, Liquid, 0).ambientAlpha == 0, "%s glow 0 is off", names[m]);
         CHECK(build(m, kDefaultAccent, Liquid, 30).ambientAlpha < build(m, kDefaultAccent, Liquid, 100).ambientAlpha &&
-              build(m, kDefaultAccent, Liquid, 100).ambientAlpha < build(m, kDefaultAccent, Liquid, kGlowMax).ambientAlpha, "%s glow grows", names[m]);
-        CHECK(build(m, kDefaultAccent, Liquid, 999).ambientAlpha == build(m, kDefaultAccent, Liquid, kGlowMax).ambientAlpha, "%s glow clamped", names[m]);
+              build(m, kDefaultAccent, Liquid, 50).ambientAlpha < build(m, kDefaultAccent, Liquid, glowMax(m)).ambientAlpha, "%s glow grows", names[m]);
+        CHECK(build(m, kDefaultAccent, Liquid, 999).ambientAlpha == build(m, kDefaultAccent, Liquid, glowMax(m)).ambientAlpha, "%s glow clamped", names[m]);
     }
     CHECK(kDefaultGlowOled < kDefaultGlowDark && kDefaultGlowDark == 100, "OLED glow starts lower");
+    // OLED friendly: a lower ceiling for both sliders, and even at the top the brightest spot of its light (a thin
+    // halo at a panel's edge) stays very dark
+    CHECK(kGlowMaxOled < kGlowMax && kStrengthMaxOled < kStrengthMax, "OLED ranges are lower");
+    for (uint32_t a : accents) {
+        Palette o = build(Oled, a, Liquid, kGlowMaxOled, kStrengthMaxOled);
+        CHECK(luminance(over(o.ambient, o.ambientAlpha, o.bg)) <= 0.021, "oled %06X halo stays dark", a);
+        CHECK(o.lgSpecTop <= 0.4f && o.bg == 0, "oled %06X rims stay soft, canvas black", a);
+    }
+    // Glass strength: scales the optics (blur, bending, colour boost, bevels, rims), never the smoke behind text
+    for (int m = Dark; m <= Oled; ++m) {
+        Palette z = build(m, kDefaultAccent, Liquid, -1, 0), d = build(m, kDefaultAccent, Liquid), x = build(m, kDefaultAccent, Liquid, -1, kStrengthMax);
+        CHECK(z.lgBlur == 0 && z.lgRefract == 0 && z.lgSpecTop == 0 && z.lgRim == 0 && z.lgSaturate == 1.f, "%s strength 0 is plain", names[m]);
+        CHECK(x.lgBlur > d.lgBlur && x.lgRefract > d.lgRefract && x.lgSpecTop > d.lgSpecTop && x.lgSaturate > d.lgSaturate, "%s strength grows", names[m]);
+        CHECK(x.lgSpecTop <= 0.6f && x.lgRim <= 0.35f && x.lgRefract <= x.lgBezel * 1.5f, "%s strength stays in bounds", names[m]);
+        CHECK(z.lgTintA == d.lgTintA && x.lgTintA == d.lgTintA && x.lgPopupTintA == d.lgPopupTintA, "%s smoke unchanged", names[m]);
+        CHECK(d.lgStrength == 1.f && build(m, kDefaultAccent, Liquid, -1, 999).lgBlur == x.lgBlur, "%s strength default / clamp", names[m]);
+    }
 
     // ---- Solid (and Windows' transparency effects off)
     for (int m = Dark; m <= Oled; ++m) {

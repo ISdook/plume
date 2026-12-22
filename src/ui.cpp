@@ -522,12 +522,12 @@ static lg::Shape lgShape(LG kind, float r) {
             sh.bezel = T.lgBezel * s, sh.specTop *= 1.15f;
             break;
         case LG::Pill:  // controls on glass: clear lenses, so they never stack a second frosted layer
-            sh.tint = T.lgPillTint, sh.tintA = T.lgPillTintA, sh.blur = 3 * s, sh.clarity = 0.85f;
-            sh.refract = std::min(r * 0.9f, 10 * s), sh.bezel = std::max(r, 8 * s);
+            sh.tint = T.lgPillTint, sh.tintA = T.lgPillTintA, sh.blur = 3 * s * T.lgStrength, sh.clarity = 0.85f;
+            sh.refract = std::min(r * 0.9f, 10 * s) * T.lgStrength, sh.bezel = std::max(r, 8 * s);
             sh.specTop *= 1.5f, sh.specBottom *= 1.3f, sh.rim *= 1.4f, sh.accentRim *= 0.8f;
             break;
         case LG::Droplet:  // a knob being dragged: a clear lens that magnifies the track under it
-            sh.tint = 0xFFFFFF, sh.tintA = 0.04f, sh.blur = 0, sh.clarity = 1.f, sh.refract = r * 0.55f, sh.bezel = r;
+            sh.tint = 0xFFFFFF, sh.tintA = 0.04f, sh.blur = 0, sh.clarity = 1.f, sh.refract = r * 0.55f * T.lgStrength, sh.bezel = r;
             sh.specTop *= 1.6f, sh.specBottom *= 1.4f, sh.rim *= 1.6f, sh.accentRim = 0;
             break;
     }
@@ -538,7 +538,7 @@ static bool liquid() { return T.glass == theme::Liquid && lg::ready(); }
 static void lgPointer(lg::Shape& sh, float hv) {
     if (hv <= 0.f || !ImGui::IsMousePosValid()) return;
     ImVec2 m = ImGui::GetIO().MousePos;
-    sh.pointerX = m.x, sh.pointerY = m.y, sh.pointerA = hv;
+    sh.pointerX = m.x, sh.pointerY = m.y, sh.pointerA = hv * T.lgStrength;
 }
 // queue `sh` over [a, b] in `dl`; `fade` multiplies its opacity (on top of the style alpha)
 static void liquidAt(ImDrawList* dl, ImVec2 a, ImVec2 b, lg::Shape sh, float fade = 1.f) {
@@ -707,6 +707,13 @@ static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fil
         }
     float lw = std::max(1.f, s);
     if (lgOn) {
+        if (T.mode == theme::Oled && T.ambientAlpha > 0) {
+            // OLED's light: a thin faint halo hugging this panel's edge, under the glass so its rim bends it
+            lg::Shape h;
+            h.halo = true, h.radius = r, h.tint = T.ambient, h.tintA = T.ambientAlpha / 255.f;
+            h.haloOut = 12 * s, h.haloIn = 7 * s;
+            liquidAt(dl, a, b, h);
+        }
         lg::Shape sh = lgShape(LG::Panel, r);
         sh.clarity = clarity;
         if (fill == CARD_HI) sh.tintA = std::min(0.9f, sh.tintA + 0.08f), sh.accentRim *= 2.2f;  // selected: lifted, accent-lit edge
@@ -3077,7 +3084,8 @@ static void setGlass(int glass) {
     app::markDirty();
 }
 
-static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true, bool showGlow = true) {
+static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true, bool showGlow = true,
+                           bool showStrength = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
     cardTitle("Look and colour");
@@ -3102,33 +3110,42 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         if (segmented("##glassstyle", {"Liquid Glass", "Frosted", "Solid"}, &g, segW)) setGlass(g);
         rowEnd();
     }
-    // Glow: how strong the coloured light behind Liquid Glass is, kept separately for Dark and OLED. Only Liquid Glass
-    // has that light, so the row shows only while it is the style in use.
-    if (showGlow && T.glass == theme::Liquid) {
-        bool oled = st.theme == theme::Oled;
-        int* v = oled ? &st.glowOled : &st.glowDark;
-        int def = oled ? theme::kDefaultGlowOled : theme::kDefaultGlowDark;
+    // Glass strength and Glow: Liquid Glass only, so the rows show only while it is the style in use. Each theme
+    // keeps its own value; dragging applies live (the palette is rebuilt on change, nothing redraws on its own).
+    auto pctRow = [&](const char* id, const char* label, const char* help, int* v, int mx, int def, bool glowRow) {
+        ImGui::PushID(id);
         float sw = 300 * s;
-        rowBegin(oled ? "Glow (OLED)" : "Glow (Dark)",
-                 *v == 0 ? (oled ? "Off: the background stays pure black." : "Off: a plain background behind the glass.")
-                         : "The coloured light behind the glass. Each theme keeps its own.",
-                 sw);
+        rowBegin(label, help, sw);
         ImGui::SetNextItemWidth(sw - buttonW("Reset") - 8 * s);
-        if (slider("##glow", v, 0, theme::kGlowMax, "%d%%")) {
-            theme::setGlow(st.glowDark, st.glowOled);  // the next frame draws it (syncTheme)
-            app::markDirty();
-        }
+        bool ch = slider("##pct", v, 0, mx, "%d%%");
         ImGui::SameLine(0, 8 * s);
-        ImGui::PushID("glowreset");
         ImGui::BeginDisabled(*v == def);
-        if (button("Reset")) {
-            *v = def;
-            theme::setGlow(st.glowDark, st.glowOled);
+        if (button("Reset")) *v = def, ch = true;
+        ImGui::EndDisabled();
+        rowEnd();
+        ImGui::PopID();
+        if (ch) {
+            if (glowRow) theme::setGlow(st.glowDark, st.glowOled);
+            else theme::setStrength(st.strengthDark, st.strengthOled);
             app::markDirty();
         }
-        ImGui::EndDisabled();
-        ImGui::PopID();
-        rowEnd();
+    };
+    if (T.glass == theme::Liquid) {
+        bool oled = st.theme == theme::Oled;
+        if (showStrength) {
+            int* v = oled ? &st.strengthOled : &st.strengthDark;
+            pctRow("strength", oled ? "Glass strength (OLED)" : "Glass strength (Dark)",
+                   *v == 0 ? "Off: plain smoked panels, no bending or shine." : "How much the glass blurs, bends and shines. Each theme keeps its own.",
+                   v, theme::strengthMax(st.theme), theme::kDefaultStrength, false);
+        }
+        if (showGlow) {
+            int* v = oled ? &st.glowOled : &st.glowDark;
+            pctRow("glow", oled ? "Glow (OLED)" : "Glow (Dark)",
+                   *v == 0 ? (oled ? "Off: no light at all, only black around the glass." : "Off: a plain background behind the glass.")
+                   : oled ? "A thin light at the glass edges. The background stays pure black."
+                          : "The coloured light behind the glass. Each theme keeps its own.",
+                   v, theme::glowMax(st.theme), oled ? theme::kDefaultGlowOled : theme::kDefaultGlowDark, true);
+        }
     }
     if (!showAccent) {
         endCard();
@@ -3212,6 +3229,7 @@ struct SetEntry { int cat; const char* id; const char* label; const char* keys; 
 static const SetEntry kSetEntries[] = {
     {SC_LOOK, "theme", "Theme", "dark oled black mode night appearance switch"},
     {SC_LOOK, "glass", "Glass", "liquid glass frosted solid blur transparency transparent refraction material"},
+    {SC_LOOK, "strength", "Glass strength", "glass strength intensity blur refraction bend shine rim effect slider"},
     {SC_LOOK, "glow", "Glow", "glow light ambient colour color background brightness slider aurora"},
     {SC_LOOK, "accent", "Accent colour", "color colour accent hex highlight purple violet custom reset"},
     {SC_STARTUP, "startWithWindows", "Start with Windows", "autostart boot login sign in launch"},
@@ -3548,8 +3566,8 @@ static void settingsCategory(int cat, const DeviceStatus& d) {
     switch (cat) {
         case SC_LOOK:
             // the Glow row only exists with Liquid Glass, so a search for it alone shows nothing in the other styles
-            if (showAny({"theme", "glass", "accent"}) || (showSet("glow") && T.glass == theme::Liquid)) {
-                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"), showSet("glow"));
+            if (showAny({"theme", "glass", "accent"}) || (showAny({"glow", "strength"}) && T.glass == theme::Liquid)) {
+                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"), showSet("glow"), showSet("strength"));
                 ImGui::Dummy(ImVec2(0, 6 * s));
             }
             break;
@@ -3883,7 +3901,7 @@ static void drawFrame() {
     if (T.bgTop != T.bg) dl->AddRectFilledMultiColor(vp->Pos, vp->Pos + vp->Size, C(T.bgTop), C(T.bgTop), C(BG), C(BG));
     // ambient light: a few static, very faint accent glows behind where the floating glass sits, so the glass has
     // colour and luminance underneath to refract (on OLED everything else stays #000000). Never animated.
-    if (T.ambientAlpha > 0) {
+    if (T.ambientAlpha > 0 && T.mode != theme::Oled) {  // OLED: no lit canvas, only thin halos at glass edges
         ImVec2 o = vp->Pos, sz = vp->Size;
         float cw = sz.x - sbW;
         // a few soft pools of the accent and two neighbouring hues, placed so card and panel edges cross their
@@ -3901,6 +3919,12 @@ static void drawFrame() {
         lg::Shape sh = lgShape(LG::Panel, 0);
         sh.tintA = std::min(0.92f, sh.tintA + 0.10f);  // the navigation stays a little calmer than the cards
         float m = 64 * s;
+        if (T.mode == theme::Oled && T.ambientAlpha > 0) {  // its right edge gets the same thin halo
+            lg::Shape h;
+            h.halo = true, h.radius = 0, h.tint = T.ambient, h.tintA = T.ambientAlpha / 255.f;
+            h.haloOut = 12 * s, h.haloIn = 7 * s;
+            liquidAt(dl, vp->Pos - ImVec2(m, m), vp->Pos + ImVec2(sbW, vp->Size.y + m), h);
+        }
         liquidAt(dl, vp->Pos - ImVec2(m, m), vp->Pos + ImVec2(sbW, vp->Size.y + m), sh);
     } else {
         dl->AddRectFilled(vp->Pos, vp->Pos + ImVec2(sbW, vp->Size.y), C(SIDEBAR, T.sidebarAlpha));
