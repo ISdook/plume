@@ -1146,6 +1146,27 @@ static ImVec4 mix4(const ImVec4& a, const ImVec4& b, float t) {
     return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
 }
 static int g_btnStyled = 0;  // > 0 while coloredButton() draws: it brings its own fill, border and text colours
+// A minus or plus drawn by button() itself, centred on the button by geometry (not a font glyph, which ImGui centres
+// by the font's line box, so it can sit a pixel or more off). Set around one button() call.
+enum BtnGlyph { BG_NONE, BG_MINUS, BG_PLUS };
+static int g_btnGlyph = BG_NONE;
+static void drawBtnGlyph(ImDrawList* dl, ImVec2 mn, ImVec2 mx, int kind, ImU32 col) {
+    // the icon set's proportions: a 24-unit grid, the minus 12 units long, the plus 14, at the set's stroke weight
+    float px = std::round(ImGui::GetFontSize() * 1.15f);
+    int t = std::max(1, (int)std::lround(px * icons::kStroke / 24.f + 0.3f));
+    // a stroke of t px is crisp when its middle is on a pixel edge (t even) or a pixel centre (t odd)
+    auto snap = [&](float v) { return t % 2 == 0 ? std::round(v) : std::floor(v) + 0.5f; };
+    float cx = snap((mn.x + mx.x) * 0.5f), cy = snap((mn.y + mx.y) * 0.5f);
+    auto len = [&](float units) {  // whole pixels with the stroke's parity, so both ends land on pixel edges
+        int l = std::max(t + 2, (int)std::lround(px * units / 24.f));
+        if ((l - t) % 2) ++l;
+        return (float)l;
+    };
+    float h = t * 0.5f, r = h;
+    float L = len(kind == BG_PLUS ? 14.f : 12.f) * 0.5f;
+    dl->AddRectFilled(ImVec2(cx - L, cy - h), ImVec2(cx + L, cy + h), col, r);
+    if (kind == BG_PLUS) dl->AddRectFilled(ImVec2(cx - h, cy - L), ImVec2(cx + h, cy + L), col, r);
+}
 static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
     ImGuiContext& g = *GImGui;
     ImGuiID id = ImGui::GetID(label);
@@ -1184,6 +1205,8 @@ static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
         liquidAt(DL(), bp, bp + bsz, sh);
     }
     bool r = ImGui::Button(label, size);
+    if (g_btnGlyph && !ImGui::GetCurrentWindow()->SkipItems)
+        drawBtnGlyph(DL(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), g_btnGlyph, ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(pushed);
     if (g_motion && pv > 0.f) {
@@ -3406,7 +3429,10 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         g_rowId = "zoom";
         rowBegin("Zoom", "Makes everything in this window bigger or smaller. Ctrl + plus or minus, or Ctrl + mouse wheel.", cw);
         ImGui::BeginDisabled(z <= kZoomMin);
-        if (button(I_MIN "##zoomout", ImVec2(bw, 0))) zoomBy(-kZoomStep);
+        g_btnGlyph = BG_MINUS;
+        bool out = button("##zoomout", ImVec2(bw, 0));
+        g_btnGlyph = BG_NONE;
+        if (out) zoomBy(-kZoomStep);
         ImGui::EndDisabled();
         ImGui::SameLine();
         {
@@ -3420,7 +3446,10 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(z >= kZoomMax);
-        if (button(I_ADD "##zoomin", ImVec2(bw, 0))) zoomBy(+kZoomStep);
+        g_btnGlyph = BG_PLUS;
+        bool in = button("##zoomin", ImVec2(bw, 0));
+        g_btnGlyph = BG_NONE;
+        if (in) zoomBy(+kZoomStep);
         ImGui::EndDisabled();
         ImGui::SameLine();
         ImGui::BeginDisabled(z == 100);

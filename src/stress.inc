@@ -75,6 +75,17 @@ static const char* kWords[] = {"glass", "theme", "tray", "update", "mouse", "zoo
 // so pages that need a device can be rendered and measured.
 static bool demo = getenv("PLUME_DEMO") && *getenv("PLUME_DEMO");
 static void demoStep() {
+    // PLUME_FLYOUT=<path.bmp>: after the window has settled, paint the tray menu into that file (PLUME_FLYHOT: the
+    // hovered item's index), then go on as usual
+    static int demoFrames = 0;
+    if (++demoFrames == 30) {
+        const char* fp = getenv("PLUME_FLYOUT");
+        if (fp && *fp) {
+            const char* hv = getenv("PLUME_FLYHOT");
+            std::wstring w(fp, fp + strlen(fp));
+            flyout::shot(w.c_str(), hv && *hv ? atoi(hv) : -1);
+        }
+    }
     {
         std::lock_guard<std::mutex> lk(app::devMx);
         DeviceStatus& d = app::dev;

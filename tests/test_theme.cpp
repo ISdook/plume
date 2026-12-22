@@ -101,7 +101,7 @@ int main() {
     // ---- Liquid Glass
     for (int m = Dark; m <= Oled; ++m)
         for (uint32_t a : accents)
-        for (int gl : {-1, glowMax(m)}) {  // the default glow, and the Glow slider at its maximum
+        for (int gl : {-1, m == Oled ? 50 : 100, glowMax(m)}) {  // the default glow (off), a lit glow, and the Glow slider at its maximum
             bool mx = gl == glowMax(m);
             Palette p = build(m, a, Liquid, gl);
             CHECK(p.glass == Liquid, "%s liquid flag", names[m]);
@@ -121,9 +121,10 @@ int main() {
                 CHECK(contrast(p.focus, s) >= 3.0, "%s %06X liquid focus ring", names[m], a);  // UI controls: 3:1
             }
             // the light behind the glass stays a dark coloured light: capped by brightness, never a pale background
-            double base = m == Oled ? 0.020 : 0.050, pct = mx ? glowMax(m) : (m == Oled ? kDefaultGlowOled : kDefaultGlowDark);
-            CHECK(p.ambientAlpha > 0 && luminance(glow) <= luminance(p.bg) + (base - luminance(p.bg)) * pct / 100 + 0.001,
-                  "%s %06X glow %d too bright", names[m], a, gl);
+            double base = m == Oled ? 0.020 : 0.050, pct = gl < 0 ? (m == Oled ? kDefaultGlowOled : kDefaultGlowDark) : gl;
+            if (pct == 0) CHECK(p.ambientAlpha == 0, "%s %06X default glow is off", names[m], a);
+            else CHECK(p.ambientAlpha > 0 && luminance(glow) <= luminance(p.bg) + (base - luminance(p.bg)) * pct / 100 + 0.001,
+                       "%s %06X glow %d too bright", names[m], a, gl);
         }
     {
         Palette d = build(Dark, kDefaultAccent, Liquid), o = build(Oled, kDefaultAccent, Liquid);
@@ -143,14 +144,14 @@ int main() {
         Palette m2 = blend(d, o, 0.5f);
         CHECK(m2.lgTintA > d.lgTintA && m2.lgTintA < o.lgTintA && m2.glass == Liquid, "liquid blend");
     }
-    // Glow slider: 0 turns the light off (OLED stays pure black), more is brighter, OLED starts lower than Dark
+    // Glow slider: 0 turns the light off (OLED stays pure black), more is brighter; both themes start at 0
     for (int m = Dark; m <= Oled; ++m) {
         CHECK(build(m, kDefaultAccent, Liquid, 0).ambientAlpha == 0, "%s glow 0 is off", names[m]);
         CHECK(build(m, kDefaultAccent, Liquid, 30).ambientAlpha < build(m, kDefaultAccent, Liquid, 100).ambientAlpha &&
               build(m, kDefaultAccent, Liquid, 50).ambientAlpha < build(m, kDefaultAccent, Liquid, glowMax(m)).ambientAlpha, "%s glow grows", names[m]);
         CHECK(build(m, kDefaultAccent, Liquid, 999).ambientAlpha == build(m, kDefaultAccent, Liquid, glowMax(m)).ambientAlpha, "%s glow clamped", names[m]);
     }
-    CHECK(kDefaultGlowOled < kDefaultGlowDark && kDefaultGlowDark == 100, "OLED glow starts lower");
+    CHECK(kDefaultGlowDark == 0 && kDefaultGlowOled == 0, "Glow starts at 0%% in Dark and OLED");
     // OLED friendly: a lower ceiling for both sliders, and even at the top the brightest spot of its light (a thin
     // halo at a panel's edge) stays very dark
     CHECK(kGlowMaxOled < kGlowMax && kStrengthMaxOled < kStrengthMax, "OLED ranges are lower");

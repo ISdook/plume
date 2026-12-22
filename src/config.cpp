@@ -718,6 +718,7 @@ bool saveConfig(const Config& c) {
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
                      {"accentV2", true},                         {"glass", theme::glassName(c.s.glass)},
                      {"glowDark", c.s.glowDark},                 {"glowOled", c.s.glowOled},
+                     {"glowV2", true},
                      {"strengthDark", c.s.strengthDark},         {"strengthOled", c.s.strengthOled},
                      {"zoom", c.s.zoom}};
     j["profiles"] = json::array();
@@ -834,6 +835,12 @@ bool loadConfig(Config& c) {
             };
             n.s.glowDark = pct("glowDark", theme::kDefaultGlowDark, theme::kGlowMax);
             n.s.glowOled = pct("glowOled", theme::kDefaultGlowOled, theme::kGlowMaxOled);
+            // Glow now starts at 0%. A config saved before that (no "glowV2") that still has the old starting values
+            // (Dark 100%, OLED 50%) was never moved: give it the new start. A Glow the user picked stays.
+            if (!s.value("glowV2", false)) {
+                if (n.s.glowDark == 100) n.s.glowDark = theme::kDefaultGlowDark;
+                if (n.s.glowOled == 50) n.s.glowOled = theme::kDefaultGlowOled;
+            }
             n.s.strengthDark = pct("strengthDark", theme::kDefaultStrength, theme::kStrengthMax);
             n.s.strengthOled = pct("strengthOled", theme::kDefaultStrength, theme::kStrengthMaxOled);
             if (s.contains("zoom") && s["zoom"].is_number_integer())  // 67..150 (the window snaps it to a zoom step)

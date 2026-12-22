@@ -611,7 +611,7 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
             // A glass panel: flat popup fill, a 1px hairline and a lit top edge (GDI has no alpha, so each is blended
             // over the fill here; the whole window fades as one layer)
-            uint32_t fillC = tp.popup;
+            uint32_t fillC = tp.mode == theme::Oled ? 0x000000 : tp.popup;  // OLED: pure black, as the tray menu
             HBRUSH bg = CreateSolidBrush(ref(fillC));
             FillRect(dc, &rc, bg);
             DeleteObject(bg);

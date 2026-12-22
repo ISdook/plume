@@ -20,11 +20,11 @@ constexpr int kDefaultMode = Dark;
 enum Glass : int { Liquid = 0, Frosted = 1, Solid = 2 };
 constexpr int kDefaultGlass = Liquid;
 // Glow: strength of the coloured light behind Liquid Glass, in percent of the designed strength (0 = off).
-// Kept separately for Dark and OLED; OLED starts lower so its canvas stays mostly black.
+// Kept separately for Dark and OLED; both start at 0 (no light), and each theme keeps its own once set.
 // OLED is kept OLED-friendly: its canvas stays #000000 and the light is only a thin, faint halo at the panels'
 // edges (no wide lit areas), with a lower range.
 constexpr int kGlowMax = 140, kGlowMaxOled = 100;
-constexpr int kDefaultGlowDark = 100, kDefaultGlowOled = 50;
+constexpr int kDefaultGlowDark = 0, kDefaultGlowOled = 0;  // off until the user turns it up (Round 2)
 inline int glowMax(int mode) { return mode == Oled ? kGlowMaxOled : kGlowMax; }
 // Glass strength: the whole Liquid Glass effect (blur, bending, colour boost, bevels and rims) in percent of the
 // designed strength, per theme. 0 leaves plain smoked panels with a hairline; the smoke itself never changes, so

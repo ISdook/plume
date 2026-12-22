@@ -166,6 +166,9 @@ namespace flyout {
 bool toggle(POINT anchor);  // false if it couldn't be shown (then use the classic menu)
 void refresh();             // state changed: redraw if open
 void close();
+#ifdef PLUME_STRESS
+bool shot(const wchar_t* bmpPath, int hot = -1);  // stress/demo build only: paints the panel into a 32-bit BMP (premultiplied)
+#endif
 }
 
 namespace ui {
