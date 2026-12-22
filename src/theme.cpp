@@ -55,6 +55,17 @@ uint32_t rotateHue(uint32_t c, float deg) {
     return q(rr + m) << 16 | q(gg + m) << 8 | q(bb + m);
 }
 
+uint32_t vivid(uint32_t c) {
+    float r = ((c >> 16) & 255) / 255.f, g = ((c >> 8) & 255) / 255.f, b = (c & 255) / 255.f;
+    float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+    if (mx - mn < 0.04f) return c;  // a grey accent keeps a grey light
+    float k = 1.f / std::max(mx, 1e-3f);  // brightest channel to full
+    r *= k, g *= k, b *= k;
+    float lo = std::min({r, g, b}), sat = std::min(1.f, (1.f - lo) * 1.9f + 0.25f);  // pull the weakest channel down
+    auto f = [&](float x) { float v = 1.f - (1.f - x) / std::max(1.f - lo, 1e-3f) * sat; return (uint32_t)std::lround(std::clamp(v, 0.f, 1.f) * 255); };
+    return f(r) << 16 | f(g) << 8 | f(b);
+}
+
 // Move `c` toward `to` until it reaches `ratio` contrast against every surface given.
 static uint32_t readableOn(uint32_t c, uint32_t to, double ratio, std::initializer_list<uint32_t> surfaces) {
     for (int i = 0; i <= 40; ++i) {
@@ -101,11 +112,11 @@ Palette build(int mode, uint32_t accent, int glass) {
         // Liquid Glass on OLED: the canvas stays #000000, and floating glass is translucent smoked crystal
         // (rgba(18, 20, 28, 0.56)) with a crisp white bevel, a Fresnel rim and an accent edge reflection, over a
         // faint static accent glow, so it reads as glass hovering over black rather than grey slabs.
-        p.lgTint = 0x12141C; p.lgTintA = 0.56f; p.lgPopupTint = 0x101219; p.lgPopupTintA = 0.84f;
-        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.05f;
-        p.lgSpecTop = 0.24f; p.lgSpecBottom = 0.10f; p.lgRim = 0.12f; p.lgAccentRim = 0.14f;
-        p.lgBlur = 14; p.lgSaturate = 1.8f; p.lgRefract = 8; p.lgBezel = 12;
-        p.ambientAlpha = 16;  // ~6% accent at the glow's centre
+        p.lgTint = 0x12141C; p.lgTintA = 0.55f; p.lgPopupTint = 0x101219; p.lgPopupTintA = 0.72f;
+        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.08f;
+        p.lgSpecTop = 0.32f; p.lgSpecBottom = 0.15f; p.lgRim = 0.20f; p.lgAccentRim = 0.26f;
+        p.lgBlur = 18; p.lgSaturate = 1.85f; p.lgRefract = 16; p.lgBezel = 18;
+        p.ambientAlpha = 80;  // restrained light behind the glass; capped by brightness below
     } else {
         // Dark: a neutral obsidian canvas (#0F1117 at the top of the window shading down to #0A0B0F), a recessed
         // navigation panel, elevated glass cards (~80%) with 8.6% white hairlines and a 10% specular top edge, and
@@ -131,19 +142,28 @@ Palette build(int mode, uint32_t accent, int glass) {
         p.bounceAlpha = 10;
         // Liquid Glass on Dark: smoked crystal panels (rgba(28, 32, 44, 0.52)) with a stronger colour boost, bright
         // specular top bevels and the soft layered shadows the canvas already has.
-        p.lgTint = 0x1C202C; p.lgTintA = 0.52f; p.lgPopupTint = 0x1A1D27; p.lgPopupTintA = 0.80f;
-        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.06f;
-        p.lgSpecTop = 0.26f; p.lgSpecBottom = 0.11f; p.lgRim = 0.10f; p.lgAccentRim = 0.10f;
-        p.lgBlur = 14; p.lgSaturate = 1.7f; p.lgRefract = 7; p.lgBezel = 12;
-        p.ambientAlpha = 14;  // ~5.5% accent
+        p.lgTint = 0x1C202C; p.lgTintA = 0.50f; p.lgPopupTint = 0x1A1D27; p.lgPopupTintA = 0.66f;
+        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.10f;
+        p.lgSpecTop = 0.32f; p.lgSpecBottom = 0.16f; p.lgRim = 0.18f; p.lgAccentRim = 0.22f;
+        p.lgBlur = 18; p.lgSaturate = 1.85f; p.lgRefract = 16; p.lgBezel = 18;
+        p.ambientAlpha = 120;  // coloured light behind the glass for it to bend; capped by brightness below
     }
 
     // Solid: opaque surfaces with crisp, slightly stronger edges and no light effects (also what Windows'
     // "Transparency effects: off" asks for). Frosted keeps the layered fills; only Liquid uses the GPU pass.
+    if (glass == Frosted) p.ambientAlpha = 0;  // Frosted is 2.0.0's look: no light behind the glass
     if (glass == Solid) {
         p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
         p.sheenAlpha = 0; p.specularAlpha = 0; p.bounceAlpha = 0; p.ambientAlpha = 0;
         p.hairlineAlpha += 10; p.popupHairlineAlpha += 12;
+    }
+
+    // The light behind the glass is the accent at ambientAlpha over the canvas. A bright accent (white, yellow) would
+    // turn that into a pale patch under text, so the strength is lowered until the glow stays a dark, coloured light.
+    {
+        const double cap = mode == Oled ? 0.022 : 0.050;  // relative luminance of the glow at its brightest
+        p.ambient = vivid(accent);
+        while (p.ambientAlpha > 0 && luminance(over(p.ambient, p.ambientAlpha, p.bg)) > cap) --p.ambientAlpha;
     }
 
     // accent tokens
@@ -164,7 +184,7 @@ Palette build(int mode, uint32_t accent, int glass) {
     // accent as text / icons / outlines: lightened until readable on every surface
     uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassSide = over(p.sidebar, p.sidebarAlpha, p.bg);
     // Liquid Glass surfaces: the smoked tint over the canvas, and over the brightest part of the accent glow
-    uint32_t glow = over(accent, p.ambientAlpha, p.bg);
+    uint32_t glow = over(p.ambient, p.ambientAlpha, p.bg);
     uint32_t lgCard = over(p.lgTint, (int)std::lround(p.lgTintA * 255), p.bg);
     uint32_t lgCardGlow = over(p.lgTint, (int)std::lround(p.lgTintA * 255), glow);
     uint32_t lgPopup = over(p.lgPopupTint, (int)std::lround(p.lgPopupTintA * 255), glassCard);
@@ -190,7 +210,7 @@ Palette blend(const Palette& a, const Palette& b, float t) {
     PL_COL(toggleOff) PL_COL(toggleOffHover) PL_COL(badge) PL_COL(badgeLine) PL_COL(hoverOverlay)
     PL_INT(hoverAlpha) PL_INT(shadowAlpha) PL_INT(glassAlpha) PL_INT(sidebarAlpha) PL_INT(popupAlpha)
     PL_COL(hairline) PL_INT(hairlineAlpha) PL_INT(popupHairlineAlpha) PL_COL(specular) PL_INT(specularAlpha) PL_INT(sheenAlpha)
-    PL_INT(bounceAlpha) PL_INT(ambientAlpha) PL_COL(lgTint) PL_COL(lgPopupTint) PL_COL(lgPillTint)
+    PL_INT(bounceAlpha) PL_INT(ambientAlpha) PL_COL(ambient) PL_COL(lgTint) PL_COL(lgPopupTint) PL_COL(lgPillTint)
     PL_COL(header) PL_INT(sideEdgeAlpha) PL_COL(tint)
     PL_INT(navAlpha) PL_INT(fieldAlpha) PL_INT(fieldHoverAlpha) PL_INT(fieldActiveAlpha)
     PL_INT(ctlAlpha) PL_INT(ctlHoverAlpha) PL_INT(ctlActiveAlpha) PL_INT(ctlEdgeAlpha) PL_COL(ctlText) PL_INT(statusEdgeAlpha)

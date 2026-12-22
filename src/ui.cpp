@@ -521,9 +521,10 @@ static lg::Shape lgShape(LG kind, float r) {
             sh.tint = T.lgPopupTint, sh.tintA = T.lgPopupTintA, sh.blur = T.lgBlur * 1.3f * s, sh.refract = T.lgRefract * s;
             sh.bezel = T.lgBezel * s, sh.specTop *= 1.15f;
             break;
-        case LG::Pill:  // controls on glass: clear, so they never stack a second frosted layer
-            sh.tint = T.lgPillTint, sh.tintA = T.lgPillTintA, sh.blur = 4 * s, sh.clarity = 0.85f, sh.refract = 4 * s;
-            sh.bezel = std::min(r, 9 * s), sh.specTop *= 1.25f, sh.rim *= 1.2f, sh.accentRim *= 0.6f;
+        case LG::Pill:  // controls on glass: clear lenses, so they never stack a second frosted layer
+            sh.tint = T.lgPillTint, sh.tintA = T.lgPillTintA, sh.blur = 3 * s, sh.clarity = 0.85f;
+            sh.refract = std::min(r * 0.9f, 10 * s), sh.bezel = std::max(r, 8 * s);
+            sh.specTop *= 1.5f, sh.specBottom *= 1.3f, sh.rim *= 1.4f, sh.accentRim *= 0.8f;
             break;
         case LG::Droplet:  // a knob being dragged: a clear lens that magnifies the track under it
             sh.tint = 0xFFFFFF, sh.tintA = 0.04f, sh.blur = 0, sh.clarity = 1.f, sh.refract = r * 0.55f, sh.bezel = r;
@@ -3855,15 +3856,20 @@ static void drawFrame() {
     if (T.ambientAlpha > 0) {
         ImVec2 o = vp->Pos, sz = vp->Size;
         float cw = sz.x - sbW;
-        radialGlow(dl, o + ImVec2(sbW + cw * 0.32f, sz.y * 0.24f), std::max(cw, sz.y) * 0.55f, ACCENT, T.ambientAlpha);
-        radialGlow(dl, o + ImVec2(sbW * 0.85f, sz.y * 0.80f), sz.y * 0.42f, ACCENT, T.ambientAlpha * 3 / 4);
-        radialGlow(dl, o + ImVec2(sz.x * 0.94f, sz.y * 0.92f), cw * 0.38f, theme::rotateHue(ACCENT, 24.f), T.ambientAlpha * 2 / 3);
+        // a few soft pools of the accent and two neighbouring hues, placed so card and panel edges cross their
+        // gradients (that is what the glass rims visibly bend)
+        float big = std::max(cw, sz.y);
+        uint32_t L = T.ambient;
+        radialGlow(dl, o + ImVec2(sbW + cw * 0.18f, sz.y * 0.16f), big * 0.42f, L, T.ambientAlpha);
+        radialGlow(dl, o + ImVec2(sbW + cw * 0.78f, sz.y * 0.42f), big * 0.36f, theme::rotateHue(L, 38.f), T.ambientAlpha * 4 / 5);
+        radialGlow(dl, o + ImVec2(sbW * 0.70f, sz.y * 0.86f), sz.y * 0.40f, theme::rotateHue(L, -42.f), T.ambientAlpha * 4 / 5);
+        radialGlow(dl, o + ImVec2(sbW + cw * 0.46f, sz.y * 1.02f), big * 0.30f, L, T.ambientAlpha * 3 / 5);
     }
     // navigation: a recessed column with a 1px hairline edge (Liquid Glass: a smoked glass column whose right edge
     // bends the glow behind it; its other edges sit outside the window)
     if (liquid()) {
         lg::Shape sh = lgShape(LG::Panel, 0);
-        if (T.mode != theme::Oled) sh.tintA = std::min(0.92f, sh.tintA + 0.18f);  // the navigation stays calmer than the cards
+        sh.tintA = std::min(0.92f, sh.tintA + 0.10f);  // the navigation stays a little calmer than the cards
         float m = 64 * s;
         liquidAt(dl, vp->Pos - ImVec2(m, m), vp->Pos + ImVec2(sbW, vp->Size.y + m), sh);
     } else {

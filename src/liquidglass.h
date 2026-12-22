@@ -32,7 +32,9 @@ struct Shape {
     float saturate = 1.6f;     // backdrop colour boost
     float clarity = 0;         // 0 frosted .. 1 clear (droplets, pills)
     uint32_t tint = 0;         // smoked glass colour 0xRRGGBB
-    float tintA = 0.5f;        // its opacity over the refracted backdrop
+    float tintA = 0.5f;        // its opacity over the refracted backdrop (in the flat interior, where text sits)
+    float rimTint = 0.35f;     // the tint's opacity on the curved rim, as a fraction of tintA: the rim stays clear,
+                               // so the light it bends shows in colour while the interior keeps text readable
     float specTop = 0.25f;     // top / upper-left specular bevel
     float specBottom = 0.1f;   // bottom / lower-right bounce rim
     float rim = 0.12f;         // Fresnel rim around the whole edge

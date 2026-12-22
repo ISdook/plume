@@ -105,29 +105,32 @@ int main() {
             CHECK(p.glass == Liquid, "%s liquid flag", names[m]);
             // what Liquid Glass surfaces show: smoked tint over the canvas, over the brightest ambient glow, and a
             // popup over a glass card (the GPU blur only averages those colours, so these bound what text sits on)
-            uint32_t glow = over(p.accent, p.ambientAlpha, p.bg);
+            uint32_t glow = over(p.ambient, p.ambientAlpha, p.bg);
             uint32_t card = over(p.lgTint, (int)(p.lgTintA * 255 + 0.5f), p.bg), cardGlow = over(p.lgTint, (int)(p.lgTintA * 255 + 0.5f), glow);
             uint32_t pop = over(p.lgPopupTint, (int)(p.lgPopupTintA * 255 + 0.5f), over(p.card, p.glassAlpha, p.bg));
             for (uint32_t s : {card, cardGlow, pop}) {
                 CHECK(contrast(p.text, s) >= 7, "%s %06X liquid text on %06X", names[m], a, s);
-                CHECK(contrast(p.muted, s) >= 7, "%s %06X liquid muted on %06X = %.2f", names[m], a, s, contrast(p.muted, s));
-                CHECK(contrast(p.dim, s) >= 4.0, "%s %06X liquid dim on %06X = %.2f", names[m], a, s, contrast(p.dim, s));
+                // worst case, right over the brightest spot of the light behind the glass: descriptions stay well above
+                // WCAG AA (4.5), hints and counts above the 3:1 for large text and UI
+                CHECK(contrast(p.muted, s) >= 6.0, "%s %06X liquid muted on %06X = %.2f", names[m], a, s, contrast(p.muted, s));
+                CHECK(contrast(p.dim, s) >= 3.5, "%s %06X liquid dim on %06X = %.2f", names[m], a, s, contrast(p.dim, s));
                 CHECK(contrast(p.accentText, s) >= 4.5, "%s %06X liquid accent text on %06X = %.2f", names[m], a, s, contrast(p.accentText, s));
                 CHECK(contrast(p.focus, s) >= 3.0, "%s %06X liquid focus ring", names[m], a);  // UI controls: 3:1
             }
-            // the faint ambient glow stays faint: 4..8% of the accent, never a coloured background
-            CHECK(p.ambientAlpha >= 10 && p.ambientAlpha <= 21, "%s ambient glow %d", names[m], p.ambientAlpha);
+            // the light behind the glass stays a dark coloured light: capped by brightness, never a pale background
+            CHECK(p.ambientAlpha >= 20 && p.ambientAlpha <= 120, "%s ambient glow %d", names[m], p.ambientAlpha);
+            CHECK(luminance(glow) <= (m == Oled ? 0.023 : 0.051), "%s %06X glow too bright", names[m], a);
         }
     {
         Palette d = build(Dark, kDefaultAccent, Liquid), o = build(Oled, kDefaultAccent, Liquid);
-        CHECK(d.lgTint == 0x1C202C && d.lgTintA == 0.52f, "dark smoked crystal rgba(28, 32, 44, 0.52)");
-        CHECK(o.lgTint == 0x12141C && o.lgTintA == 0.56f, "oled smoked crystal rgba(18, 20, 28, 0.56)");
+        CHECK(d.lgTint == 0x1C202C && d.lgTintA == 0.50f, "dark smoked crystal rgba(28, 32, 44, 0.50) in the interior");
+        CHECK(o.lgTint == 0x12141C && o.lgTintA == 0.55f, "oled smoked crystal rgba(18, 20, 28, 0.55) in the interior");
         CHECK(o.bg == 0 && o.bgTop == 0 && o.sidebar == 0, "oled canvas stays #000000 with Liquid Glass");
         for (const Palette* p : {&d, &o}) {
             CHECK(p->lgSpecTop >= 0.18f && p->lgSpecTop <= 0.32f, "specular bevel in 0.18..0.32");
             CHECK(p->lgSpecBottom >= 0.08f && p->lgSpecBottom <= 0.16f && p->lgSpecBottom < p->lgSpecTop, "bounce rim softer, 0.08..0.16");
             CHECK(p->lgSaturate >= 1.5f && p->lgSaturate <= 1.85f, "saturate 150..185%%");
-            CHECK(p->lgBezel >= 6 && p->lgBezel <= 14, "bezel 6..14px");
+            CHECK(p->lgBezel >= 6 && p->lgBezel <= 20 && p->lgRefract <= p->lgBezel, "bezel 6..20px, refraction within it");
             CHECK(p->lgPopupTintA > p->lgTintA, "popups smokier than cards");
         }
         Palette fr = build(Dark, kDefaultAccent, Frosted), base = build(Dark, kDefaultAccent);

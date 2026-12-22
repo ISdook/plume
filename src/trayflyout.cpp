@@ -587,7 +587,7 @@ void render() {
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
     if (g_liquid && tp.ambientAlpha > 0) {
         // the same faint static accent light the main window's canvas has, from the top left of the panel
-        D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.accent, tp.ambientAlpha * 1.6f / 255.f)}, {1.f, col(tp.accent, 0)}};
+        D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.ambient, tp.ambientAlpha * 0.6f / 255.f)}, {1.f, col(tp.ambient, 0)}};
         ID2D1GradientStopCollection* sc = nullptr;
         ID2D1RadialGradientBrush* rb = nullptr;
         float rr = (panel.right - panel.left) * 0.9f;

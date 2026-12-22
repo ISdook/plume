@@ -60,6 +60,7 @@ struct Palette {
     float lgAccentRim;       // accent-tinted edge reflection
     float lgBlur, lgSaturate, lgRefract, lgBezel;  // backdrop blur (px), colour boost, rim refraction (px), rim width (px)
     int ambientAlpha;        // static accent-tinted glow on the canvas behind the floating glass (0..255 at its centre)
+    uint32_t ambient;        // its colour: the accent's hue, made vivid so the light reads as colour, not grey
 
     uint32_t header;         // window header strip (seamless with the chrome)
     int sideEdgeAlpha;       // hairline between the sidebar and the content (white at this alpha)
@@ -123,6 +124,7 @@ double luminance(uint32_t rgb);            // WCAG relative luminance 0..1
 double contrast(uint32_t a, uint32_t b);   // WCAG contrast ratio 1..21
 uint32_t mix(uint32_t a, uint32_t b, float t);
 uint32_t rotateHue(uint32_t rgb, float degrees);
+uint32_t vivid(uint32_t rgb);              // same hue, strong saturation and brightness (greys stay grey)
 const char* modeName(int mode);            // "dark" / "oled"
 int modeFromName(const std::string& s);    // "oled" -> Oled; anything else (incl. old "light"/"system") -> Dark
 std::string toHex(uint32_t rgb);           // "#RRGGBB"

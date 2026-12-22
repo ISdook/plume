@@ -40,14 +40,15 @@ struct alignas(16) Consts {
     float pointer[4];  // x y strength radius
     float accent[4];   // rgb strength
     float box[4];      // copied region (px): x0 y0 x1 y1, samples are clamped inside it
-    float misc[4];     // fade clarity dispersion 0
+    float misc[4];     // fade clarity dispersion glow
+    float extra[4];    // rimTint 0 0 0
 };
 static_assert(sizeof(Consts) % 16 == 0, "constant buffer size");
 
 const char* kSrc = R"HLSL(
 cbuffer C : register(b0) {
     float4 rect; float4 screen; float4 shape; float4 tint; float4 light;
-    float4 pointer; float4 accent; float4 box; float4 misc;
+    float4 pointer; float4 accent; float4 box; float4 misc; float4 extra;
 };
 Texture2D backdrop : register(t0);
 SamplerState samp : register(s0);
@@ -126,7 +127,7 @@ float4 psMain(V2P i) : SV_TARGET {
     // vibrancy: saturate what shows through, then smoke it with the theme's tint
     float l = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(l + (col - l) * light.w, 0.0);
-    col = lerp(col, tint.rgb, tint.a);
+    col = lerp(col, tint.rgb, tint.a * lerp(1.0, extra.x, t * t));  // clear rim, smoked interior
 
     // light: comes from the upper left
     float2 L = normalize(float2(-0.45, -0.89));
@@ -135,10 +136,14 @@ float4 psMain(V2P i) : SV_TARGET {
     float upper = saturate(facing);
     float lower = saturate(-facing);
     float3 white = float3(1, 1, 1);
-    col += white * light.x * (edge * pow(upper, 1.5) + 0.35 * pow(t, 3.0) * upper);
-    col += white * light.y * (edge * pow(lower, 1.5) + 0.25 * pow(t, 3.0) * lower);
-    col += white * light.z * pow(t, 3.0);                // Fresnel: grazing angles at the rim catch light
-    col += accent.rgb * accent.w * pow(t, 4.0);          // accent-tinted edge reflection
+    // the crisp bevel line, plus a broad curved highlight that follows the rounded rim (strongest top-left)
+    col += white * light.x * (edge * pow(upper, 1.2) + 0.95 * pow(t, 2.2) * pow(upper, 1.3));
+    col += white * light.y * (edge * pow(lower, 1.2) + 0.70 * pow(t, 2.2) * pow(lower, 1.3));
+    col += white * light.z * pow(t, 2.6);                // Fresnel: grazing angles at the rim catch light
+    col += accent.rgb * accent.w * pow(t, 3.0);          // accent-tinted edge reflection
+    // the glass has thickness: a faint shade just inside the lit rim, so the rim reads as a raised lens
+    float inner = saturate(1.0 - abs(depth - bezel * 1.15) / (bezel * 0.5));
+    col *= 1.0 - 0.10 * inner * (1.0 - clarity * 0.6);
     // a soft lift toward the top of the glass
     float h = max(rect.w - rect.y, 1.0);
     col += white * 0.025 * saturate(1.0 - (p.y - rect.y) / (h * 0.6)) * (1.0 - clarity * 0.5);
@@ -344,6 +349,7 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     rgb(s.accent, c.accent), c.accent[3] = s.accentRim;
     c.box[0] = (float)box.left, c.box[1] = (float)box.top, c.box[2] = (float)box.right, c.box[3] = (float)box.bottom;
     c.misc[0] = std::clamp(s.fade, 0.f, 1.f), c.misc[1] = std::clamp(s.clarity, 0.f, 1.f), c.misc[2] = 0.35f, c.misc[3] = s.glow ? 1.f : 0.f;
+    c.extra[0] = std::clamp(s.rimTint, 0.f, 1.f);
     D3D11_MAPPED_SUBRESOURCE ms;
     if (FAILED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
     memcpy(ms.pData, &c, sizeof c);
