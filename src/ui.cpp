@@ -230,6 +230,7 @@ static bool createDevice(HWND h) {
 }
 static ID3D11ShaderResourceView* g_markSrv = nullptr;  // the sidebar's feather (app icon art), at g_markPx
 static int g_markPx = 0;
+static int g_markFailedPx = 0;  // the size the feather last failed to load at (not tried again every frame)
 static void releaseMark() {
     if (g_markSrv) g_markSrv->Release();
     g_markSrv = nullptr, g_markPx = 0;
@@ -239,7 +240,9 @@ static void releaseMark() {
 static ID3D11ShaderResourceView* markTexture(int px) {
     if (!g_dev || px <= 0) return nullptr;
     if (g_markSrv && g_markPx == px) return g_markSrv;
+    if (g_markFailedPx == px) return nullptr;  // the sidebar shows the feather glyph instead
     releaseMark();
+    g_markFailedPx = px;  // cleared below once it loads
     HMODULE inst = GetModuleHandleW(nullptr);
     HRSRC rs = FindResourceW(inst, MAKEINTRESOURCEW(2), MAKEINTRESOURCEW(10) /*RT_RCDATA*/);
     HGLOBAL rg = rs ? LoadResource(inst, rs) : nullptr;
@@ -277,12 +280,13 @@ static ID3D11ShaderResourceView* markTexture(int px) {
     if (FAILED(g_dev->CreateTexture2D(&d, &sd, &tex))) return nullptr;
     g_dev->CreateShaderResourceView(tex, nullptr, &g_markSrv);
     tex->Release();
-    if (g_markSrv) g_markPx = px;
+    if (g_markSrv) g_markPx = px, g_markFailedPx = 0;
     return g_markSrv;
 }
 
 static void destroyDevice() {
     releaseMark();
+    g_markFailedPx = 0;  // a new device gets a fresh try
     cleanupRT();
     lg::shutdown();
     if (g_sc) g_sc->Release();
@@ -606,7 +610,10 @@ static void applyZoom() {
     g_zoomToastAt = ImGui::GetTime();
     if (z == g_zoom) return;
     g_zoom = z;
-    app::cfg.s.zoom = z;
+    {
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);  // the tray thread saves the settings file
+        app::cfg.s.zoom = z;
+    }
     app::markDirty();
     s = g_dpiS * g_zoom / 100.f;
     g_rebuildFonts = true;
@@ -619,7 +626,9 @@ static void applyZoom() {
         MONITORINFO mi{sizeof(mi)};
         GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi);
         LONG w = std::max<LONG>(wr.right - wr.left, mn.x), hh = std::max<LONG>(wr.bottom - wr.top, mn.y);
-        LONG x = std::clamp<LONG>(wr.left, mi.rcWork.left, mi.rcWork.right - w), y = std::clamp<LONG>(wr.top, mi.rcWork.top, mi.rcWork.bottom - hh);
+        // keep it on the screen; a window already bigger than the screen one way stays at the screen's edge that way
+        LONG x = std::clamp<LONG>(wr.left, mi.rcWork.left, std::max<LONG>(mi.rcWork.left, mi.rcWork.right - w));
+        LONG y = std::clamp<LONG>(wr.top, mi.rcWork.top, std::max<LONG>(mi.rcWork.top, mi.rcWork.bottom - hh));
         SetWindowPos(g_hwnd, nullptr, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 }
@@ -3592,6 +3601,9 @@ static std::string lowerAscii(std::string t) {
 }
 // every word of the search has to appear in the setting's label, its category or its extra words
 static bool setMatches(const SetEntry& e, const std::string& q) {
+    // Glass strength and Glow only exist with Liquid Glass: in the other styles they match nothing, so a page's count
+    // never promises a row that isn't there
+    if ((!strcmp(e.id, "glow") || !strcmp(e.id, "strength")) && T.glass != theme::Liquid) return false;
     std::string hay = lowerAscii(std::string(e.label) + " " + kSetCats[e.cat].name + " " + e.keys);
     size_t i = 0;
     while (i < q.size()) {
@@ -3627,6 +3639,8 @@ static void jumpToSetting(const char* id) {
         if (!strcmp(e.id, id)) {
             g_page = P_SETTINGS;
             g_setCat = e.cat;
+            g_setSub = 0;           // out of What's new,
+            g_setSearch.clear();    // and out of a search, or the setting wouldn't be on screen to light
             g_flashId = e.id, g_flashAt = ImGui::GetTime(), g_flashScroll = true;
             g_animating = true;
             return;
@@ -4116,6 +4130,22 @@ static bool g_focusSearch = false;
 static void settingsSearchBox(float w) {
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 99 * s);
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(32 * s, 7 * s));
+    // The clear button sits inside the box's right end. It is submitted before the box, so it, not the box, takes
+    // the pointer there (ImGui gives a spot to the first item that claims it).
+    ImVec2 at = ImGui::GetCursorScreenPos();
+    float bw = w > 0 ? w : ImGui::GetContentRegionAvail().x, bh = ImGui::GetFontSize() + 14 * s;
+    float cs = bh - 8 * s;
+    ImVec2 cp(at.x + bw - cs - 6 * s, at.y + 4 * s);
+    bool clearHov = false;
+    if (!g_setSearch.empty()) {
+        ImGui::SetCursorScreenPos(cp);
+        if (ImGui::InvisibleButton("##clearsearch", ImVec2(cs, cs))) {
+            g_setSearch.clear();
+            g_focusSearch = true;  // the cursor stays in the (now empty) box
+        }
+        clearHov = ImGui::IsItemHovered();
+        ImGui::SetCursorScreenPos(at);
+    }
     if (g_focusSearch) {
         ImGui::SetKeyboardFocusHere();
         g_focusSearch = false;
@@ -4130,19 +4160,12 @@ static void settingsSearchBox(float w) {
     ImVec2 is = ImGui::CalcTextSize(I_SEARCH);
     DL()->AddText(ImFloor(ImVec2(mn.x + 12 * s, (mn.y + mx.y - is.y) * 0.5f)), C(MUTED), I_SEARCH);
     ImGui::PopFont();
-    if (!g_setSearch.empty()) {  // the clear button inside the pill's right end
-        float cs = mx.y - mn.y - 8 * s;
-        ImVec2 cp(mx.x - cs - 6 * s, mn.y + 4 * s);
-        ImVec2 back = ImGui::GetCursorScreenPos();
-        ImGui::SetCursorScreenPos(cp);
-        if (ImGui::InvisibleButton("##clearsearch", ImVec2(cs, cs))) g_setSearch.clear();
-        bool hov = ImGui::IsItemHovered();
-        if (hov) DL()->AddCircleFilled(cp + ImVec2(cs, cs) * 0.5f, cs * 0.5f, C(0xFFFFFF, 22), 20);
+    if (!g_setSearch.empty()) {  // the clear button's look, drawn over the box
+        if (clearHov) DL()->AddCircleFilled(cp + ImVec2(cs, cs) * 0.5f, cs * 0.5f, C(0xFFFFFF, 22), 20);
         ImGui::PushFont(fSmall);
         ImVec2 xs = ImGui::CalcTextSize(I_CLOSE);
-        DL()->AddText(ImFloor(cp + (ImVec2(cs, cs) - xs) * 0.5f), C(hov ? TEXT : TEXT_SOFT), I_CLOSE);
+        DL()->AddText(ImFloor(cp + (ImVec2(cs, cs) - xs) * 0.5f), C(clearHov ? TEXT : TEXT_SOFT), I_CLOSE);
         ImGui::PopFont();
-        ImGui::SetCursorScreenPos(back);
     }
     if (enter && g_setBest) {
         const char* id = g_setBest;
@@ -4183,6 +4206,14 @@ static int pageHits(int c, const std::string& q) {
     return hits;
 }
 
+// every setting, one by one (a byte compare would also read the unused bytes between the fields)
+static bool sameSettings(const Settings& a, const Settings& b) {
+    return a.startWithWindows == b.startWithWindows && a.startMinimized == b.startMinimized && a.runAsAdmin == b.runAsAdmin &&
+           a.autoSwitch == b.autoSwitch && a.restoreOnboard == b.restoreOnboard && a.osd == b.osd && a.closeToTray == b.closeToTray &&
+           a.trayBattery == b.trayBattery && a.autoUpdate == b.autoUpdate && a.theme == b.theme && a.accent == b.accent &&
+           a.glass == b.glass && a.glowDark == b.glowDark && a.glowOled == b.glowOled && a.strengthDark == b.strengthDark &&
+           a.strengthOled == b.strengthOled && a.zoom == b.zoom;
+}
 static void pageSettings(const DeviceStatus& d) {
     g_setUi = true;
     g_escUsed = false;
@@ -4371,7 +4402,7 @@ static void pageSettings(const DeviceStatus& d) {
     ImGui::EndChild();
     ImGuiWindow* detail = ImGui::GetCurrentWindow();
     // "Saved": a small pill top-right for 1.4 s after a change (every change saves and applies at once)
-    if (memcmp(&before, &app::cfg.s, sizeof before) != 0) savedAt = GetTickCount64();
+    if (!sameSettings(before, app::cfg.s)) savedAt = GetTickCount64();
     {
         ULONGLONG age = savedAt ? GetTickCount64() - savedAt : 99999;
         if (age < 1400) {
@@ -5043,7 +5074,7 @@ void run() {
         if (WaitForSingleObject(app::quitEvent, 0) == WAIT_OBJECT_0) break;
         if (framesLeft <= 0) {
             HANDLE hs[2] = {app::showEvent, app::quitEvent};
-            DWORD timeout = IsIconic(g_hwnd) ? INFINITE : (io.WantTextInput || hooks::isRecording() ? 100 : 500);
+            DWORD timeout = IsIconic(g_hwnd) ? INFINITE : (hooks::isRecording() ? 100 : 500);
             DWORD w = MsgWaitForMultipleObjects(2, hs, FALSE, timeout, QS_ALLINPUT);
             if (w == WAIT_OBJECT_0) {
                 if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
@@ -5055,7 +5086,9 @@ void run() {
             // has changed; input and wake-ups get two
             if (w == WAIT_TIMEOUT) {
                 uint64_t sig = idleSignature();
-                framesLeft = sig != g_idleSig ? 1 : 0;
+                // while a text box is in use its cursor blinks: one frame per half-second wake-up keeps it blinking
+                // (ImGui shows it 0.8 s of every 1.2 s) without drawing ten frames a second
+                framesLeft = sig != g_idleSig || io.WantTextInput ? 1 : 0;
                 g_idleSig = sig;
                 if (!framesLeft) continue;
             } else {
