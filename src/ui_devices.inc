@@ -206,9 +206,16 @@ static void pageHome(const DeviceStatus& d) {
         ImDrawList* dl = DL();
         // a glass card that lifts on hover: brighter fill and hairline, no colour
         float hv = tw(ImGui::GetID("##hv"), hov ? 1.f : 0.f, fd(motion::kFast));
-        dl->AddRectFilled(p, p + ImVec2(cw, ch), C(lerpCol(CARD, CARD_HI, hv)), kCardR * s);
-        dl->AddRect(p + ImVec2(0.5f, 0.5f), p + ImVec2(cw - 0.5f, ch - 0.5f), C(T.hairline, (int)(T.hairlineAlpha + 14 * hv)), kCardR * s, 0, 1.f);
-        specularEdge(dl, p, p + ImVec2(cw, ch), kCardR * s, T.specularAlpha);
+        // concentric corners: the card's radius is the well's 8px plus the 12px it is inset by
+        const float cardR = (8 + 12) * s;
+        if (liquid()) {  // Liquid Glass card; it lifts with the pointer sheen instead of a brighter fill
+            glassPanel(dl, p, p + ImVec2(cw, ch), cardR, CARD, T.glassAlpha, true, T.hairline, (int)(T.hairlineAlpha + 14 * hv), 0.f, hv);
+        } else {
+            dl->AddRectFilled(p, p + ImVec2(cw, ch), C(lerpCol(CARD, CARD_HI, hv)), cardR);
+            dl->AddRect(p + ImVec2(0.5f, 0.5f), p + ImVec2(cw - 0.5f, ch - 0.5f), C(T.hairline, (int)(T.hairlineAlpha + 14 * hv)), cardR, 0, 1.f);
+            specularEdge(dl, p, p + ImVec2(cw, ch), cardR, T.specularAlpha);
+            bounceEdge(dl, p, p + ImVec2(cw, ch), cardR, T.bounceAlpha);
+        }
         // picture, in a recessed well
         ImVec2 ip = p + ImVec2(12 * s, 12 * s), is(cw - 24 * s, 148 * s);
         dl->AddRectFilled(ip, ip + is, C(WELL), 8 * s);

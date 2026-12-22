@@ -617,13 +617,31 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SelectObject(dc, ob);
             SelectObject(dc, op);
             DeleteObject(pen);
-            if (tp.specularAlpha > 0) {
-                HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, tp.specularAlpha, fillC)));
+            bool liquidGlass = tp.glass == theme::Liquid;
+            if (liquidGlass) {  // Liquid Glass: a Fresnel rim just inside the edge
+                HPEN rp = CreatePen(PS_SOLID, 1, ref(theme::over(0xFFFFFF, (int)(tp.lgRim * 0.6f * 255), fillC)));
+                HGDIOBJ o3 = SelectObject(dc, rp), ob3 = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                RoundRect(dc, 1, 1, rc.right - 1, rc.bottom - 1, s / 2 - 2, s / 2 - 2);
+                SelectObject(dc, ob3);
+                SelectObject(dc, o3);
+                DeleteObject(rp);
+            }
+            if (tp.specularAlpha > 0) {  // the lit top edge (Liquid Glass: the brighter specular bevel)
+                int a = liquidGlass ? (int)(tp.lgSpecTop * 255) : tp.specularAlpha;
+                HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, a, fillC)));
                 HGDIOBJ o2 = SelectObject(dc, sp);
                 MoveToEx(dc, s / 2, 1, nullptr);
                 LineTo(dc, rc.right - s / 2, 1);
                 SelectObject(dc, o2);
                 DeleteObject(sp);
+            }
+            if (liquidGlass) {  // and the softer bounce of light along the bottom
+                HPEN bp = CreatePen(PS_SOLID, 1, ref(theme::over(0xFFFFFF, (int)(tp.lgSpecBottom * 255), fillC)));
+                HGDIOBJ o4 = SelectObject(dc, bp);
+                MoveToEx(dc, s / 2, rc.bottom - 2, nullptr);
+                LineTo(dc, rc.right - s / 2, rc.bottom - 2);
+                SelectObject(dc, o4);
+                DeleteObject(bp);
             }
             RECT bar = {s / 4, s / 3, s / 4 + std::max(2, s / 24), s - s / 3};
             HBRUSH ac = CreateSolidBrush(ref(tp.accent));
@@ -733,6 +751,8 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             flyout::refresh();
             return 0;
         case WM_SETTINGCHANGE:  // taskbar or apps colour switch: redraw the tray icon and flyout
+            // "Transparency effects" or high contrast switched: every Plume window follows (Solid surfaces)
+            theme::refreshSystem();  // one registry read; the palette is only rebuilt when it changed
             updateTip();
             flyout::refresh();
             return 0;

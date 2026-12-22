@@ -246,6 +246,25 @@ void stroke(const D2D1_RECT_F& r, float rad, uint32_t c, float a = 1, float w = 
     g_br->SetColor(col(c, a));
     g_rt->DrawRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br, w * s);
 }
+// Liquid Glass rim on a rounded rectangle (px): light from the upper left catching the top-left bevel at `top`,
+// fading through the sides to the softer bottom-right bounce at `bottom` (white alphas 0..1).
+void glassRim(const D2D1_RECT_F& r, float radPx, float top, float bottom, float width = 1) {
+    if (top <= 0 && bottom <= 0) return;
+    D2D1_GRADIENT_STOP st[4] = {{0.f, col(0xFFFFFF, top)}, {0.42f, col(0xFFFFFF, 0)}, {0.62f, col(0xFFFFFF, 0)}, {1.f, col(0xFFFFFF, bottom)}};
+    ID2D1GradientStopCollection* sc = nullptr;
+    ID2D1LinearGradientBrush* gb = nullptr;
+    if (SUCCEEDED(g_rt->CreateGradientStopCollection(st, 4, &sc)) &&
+        SUCCEEDED(g_rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.right, r.bottom)), sc, &gb))) {
+        float in = width * 0.5f;
+        D2D1_RECT_F e = D2D1::RectF(r.left + in, r.top + in, r.right - in, r.bottom - in);
+        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(e, std::max(0.f, radPx - in), std::max(0.f, radPx - in)), gb, width);
+    }
+    release(gb);
+    release(sc);
+}
+bool g_liquid = false;  // the main window's glass style is Liquid Glass (set with the palette)
+float g_specTop = 0, g_specBottom = 0;
+
 void text(const std::wstring& t, float size, int weight, const D2D1_RECT_F& r, uint32_t c,
           DWRITE_TEXT_ALIGNMENT al = DWRITE_TEXT_ALIGNMENT_LEADING, float a = 1) {
     IDWriteTextFormat* f = fmt(size, weight);
@@ -342,6 +361,7 @@ void build(const Snap& n, bool draw) {
         if (pressed) fill(it.r, rad, PRESS);
         else if (hot) fill(it.r, rad, HOVER);
         else if (baseA > 0) fill(it.r, rad, base, baseA);
+        if (g_liquid && (hot || pressed)) glassRim(it.r, rad * s, g_specTop * 0.9f, g_specBottom * 0.8f, std::max(1.f, s));  // a lit glass pill
         if (g_kbd && idx == g_focus) stroke(it.r, rad, ACCENT_TX, 1, 1.5f);
     };
     float y = 8;
@@ -560,9 +580,24 @@ void render() {
     // Cinematic Glass: a smoked translucent panel (the desktop shows faintly through it, since this is a per-pixel
     // alpha layered window), a faint vertical sheen, a 1px hairline and a lit top edge
     theme::Palette tp = theme::current();
+    g_liquid = tp.glass == theme::Liquid, g_specTop = tp.lgSpecTop, g_specBottom = tp.lgSpecBottom;
     float rad = 12 * s;
-    g_br->SetColor(col(BG, tp.mode == theme::Oled ? 1.f : 0.93f));
+    // Solid (also Windows' "Transparency effects: off"): an opaque panel. Otherwise smoked glass over the desktop.
+    g_br->SetColor(col(BG, tp.glass == theme::Solid || tp.mode == theme::Oled ? 1.f : 0.93f));
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
+    if (g_liquid && tp.ambientAlpha > 0) {
+        // the same faint static accent light the main window's canvas has, from the top left of the panel
+        D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.accent, tp.ambientAlpha * 1.6f / 255.f)}, {1.f, col(tp.accent, 0)}};
+        ID2D1GradientStopCollection* sc = nullptr;
+        ID2D1RadialGradientBrush* rb = nullptr;
+        float rr = (panel.right - panel.left) * 0.9f;
+        if (SUCCEEDED(g_rt->CreateGradientStopCollection(st, 2, &sc)) &&
+            SUCCEEDED(g_rt->CreateRadialGradientBrush(
+                D2D1::RadialGradientBrushProperties(D2D1::Point2F(panel.left + rr * 0.3f, panel.top + rr * 0.2f), D2D1::Point2F(0, 0), rr, rr), sc, &rb)))
+            g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), rb);
+        release(rb);
+        release(sc);
+    }
     int sheen = tp.sheenAlpha;
     if (sheen > 0) {
         D2D1_GRADIENT_STOP st[2] = {{0.f, col(tp.specular, sheen / 255.f)}, {1.f, col(tp.specular, 0)}};
@@ -579,7 +614,18 @@ void render() {
     D2D1_RECT_F edge = D2D1::RectF(panel.left + 0.5f, panel.top + 0.5f, panel.right - 0.5f, panel.bottom - 0.5f);
     g_br->SetColor(col(tp.hairline, tp.popupHairlineAlpha / 255.f));
     g_rt->DrawRoundedRectangle(D2D1::RoundedRect(edge, rad, rad), g_br, 1);
-    if (tp.specularAlpha > 0) {  // light catching the top edge, brightest in the middle
+    if (g_liquid) {
+        // Liquid Glass edge: a Fresnel rim just inside the hairline, the top-left specular bevel with its softer
+        // bottom-right bounce, and an accent-tinted reflection a little further in
+        D2D1_RECT_F in1 = D2D1::RectF(panel.left + 1, panel.top + 1, panel.right - 1, panel.bottom - 1);
+        g_br->SetColor(col(0xFFFFFF, tp.lgRim * 0.5f));
+        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(in1, rad - 1, rad - 1), g_br, 1.5f * s);
+        glassRim(in1, rad - 1, tp.lgSpecTop, tp.lgSpecBottom, std::max(1.f, s));
+        D2D1_RECT_F in2 = D2D1::RectF(panel.left + 3 * s, panel.top + 3 * s, panel.right - 3 * s, panel.bottom - 3 * s);
+        g_br->SetColor(col(tp.accentText, tp.lgAccentRim * 0.45f));
+        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(in2, rad - 3 * s, rad - 3 * s), g_br, 1.f);
+    }
+    if (tp.specularAlpha > 0 && !g_liquid) {  // light catching the top edge, brightest in the middle
         D2D1_GRADIENT_STOP st[3] = {{0.f, col(tp.specular, 0)}, {0.5f, col(tp.specular, tp.specularAlpha / 255.f)}, {1.f, col(tp.specular, 0)}};
         ID2D1GradientStopCollection* sc = nullptr;
         ID2D1LinearGradientBrush* gb = nullptr;

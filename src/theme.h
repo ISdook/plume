@@ -14,8 +14,15 @@ constexpr uint32_t kDefaultAccent = 0x7389A9;  // steel blue
 constexpr uint32_t kLegacyAccent = 0x7C5CFF;   // Plume violet, the default up to 1.8.x (still offered as a preset)
 constexpr int kDefaultMode = Dark;
 
+// How glass surfaces are drawn (Settings > Appearance > Glass). Liquid: the GPU Liquid Glass pass (refraction, blur,
+// specular rims); Frosted: layered translucent fills (no GPU pass); Solid: opaque surfaces with crisp edges, also
+// used whenever Windows' "Transparency effects" are off.
+enum Glass : int { Liquid = 0, Frosted = 1, Solid = 2 };
+constexpr int kDefaultGlass = Liquid;
+
 struct Palette {
     int mode = Dark;     // Dark or Oled
+    int glass = Liquid;  // Glass style in effect (Solid when Windows' transparency effects are off)
 
     // Layers, back to front: canvas (bg, shaded from bgTop at the top of the window), recessed wells and elevated
     // cards, then frosted glass (navigation, popups, dialogs, floating bars).
@@ -40,6 +47,19 @@ struct Palette {
     uint32_t specular;       // inner highlight along the top edge of glass
     int specularAlpha;
     int sheenAlpha;          // vertical sheen: how much lighter the top of a glass surface is
+    int bounceAlpha;         // softer white rim along the inside of the bottom edge (glass thickness)
+
+    // Liquid Glass material (the GPU pass, liquidglass.h). Opacities 0..1.
+    uint32_t lgTint;         // smoked crystal fill of panels and cards
+    float lgTintA;
+    uint32_t lgPopupTint;    // menus, dialogs, tooltips: a denser smoke so text over busy content stays readable
+    float lgPopupTintA;
+    uint32_t lgPillTint;     // clear controls on top of glass (sliding pills, droplets, glass buttons)
+    float lgPillTintA;
+    float lgSpecTop, lgSpecBottom, lgRim;   // top-left specular bevel, bottom bounce rim, Fresnel rim
+    float lgAccentRim;       // accent-tinted edge reflection
+    float lgBlur, lgSaturate, lgRefract, lgBezel;  // backdrop blur (px), colour boost, rim refraction (px), rim width (px)
+    int ambientAlpha;        // static accent-tinted glow on the canvas behind the floating glass (0..255 at its centre)
 
     uint32_t header;         // window header strip (seamless with the chrome)
     int sideEdgeAlpha;       // hairline between the sidebar and the content (white at this alpha)
@@ -73,11 +93,20 @@ struct Palette {
     bool accentEdge;        // accent fill is too close to the card colour: outline accent buttons
 };
 
-// Build a palette. Any mode other than Oled builds Dark.
-Palette build(int mode, uint32_t accent);
+// Build a palette. Any mode other than Oled builds Dark. `glass` is the style in effect (see effectiveGlass()).
+Palette build(int mode, uint32_t accent, int glass = kDefaultGlass);
 
-// Current palette, shared by every thread. set() rebuilds it and bumps generation().
+// Current palette, shared by every thread. set() rebuilds it and bumps generation(). The two-argument form keeps
+// the glass style; the style passed in is the user's choice, and the palette gets effectiveGlass() of it.
 void set(int mode, uint32_t accent);
+void set(int mode, uint32_t accent, int glass);
+int glassChoice();          // the style the user chose (before Windows' transparency setting is applied)
+// The style to draw: Solid when Windows' "Transparency effects" are off, else the choice.
+int effectiveGlass(int choice, bool transparencyOn);
+bool transparencyEnabled(); // Windows "Transparency effects" (Settings > Personalization > Colors); true off Windows
+void refreshSystem();       // re-reads transparencyEnabled() and rebuilds the palette if it changed
+const char* glassName(int glass);            // "liquid" / "frosted" / "solid"
+int glassFromName(const std::string& s);     // anything unknown -> Liquid
 Palette current();          // copy (thread-safe)
 uint32_t generation();      // changes whenever current() changes
 bool motionEnabled();       // Windows "Show animations" (Settings > Accessibility > Visual effects); false = reduce motion

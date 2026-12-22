@@ -67,11 +67,13 @@ static uint32_t readableOn(uint32_t c, uint32_t to, double ratio, std::initializ
 }
 
 // ---------------------------------------------------------------- palettes
-Palette build(int mode, uint32_t accent) {
+Palette build(int mode, uint32_t accent, int glass) {
     if (mode != Oled) mode = Dark;
+    if (glass != Frosted && glass != Solid) glass = Liquid;
     accent &= 0xFFFFFF;
     Palette p;
     p.mode = mode;
+    p.glass = glass;
 
     if (mode == Oled) {
         // True OLED: the canvas and the navigation are #000000 so those pixels stay off. Cards and floating glass are
@@ -95,11 +97,20 @@ Palette build(int mode, uint32_t accent) {
         p.green = 0x4FC48C; p.amber = 0xE7B052; p.red = 0xF0716F; p.cyan = 0x67D4EA;
         p.dangerBg = 0x1B0D0D; p.dangerHover = 0x2A1314; p.dangerText = 0xF0716F;
         p.artBody = 0xD4D7DE; p.artBodyOff = 0x6C707A; p.artDark = 0x1E1F23; p.artPad = 0x121316;
+        p.bounceAlpha = 12;
+        // Liquid Glass on OLED: the canvas stays #000000, and floating glass is translucent smoked crystal
+        // (rgba(18, 20, 28, 0.56)) with a crisp white bevel, a Fresnel rim and an accent edge reflection, over a
+        // faint static accent glow, so it reads as glass hovering over black rather than grey slabs.
+        p.lgTint = 0x12141C; p.lgTintA = 0.56f; p.lgPopupTint = 0x101219; p.lgPopupTintA = 0.84f;
+        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.05f;
+        p.lgSpecTop = 0.24f; p.lgSpecBottom = 0.10f; p.lgRim = 0.12f; p.lgAccentRim = 0.14f;
+        p.lgBlur = 14; p.lgSaturate = 1.8f; p.lgRefract = 8; p.lgBezel = 12;
+        p.ambientAlpha = 16;  // ~6% accent at the glow's centre
     } else {
-        // Dark: a neutral charcoal canvas (#0E1015 at the top of the window shading down to #090A0D), a recessed
+        // Dark: a neutral obsidian canvas (#0F1117 at the top of the window shading down to #0A0B0F), a recessed
         // navigation panel, elevated glass cards (~80%) with 8.6% white hairlines and a 10% specular top edge, and
         // soft diffused shadows. No colour in the chrome: the accent is kept for active and primary things.
-        p.bg = 0x0A0B0E; p.bgTop = 0x0E1015; p.sidebar = 0x0B0C10; p.card = 0x15171C; p.cardHi = 0x1B1D23; p.popup = 0x17191E;
+        p.bg = 0x0A0B0F; p.bgTop = 0x0F1117; p.sidebar = 0x0B0C10; p.card = 0x15171C; p.cardHi = 0x1B1D23; p.popup = 0x17191E;
         p.well = 0x08090B;
         p.border = 0x25272D; p.divider = 0x1C1E23; p.frame = 0x14161A; p.frameHover = 0x191B20; p.frameActive = 0x1F2127;
         p.button = 0x1B1D22; p.buttonHover = 0x22242A; p.buttonActive = 0x2A2C32; p.buttonDim = 0x15171B;
@@ -109,7 +120,7 @@ Palette build(int mode, uint32_t accent) {
         p.glassAlpha = 204; p.sidebarAlpha = 255; p.popupAlpha = 248;
         p.hairline = 0xFFFFFF; p.hairlineAlpha = 22; p.popupHairlineAlpha = 32;
         p.specular = 0xFFFFFF; p.specularAlpha = 26; p.sheenAlpha = 4;
-        p.header = 0x0E1015; p.sideEdgeAlpha = 18; p.tint = 0xFFFFFF; p.navAlpha = 14;
+        p.header = 0x0F1117; p.sideEdgeAlpha = 18; p.tint = 0xFFFFFF; p.navAlpha = 14;
         p.fieldAlpha = 9; p.fieldHoverAlpha = 14; p.fieldActiveAlpha = 19;
         p.ctlAlpha = 12; p.ctlHoverAlpha = 19; p.ctlActiveAlpha = 27; p.ctlEdgeAlpha = 28; p.ctlText = 0xECEEF2;
         p.statusEdgeAlpha = 70;
@@ -117,6 +128,22 @@ Palette build(int mode, uint32_t accent) {
         p.green = 0x4FC48C; p.amber = 0xE7B052; p.red = 0xF0716F; p.cyan = 0x67D4EA;
         p.dangerBg = 0x2A1617; p.dangerHover = 0x381C1E; p.dangerText = 0xF0716F;
         p.artBody = 0xD4D7DE; p.artBodyOff = 0x868B96; p.artDark = 0x2A2C32; p.artPad = 0x1C1E23;
+        p.bounceAlpha = 10;
+        // Liquid Glass on Dark: smoked crystal panels (rgba(28, 32, 44, 0.52)) with a stronger colour boost, bright
+        // specular top bevels and the soft layered shadows the canvas already has.
+        p.lgTint = 0x1C202C; p.lgTintA = 0.52f; p.lgPopupTint = 0x1A1D27; p.lgPopupTintA = 0.80f;
+        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.06f;
+        p.lgSpecTop = 0.26f; p.lgSpecBottom = 0.11f; p.lgRim = 0.10f; p.lgAccentRim = 0.10f;
+        p.lgBlur = 14; p.lgSaturate = 1.7f; p.lgRefract = 7; p.lgBezel = 12;
+        p.ambientAlpha = 14;  // ~5.5% accent
+    }
+
+    // Solid: opaque surfaces with crisp, slightly stronger edges and no light effects (also what Windows'
+    // "Transparency effects: off" asks for). Frosted keeps the layered fills; only Liquid uses the GPU pass.
+    if (glass == Solid) {
+        p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
+        p.sheenAlpha = 0; p.specularAlpha = 0; p.bounceAlpha = 0; p.ambientAlpha = 0;
+        p.hairlineAlpha += 10; p.popupHairlineAlpha += 12;
     }
 
     // accent tokens
@@ -136,7 +163,12 @@ Palette build(int mode, uint32_t accent) {
     if (accent == kDefaultAccent) p.accentHover = 0x869CBD, p.accentActive = 0x627796;  // the design's own shades
     // accent as text / icons / outlines: lightened until readable on every surface
     uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassSide = over(p.sidebar, p.sidebarAlpha, p.bg);
-    p.accentText = readableOn(accent, 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide});
+    // Liquid Glass surfaces: the smoked tint over the canvas, and over the brightest part of the accent glow
+    uint32_t glow = over(accent, p.ambientAlpha, p.bg);
+    uint32_t lgCard = over(p.lgTint, (int)std::lround(p.lgTintA * 255), p.bg);
+    uint32_t lgCardGlow = over(p.lgTint, (int)std::lround(p.lgTintA * 255), glow);
+    uint32_t lgPopup = over(p.lgPopupTint, (int)std::lround(p.lgPopupTintA * 255), glassCard);
+    p.accentText = readableOn(accent, 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide, lgCard, lgCardGlow, lgPopup});
     p.accentSubtle = mix(p.card, accent, 0.18f);
     p.accentBorder = mix(p.card, p.accentText, 0.55f);
     p.focus = p.accentText;
@@ -158,6 +190,7 @@ Palette blend(const Palette& a, const Palette& b, float t) {
     PL_COL(toggleOff) PL_COL(toggleOffHover) PL_COL(badge) PL_COL(badgeLine) PL_COL(hoverOverlay)
     PL_INT(hoverAlpha) PL_INT(shadowAlpha) PL_INT(glassAlpha) PL_INT(sidebarAlpha) PL_INT(popupAlpha)
     PL_COL(hairline) PL_INT(hairlineAlpha) PL_INT(popupHairlineAlpha) PL_COL(specular) PL_INT(specularAlpha) PL_INT(sheenAlpha)
+    PL_INT(bounceAlpha) PL_INT(ambientAlpha) PL_COL(lgTint) PL_COL(lgPopupTint) PL_COL(lgPillTint)
     PL_COL(header) PL_INT(sideEdgeAlpha) PL_COL(tint)
     PL_INT(navAlpha) PL_INT(fieldAlpha) PL_INT(fieldHoverAlpha) PL_INT(fieldActiveAlpha)
     PL_INT(ctlAlpha) PL_INT(ctlHoverAlpha) PL_INT(ctlActiveAlpha) PL_INT(ctlEdgeAlpha) PL_COL(ctlText) PL_INT(statusEdgeAlpha)
@@ -168,15 +201,22 @@ Palette blend(const Palette& a, const Palette& b, float t) {
     PL_COL(accentBorder) PL_COL(focus)
 #undef PL_COL
 #undef PL_INT
-    p.dimAlpha = a.dimAlpha + (b.dimAlpha - a.dimAlpha) * t;
+    auto cf = [&](float x, float y) { return x + (y - x) * t; };
+    p.dimAlpha = cf(a.dimAlpha, b.dimAlpha);
+    p.lgTintA = cf(a.lgTintA, b.lgTintA), p.lgPopupTintA = cf(a.lgPopupTintA, b.lgPopupTintA), p.lgPillTintA = cf(a.lgPillTintA, b.lgPillTintA);
+    p.lgSpecTop = cf(a.lgSpecTop, b.lgSpecTop), p.lgSpecBottom = cf(a.lgSpecBottom, b.lgSpecBottom), p.lgRim = cf(a.lgRim, b.lgRim);
+    p.lgAccentRim = cf(a.lgAccentRim, b.lgAccentRim), p.lgBlur = cf(a.lgBlur, b.lgBlur), p.lgSaturate = cf(a.lgSaturate, b.lgSaturate);
+    p.lgRefract = cf(a.lgRefract, b.lgRefract), p.lgBezel = cf(a.lgBezel, b.lgBezel);
     return p;
 }
 
 // ---------------------------------------------------------------- shared state
 static std::mutex g_mx;
-static Palette g_cur = build(kDefaultMode, kDefaultAccent);
+static Palette g_cur = build(kDefaultMode, kDefaultAccent, kDefaultGlass);
 static int g_mode = kDefaultMode;
 static uint32_t g_accent = kDefaultAccent;
+static int g_glass = kDefaultGlass;   // the user's choice
+static bool g_transp = true;          // Windows' transparency effects, read by set() and refreshSystem()
 static std::atomic<uint32_t> g_gen{1};
 
 bool motionEnabled() {
@@ -187,8 +227,24 @@ bool motionEnabled() {
     return true;
 }
 
+bool transparencyEnabled() {
+#ifdef _WIN32
+    HIGHCONTRASTW hc{sizeof(hc)};
+    if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON)) return false;
+    DWORD v = 1, sz = sizeof(v);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize", L"EnableTransparency",
+                     RRF_RT_REG_DWORD, nullptr, &v, &sz) == ERROR_SUCCESS)
+        return v != 0;
+#endif
+    return true;
+}
+int effectiveGlass(int choice, bool transparencyOn) {
+    if (!transparencyOn) return Solid;
+    return choice == Frosted || choice == Solid ? choice : Liquid;
+}
+
 static void rebuild() {
-    Palette p = build(g_mode, g_accent);
+    Palette p = build(g_mode, g_accent, effectiveGlass(g_glass, g_transp));
     g_cur = p;
     g_gen.fetch_add(1);
 }
@@ -197,6 +253,26 @@ void set(int mode, uint32_t accent) {
     std::lock_guard<std::mutex> lk(g_mx);
     g_mode = mode == Oled ? Oled : Dark;
     g_accent = accent & 0xFFFFFF;
+    g_transp = transparencyEnabled();
+    rebuild();
+}
+void set(int mode, uint32_t accent, int glass) {
+    std::lock_guard<std::mutex> lk(g_mx);
+    g_mode = mode == Oled ? Oled : Dark;
+    g_accent = accent & 0xFFFFFF;
+    g_glass = glass == Frosted || glass == Solid ? glass : Liquid;
+    g_transp = transparencyEnabled();
+    rebuild();
+}
+int glassChoice() {
+    std::lock_guard<std::mutex> lk(g_mx);
+    return g_glass;
+}
+void refreshSystem() {
+    bool on = transparencyEnabled();
+    std::lock_guard<std::mutex> lk(g_mx);
+    if (on == g_transp) return;
+    g_transp = on;
     rebuild();
 }
 Palette current() {
@@ -212,6 +288,8 @@ const char* modeName(int m) {
 int modeFromName(const std::string& s) {
     return s == "oled" ? Oled : Dark;  // older configs may say "system" or "light": both open in Dark now
 }
+const char* glassName(int g) { return g == Frosted ? "frosted" : g == Solid ? "solid" : "liquid"; }
+int glassFromName(const std::string& s) { return s == "frosted" ? Frosted : s == "solid" ? Solid : Liquid; }
 std::string toHex(uint32_t c) {
     char b[8];
     snprintf(b, sizeof b, "#%06X", c & 0xFFFFFF);

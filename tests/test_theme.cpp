@@ -63,7 +63,7 @@ int main() {
     {
         // Dark: neutral charcoal canvas shading from #0E1015 to ~#0A0B0E, elevated glass cards, no ambient glow
         Palette d = build(Dark, kDefaultAccent);
-        CHECK(d.bgTop == 0x0E1015 && d.bg >= 0x090A0D && d.bg <= 0x0E1015, "dark canvas range");
+        CHECK(d.bgTop == 0x0F1117 && d.bg == 0x0A0B0F, "dark canvas: deep obsidian #0A0B0F..#101218");
         CHECK(d.sidebar == 0x0B0C10 && d.card == 0x15171C && d.header == d.bgTop, "dark surfaces");
         CHECK(d.glassAlpha == 204 && d.hairline == 0xFFFFFF && d.hairlineAlpha == 22 && d.sideEdgeAlpha == 18, "dark glass alphas");
         CHECK(d.text == 0xF2F4F7 && d.muted == 0xACB2BD && d.dim == 0x818793, "dark text colours");
@@ -97,6 +97,57 @@ int main() {
     CHECK(build(1, kDefaultAccent).mode == Dark && build(0, kDefaultAccent).mode == Dark, "old mode numbers build Dark");
     uint32_t v = 0;
     CHECK(parseHex("#1a1a2e", &v) && v == 0x1A1A2E, "hex");
+
+    // ---- Liquid Glass
+    for (int m = Dark; m <= Oled; ++m)
+        for (uint32_t a : accents) {
+            Palette p = build(m, a, Liquid);
+            CHECK(p.glass == Liquid, "%s liquid flag", names[m]);
+            // what Liquid Glass surfaces show: smoked tint over the canvas, over the brightest ambient glow, and a
+            // popup over a glass card (the GPU blur only averages those colours, so these bound what text sits on)
+            uint32_t glow = over(p.accent, p.ambientAlpha, p.bg);
+            uint32_t card = over(p.lgTint, (int)(p.lgTintA * 255 + 0.5f), p.bg), cardGlow = over(p.lgTint, (int)(p.lgTintA * 255 + 0.5f), glow);
+            uint32_t pop = over(p.lgPopupTint, (int)(p.lgPopupTintA * 255 + 0.5f), over(p.card, p.glassAlpha, p.bg));
+            for (uint32_t s : {card, cardGlow, pop}) {
+                CHECK(contrast(p.text, s) >= 7, "%s %06X liquid text on %06X", names[m], a, s);
+                CHECK(contrast(p.muted, s) >= 7, "%s %06X liquid muted on %06X = %.2f", names[m], a, s, contrast(p.muted, s));
+                CHECK(contrast(p.dim, s) >= 4.0, "%s %06X liquid dim on %06X = %.2f", names[m], a, s, contrast(p.dim, s));
+                CHECK(contrast(p.accentText, s) >= 4.5, "%s %06X liquid accent text on %06X = %.2f", names[m], a, s, contrast(p.accentText, s));
+                CHECK(contrast(p.focus, s) >= 3.0, "%s %06X liquid focus ring", names[m], a);  // UI controls: 3:1
+            }
+            // the faint ambient glow stays faint: 4..8% of the accent, never a coloured background
+            CHECK(p.ambientAlpha >= 10 && p.ambientAlpha <= 21, "%s ambient glow %d", names[m], p.ambientAlpha);
+        }
+    {
+        Palette d = build(Dark, kDefaultAccent, Liquid), o = build(Oled, kDefaultAccent, Liquid);
+        CHECK(d.lgTint == 0x1C202C && d.lgTintA == 0.52f, "dark smoked crystal rgba(28, 32, 44, 0.52)");
+        CHECK(o.lgTint == 0x12141C && o.lgTintA == 0.56f, "oled smoked crystal rgba(18, 20, 28, 0.56)");
+        CHECK(o.bg == 0 && o.bgTop == 0 && o.sidebar == 0, "oled canvas stays #000000 with Liquid Glass");
+        for (const Palette* p : {&d, &o}) {
+            CHECK(p->lgSpecTop >= 0.18f && p->lgSpecTop <= 0.32f, "specular bevel in 0.18..0.32");
+            CHECK(p->lgSpecBottom >= 0.08f && p->lgSpecBottom <= 0.16f && p->lgSpecBottom < p->lgSpecTop, "bounce rim softer, 0.08..0.16");
+            CHECK(p->lgSaturate >= 1.5f && p->lgSaturate <= 1.85f, "saturate 150..185%%");
+            CHECK(p->lgBezel >= 6 && p->lgBezel <= 14, "bezel 6..14px");
+            CHECK(p->lgPopupTintA > p->lgTintA, "popups smokier than cards");
+        }
+        Palette fr = build(Dark, kDefaultAccent, Frosted), base = build(Dark, kDefaultAccent);
+        CHECK(fr.glass == Frosted && fr.glassAlpha == base.glassAlpha && fr.sheenAlpha == base.sheenAlpha, "frosted keeps the layered fills");
+        // blend carries the Liquid Glass numbers across a theme switch
+        Palette m2 = blend(d, o, 0.5f);
+        CHECK(m2.lgTintA > d.lgTintA && m2.lgTintA < o.lgTintA && m2.glass == Liquid, "liquid blend");
+    }
+    // ---- Solid (and Windows' transparency effects off)
+    for (int m = Dark; m <= Oled; ++m) {
+        Palette p = build(m, kDefaultAccent, Solid);
+        CHECK(p.glass == Solid && p.glassAlpha == 255 && p.sidebarAlpha == 255 && p.popupAlpha == 255, "%s solid is opaque", names[m]);
+        CHECK(p.sheenAlpha == 0 && p.specularAlpha == 0 && p.bounceAlpha == 0 && p.ambientAlpha == 0, "%s solid has no light effects", names[m]);
+        CHECK(contrast(over(p.hairline, p.hairlineAlpha, p.card), p.bg) >= 1.15, "%s solid edges stay crisp", names[m]);
+        for (uint32_t s : {p.card, p.popup, p.sidebar}) CHECK(contrast(p.text, s) >= 7 && contrast(p.muted, s) >= 7, "%s solid text", names[m]);
+    }
+    CHECK(effectiveGlass(Liquid, false) == Solid && effectiveGlass(Frosted, false) == Solid, "transparency off -> solid");
+    CHECK(effectiveGlass(Liquid, true) == Liquid && effectiveGlass(Frosted, true) == Frosted && effectiveGlass(7, true) == Liquid, "choice kept");
+    CHECK(glassFromName(glassName(Frosted)) == Frosted && glassFromName(glassName(Solid)) == Solid && glassFromName("x") == Liquid, "glass names");
+    CHECK(build(Dark, kDefaultAccent, 9).glass == Liquid, "unknown glass builds Liquid");
     CHECK(parseHex("FC0", &v) && v == 0xFFCC00, "short hex");
     CHECK(!parseHex("#12345", &v) && !parseHex("zzzzzz", &v), "bad hex");
     CHECK(modeFromName(modeName(Oled)) == Oled && modeFromName("bogus") == kDefaultMode, "names");

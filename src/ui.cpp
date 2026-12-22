@@ -12,6 +12,7 @@
 #include "theme.h"
 #include "motion.h"
 #include "icons.h"
+#include "liquidglass.h"
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <commdlg.h>
@@ -154,10 +155,12 @@ static void createRT() {
     g_sc->GetBuffer(0, IID_PPV_ARGS(&bb));
     if (bb) {
         g_dev->CreateRenderTargetView(bb, nullptr, &g_rtv);
+        lg::setBackbuffer(bb);  // the Liquid Glass pass copies its backdrop from here (it keeps its own reference)
         bb->Release();
     }
 }
 static void cleanupRT() {
+    lg::setBackbuffer(nullptr);  // every reference to the back buffer goes before ResizeBuffers
     if (g_rtv) g_rtv->Release();
     g_rtv = nullptr;
 }
@@ -176,15 +179,22 @@ static bool createDevice(HWND h) {
     const D3D_FEATURE_LEVEL fls[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
     HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, fls, 3, D3D11_SDK_VERSION,
                                                &sd, &g_sc, &g_dev, &fl, &g_ctx);
-    if (hr == DXGI_ERROR_UNSUPPORTED)  // no GPU driver: software rasterizer
+    bool software = false;
+    if (hr == DXGI_ERROR_UNSUPPORTED) {  // no GPU driver: software rasterizer
         hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, fls, 3, D3D11_SDK_VERSION, &sd,
                                            &g_sc, &g_dev, &fl, &g_ctx);
+        software = true;
+    }
     if (FAILED(hr)) return false;
+    // The Liquid Glass shaders. Without them (or on the CPU rasterizer, where the blur would cost real CPU time) glass
+    // falls back to the layered ImGui fills, which look like Frosted.
+    if (!software) lg::init(g_dev, g_ctx);
     createRT();
     return true;
 }
 static void destroyDevice() {
     cleanupRT();
+    lg::shutdown();
     if (g_sc) g_sc->Release();
     if (g_ctx) g_ctx->Release();
     if (g_dev) g_dev->Release();
@@ -195,6 +205,8 @@ static void destroyDevice() {
 
 static bool g_dxReady = false;  // ImGui's DirectX 11 backend is set up on the current device
 
+static void applyStyle();  // below, with the fonts
+static bool liquid();      // Liquid Glass is in use (with the glass helpers)
 // The GPU driver was updated, crashed or the GPU was removed: Present() reports the device lost. Build a new
 // device and hand it to ImGui, or the window would stay black until Plume restarts.
 static bool recreateDevice() {
@@ -207,6 +219,7 @@ static bool recreateDevice() {
     }
     ImGui_ImplDX11_Init(g_dev, g_ctx);
     g_dxReady = true;
+    applyStyle();  // whether Liquid Glass runs on the new device decides how popups are filled
     return true;
 }
 
@@ -323,7 +336,8 @@ static void applyStyle() {
     c[ImGuiCol_TextDisabled] = V(MUTED);
     c[ImGuiCol_WindowBg] = V(BG);
     c[ImGuiCol_ChildBg] = V(0, 0);
-    c[ImGuiCol_PopupBg] = V(POPUP, T.popupAlpha / 255.f);
+    // with Liquid Glass the GPU pass draws the popup's smoked glass under its content, so ImGui's own fill is clear
+    c[ImGuiCol_PopupBg] = V(POPUP, liquid() ? 0.f : T.popupAlpha / 255.f);
     // one hairline for fields and frames
     c[ImGuiCol_Border] = V(T.hairline, T.hairlineAlpha / 255.f);
     c[ImGuiCol_BorderShadow] = V(0, 0);
@@ -488,6 +502,58 @@ static ImVec2 localPos(ImVec2 screen) {
     return screen - w->Pos + w->Scroll;
 }
 
+// ---- Liquid Glass (liquidglass.h): the GPU pass, used when the Glass setting is Liquid and the shaders built.
+// A shape is queued with its parameters and drawn by a draw-list callback at this point of the draw order. Its
+// on-screen rectangle and fade travel in two zero-area marker triangles (they cover no pixels), so every motion
+// transform that moves, scales or fades the surrounding vertices (pages, cards, dialogs, presses) moves the glass too.
+enum class LG { Panel, Popup, Pill, Droplet };
+static lg::Shape lgShape(LG kind, float r) {
+    lg::Shape sh;
+    sh.radius = r;
+    sh.accent = ACCENT_TEXT;
+    sh.saturate = T.lgSaturate;
+    sh.specTop = T.lgSpecTop, sh.specBottom = T.lgSpecBottom, sh.rim = T.lgRim, sh.accentRim = T.lgAccentRim;
+    switch (kind) {
+        case LG::Panel:  // cards, the sidebar, the device card: frosted smoked crystal
+            sh.tint = T.lgTint, sh.tintA = T.lgTintA, sh.blur = T.lgBlur * s, sh.refract = T.lgRefract * s, sh.bezel = T.lgBezel * s;
+            break;
+        case LG::Popup:  // menus, dialogs, tooltips: more blur and denser smoke behind text
+            sh.tint = T.lgPopupTint, sh.tintA = T.lgPopupTintA, sh.blur = T.lgBlur * 1.3f * s, sh.refract = T.lgRefract * s;
+            sh.bezel = T.lgBezel * s, sh.specTop *= 1.15f;
+            break;
+        case LG::Pill:  // controls on glass: clear, so they never stack a second frosted layer
+            sh.tint = T.lgPillTint, sh.tintA = T.lgPillTintA, sh.blur = 4 * s, sh.clarity = 0.85f, sh.refract = 4 * s;
+            sh.bezel = std::min(r, 9 * s), sh.specTop *= 1.25f, sh.rim *= 1.2f, sh.accentRim *= 0.6f;
+            break;
+        case LG::Droplet:  // a knob being dragged: a clear lens that magnifies the track under it
+            sh.tint = 0xFFFFFF, sh.tintA = 0.04f, sh.blur = 0, sh.clarity = 1.f, sh.refract = r * 0.55f, sh.bezel = r;
+            sh.specTop *= 1.6f, sh.specBottom *= 1.4f, sh.rim *= 1.6f, sh.accentRim = 0;
+            break;
+    }
+    return sh;
+}
+static bool liquid() { return T.glass == theme::Liquid && lg::ready(); }
+// the pointer sheen for an interactive glass control that is hovered by `hv` (0..1)
+static void lgPointer(lg::Shape& sh, float hv) {
+    if (hv <= 0.f || !ImGui::IsMousePosValid()) return;
+    ImVec2 m = ImGui::GetIO().MousePos;
+    sh.pointerX = m.x, sh.pointerY = m.y, sh.pointerA = hv;
+}
+// queue `sh` over [a, b] in `dl`; `fade` multiplies its opacity (on top of the style alpha)
+static void liquidAt(ImDrawList* dl, ImVec2 a, ImVec2 b, lg::Shape sh, float fade = 1.f) {
+    if (!dl || b.x - a.x < 1 || b.y - a.y < 1 || fade <= 0.f) return;
+    sh.markerVtx = dl->VtxBuffer.Size;
+    ImU32 col = C(0xFFFFFF, (int)(255 * std::min(1.f, fade) + 0.5f));
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimReserve(6, 6);
+    ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;  // after PrimReserve: a new vertex offset may have reset it
+    for (int i = 0; i < 6; ++i) dl->PrimWriteIdx((ImDrawIdx)(base + i));
+    for (int i = 0; i < 6; ++i) dl->PrimWriteVtx(i < 3 ? a : b, uv, col);
+    int idx = lg::add(sh);
+    dl->AddCallback(lg::drawCallback, (void*)(intptr_t)idx);
+    dl->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
+}
+
 // ---- overlays (dialogs, dropdowns, popovers, menus, tooltips): animated after every window has been drawn.
 // Entrances fade and slide into place. Immediate-mode popups vanish the frame they close, so each one's last
 // frame is kept and faded out on top ("ghost") until its exit finishes; reopening it mid-exit simply reverses.
@@ -500,6 +566,9 @@ struct Ghost {
     std::vector<GhostList> lists;
     bool modal = false, tooltip = false;
     uint64_t frame = 0;
+    bool glass = false;  // drawn on Liquid Glass: the exit keeps its glass (the GPU pass isn't part of the snapshot)
+    ImVec2 ga, gb;
+    float gr = 0;
 };
 static std::unordered_map<ImGuiID, Ghost> g_ghosts;
 static void snapWindowTree(ImGuiWindow* w, std::vector<GhostList>& out) {
@@ -544,6 +613,8 @@ static void overlayMotion() {
         gh.lists.clear();
         snapWindowTree(w, gh.lists);
         gh.modal = modal, gh.tooltip = tip, gh.frame = g_frameNo;
+        gh.glass = liquid() && !(w->Flags & ImGuiWindowFlags_NoBackground);
+        gh.ga = w->Pos, gh.gb = w->Pos + w->Size, gh.gr = w->WindowRounding;
         float dur = modal ? motion::kEmphasis : tip ? motion::kFast : motion::kStandard;
         float zero = launching() ? 1.f : 0.f;
         float a = tw(subId(w->ID, "ov"), 1.f, fd(dur), Ease::Weighted, &zero);
@@ -566,7 +637,9 @@ static void overlayMotion() {
             fg->AddRectFilled(vp->Pos, vp->Pos + vp->Size, ImGui::ColorConvertFloat4ToU32(dim));
         }
         float dist = gh.modal ? motion::kShiftModal * 0.6f : gh.tooltip ? 0.f : -motion::kShiftPopup;
-        drawGhost(fg, gh, a, ImVec2(0, g_motion ? std::round((1.f - a) * dist * s) : 0.f));
+        ImVec2 off(0, g_motion ? std::round((1.f - a) * dist * s) : 0.f);
+        if (gh.glass && liquid()) liquidAt(fg, gh.ga + off, gh.gb + off, lgShape(LG::Popup, gh.gr), a);
+        drawGhost(fg, gh, a, off);
         ++it;
     }
 }
@@ -606,12 +679,24 @@ static void specularEdge(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, int alpha)
     dl->PathArcTo(ImVec2(b.x - r, a.y + r), r - in, IM_PI * 1.5f, IM_PI * 1.78f, 6);
     dl->PathStroke(C(T.specular, alpha), 0, lw);
 }
+// the softer opposite rim: light bouncing back through the glass along the inside of the bottom edge
+static void bounceEdge(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, int alpha) {
+    if (alpha <= 0 || r <= 2 || b.x - a.x < 2 * r || b.y - a.y < 2 * r) return;
+    float lw = std::max(1.f, s), in = lw * 0.5f;
+    dl->PathArcTo(ImVec2(b.x - r, b.y - r), r - in, IM_PI * 0.22f, IM_PI * 0.5f, 6);
+    dl->PathArcTo(ImVec2(a.x + r, b.y - r), r - in, IM_PI * 0.5f, IM_PI * 0.78f, 6);
+    dl->PathStroke(C(T.specular, alpha), 0, lw);
+}
+
 // A glass surface: soft diffused shadow (Dark only), translucent fill with a faint vertical sheen, a 1px white
 // hairline and a white specular line along the inside of the top edge. `edge` overrides the hairline (e.g. the
 // selected row's accent outline).
+// With Liquid Glass the fill, sheen and specular line come from the GPU pass (frosted smoked crystal; `clarity` > 0
+// for glass sitting on other glass), and the hairline is drawn on top; `hv` > 0 adds the pointer sheen.
 static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fill, int alpha, bool shadow = true,
-                       uint32_t edge = 0, int edgeAlpha = 0) {
+                       uint32_t edge = 0, int edgeAlpha = 0, float clarity = 0.f, float hv = 0.f) {
     if (b.x - a.x < 1 || b.y - a.y < 1) return;
+    bool lgOn = liquid() && (fill == CARD || fill == CARD_HI);
     // The shadow is drawn as rings that start at the panel's edge and go outwards (and a little down). Filled
     // shapes would also sit under the translucent fill and darken the glass from inside.
     if (shadow && T.shadowAlpha > 0)
@@ -619,13 +704,24 @@ static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fil
             float g = i * 3.f * s, h = g * 0.5f;
             dl->AddRect(a - ImVec2(h, h - g * 0.35f), b + ImVec2(h, h + g * 0.35f), C(0x000000, T.shadowAlpha / (i * 2 + 1)), r + h, 0, g);
         }
+    float lw = std::max(1.f, s);
+    if (lgOn) {
+        lg::Shape sh = lgShape(LG::Panel, r);
+        sh.clarity = clarity;
+        if (fill == CARD_HI) sh.tintA = std::min(0.9f, sh.tintA + 0.08f), sh.accentRim *= 2.2f;  // selected: lifted, accent-lit edge
+        lgPointer(sh, hv);
+        liquidAt(dl, a, b, sh);
+        if (edgeAlpha > 0) dl->AddRect(a, b, C(edge, edgeAlpha), r, 0, lw);
+        else dl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), r, 0, lw);
+        return;
+    }
     int vtx = dl->VtxBuffer.Size;
     dl->AddRectFilled(a, b, C(fill, alpha), r);
     sheenVerts(dl, vtx, a.y, std::min(b.y, a.y + 200 * s), T.specular, T.sheenAlpha);
-    float lw = std::max(1.f, s);
     if (edgeAlpha > 0) dl->AddRect(a, b, C(edge, edgeAlpha), r, 0, lw);
     else dl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), r, 0, lw);
     specularEdge(dl, a, b, r, T.specularAlpha);
+    bounceEdge(dl, a, b, r, T.bounceAlpha);
 }
 
 // Menus, dropdowns, popovers, tooltips and dialogs are drawn by Dear ImGui itself as one flat fill. Once a frame
@@ -643,8 +739,34 @@ static void glassWindow(ImGuiWindow* w) {
     }
     float r = w->WindowRounding;  // popups, menus and dialogs each have their own
     ImVec2 a = w->Pos, b = w->Pos + w->Size;
-    if (n > 0) sheenVerts(dl, 0, a.y, std::min(b.y, a.y + 220 * s), T.specular, T.sheenAlpha, n);
     ImGuiViewport* vp = ImGui::GetMainViewport();
+    if (n > 0 && liquid()) {
+        // Liquid Glass: the GPU pass has to run before anything of the popup is drawn, so its callback goes to the
+        // front of the popup's draw list (after the modal dim ImGui puts there later, so a dialog's glass shows the
+        // dimmed page). The markers go at the end; motion transforms reach them like every other vertex.
+        lg::Shape sh = lgShape(LG::Popup, r);
+        sh.markerVtx = dl->VtxBuffer.Size;
+        ImU32 col = C(0xFFFFFF);
+        ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        dl->PushClipRect(vp->Pos, vp->Pos + vp->Size, false);
+        dl->PrimReserve(6, 6);
+        ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
+        for (int i = 0; i < 6; ++i) dl->PrimWriteIdx((ImDrawIdx)(base + i));
+        for (int i = 0; i < 6; ++i) dl->PrimWriteVtx(i < 3 ? a : b, uv, col);
+        dl->PopClipRect();
+        ImDrawCmd cb = dl->CmdBuffer[0];
+        cb.ClipRect = ImVec4(vp->Pos.x, vp->Pos.y, vp->Pos.x + vp->Size.x, vp->Pos.y + vp->Size.y);
+        cb.ElemCount = 0, cb.IdxOffset = 0;
+        cb.UserCallback = lg::drawCallback;
+        cb.UserCallbackData = (void*)(intptr_t)lg::add(sh);
+        cb.UserCallbackDataSize = 0, cb.UserCallbackDataOffset = -1;
+        ImDrawCmd rs = cb;
+        rs.UserCallback = ImDrawCallback_ResetRenderState, rs.UserCallbackData = nullptr;
+        dl->CmdBuffer.push_front(rs);
+        dl->CmdBuffer.push_front(cb);
+    } else if (n > 0) {
+        sheenVerts(dl, 0, a.y, std::min(b.y, a.y + 220 * s), T.specular, T.sheenAlpha, n);
+    }
     dl->PushClipRect(vp->Pos, vp->Pos + vp->Size, false);
     // soft elevation shadow: rings going outwards from the edge, so nothing darkens the frosted fill itself
     if (T.shadowAlpha > 0 && n > 0)
@@ -655,7 +777,10 @@ static void glassWindow(ImGuiWindow* w) {
     // the 1px hairline: without it a black OLED dialog or menu would melt into the black page behind it
     if (n > 0 && T.popupHairlineAlpha > 0)
         dl->AddRect(ImFloor(a) + ImVec2(0.5f, 0.5f), ImFloor(b) - ImVec2(0.5f, 0.5f), C(T.hairline, T.popupHairlineAlpha), r, 0, 1.f);
-    specularEdge(dl, a, b, r, T.specularAlpha);
+    if (!(liquid() && n > 0)) {  // the GPU pass draws its own bevels
+        specularEdge(dl, a, b, r, T.specularAlpha);
+        if (n > 0) bounceEdge(dl, a, b, r, T.bounceAlpha);
+    }
     dl->PopClipRect();
 }
 
@@ -757,6 +882,17 @@ static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
     }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.f * s);  // every button shares the 8px control radius
     int vtx = DL()->VtxBuffer.Size;
+    // Liquid Glass: a secondary (glass) button is a clear glass pill under ImGui's light fill, and catches the pointer.
+    // Its rectangle is worked out the way ImGui::Button lays it out.
+    if (!g_btnStyled && liquid() && st.Colors[ImGuiCol_Button].w > 0.f && !ImGui::GetCurrentWindow()->SkipItems) {
+        ImVec2 ls = ImGui::CalcTextSize(label, nullptr, true);
+        ImVec2 bsz = ImGui::CalcItemSize(size, ls.x + st.FramePadding.x * 2, ls.y + st.FramePadding.y * 2);
+        ImVec2 bp = ImGui::GetCursorScreenPos();
+        lg::Shape sh = lgShape(LG::Pill, 8.f * s);
+        sh.tintA = 0.02f, sh.specTop *= 0.8f;
+        lgPointer(sh, hv);
+        liquidAt(DL(), bp, bp + bsz, sh);
+    }
     bool r = ImGui::Button(label, size);
     ImGui::PopStyleVar();
     ImGui::PopStyleColor(pushed);
@@ -846,7 +982,7 @@ static bool confirmPopup(const char* id, const char* title, const char* body, co
     ImGui::SetNextWindowSize(ImVec2(400 * s, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * s, 20 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(POPUP));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(POPUP, liquid() ? 0.f : 1.f));  // Liquid Glass draws its own
     if (ImGui::BeginPopupModal(id, nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
         ImGui::PushFont(fHead);
         ImGui::TextWrapped("%s", title);
@@ -891,8 +1027,17 @@ static bool toggle(const char* id, bool* v) {
     else if (c < 1.f) DL()->AddRect(p, p + ImVec2(w, h), C(T.hairline, (int)(T.hairlineAlpha * (1.f - c))), h / 2, 0, 1.f * s);
     ImVec2 kc(p.x + h / 2 + t * (w - h), p.y + h / 2);
     int vtx = DL()->VtxBuffer.Size;
-    DL()->AddCircleFilled(kc + ImVec2(0, 0.75f * s), r + 0.5f * s, C(0x000000, 36), 24);  // knob shadow
-    DL()->AddCircleFilled(kc, r, C(0xEEF0F4), 24);  // the same light knob as the slider, on or off
+    // Liquid Glass: while pressed the knob turns into a clear droplet that bends the track under it, then settles
+    // back into the solid knob on release (same fast timing as before)
+    float drop = liquid() ? pv : 0.f;
+    if (drop > 0.f) {
+        float dr = r + 2.f * s;
+        lg::Shape sh = lgShape(LG::Droplet, dr);
+        lgPointer(sh, hv);
+        liquidAt(DL(), kc - ImVec2(dr, dr), kc + ImVec2(dr, dr), sh, drop);
+    }
+    DL()->AddCircleFilled(kc + ImVec2(0, 0.75f * s), r + 0.5f * s, C(0x000000, (int)(36 * (1.f - drop))), 24);  // knob shadow
+    DL()->AddCircleFilled(kc, r, C(0xEEF0F4, (int)(255 * (1.f - 0.85f * drop))), 24);  // the same light knob as the slider, on or off
     if (g_motion && pv > 0.f) xformVerts(DL(), vtx, 1.f, ImVec2(0, 0), kc, 1.f - 0.12f * pv);  // knob squeezes while pressed
     return changed;
 }
@@ -969,9 +1114,18 @@ static bool sliderCore(const char* id, float* v, float lo, float hi, bool logSca
     DL()->AddRectFilled(ImVec2(x0 - kr + 1 * s, cy - th / 2), ImVec2(x1 + kr - 1 * s, cy + th / 2), C(T.tint, T.ctlHoverAlpha), th / 2);
     float kx = x0 + t * (x1 - x0);
     if (kx > x0 - kr + th) DL()->AddRectFilled(ImVec2(x0 - kr + 1 * s, cy - th / 2), ImVec2(kx, cy + th / 2), C(lerpCol(ACCENT, ACCENT_HI, hv)), th / 2);
-    if (act) DL()->AddCircleFilled(ImVec2(kx, cy), kr + 5 * s, C(ACCENT, 46), 32);  // pressed: a soft accent halo
-    DL()->AddCircleFilled(ImVec2(kx, cy + 0.75f * s), kr + 0.5f * s, C(0x000000, 60), 28);  // knob shadow
-    DL()->AddCircleFilled(ImVec2(kx, cy), kr + hv * 1.f * s, C(0xEEF0F4), 28);
+    // Liquid Glass: while dragged the knob becomes a larger clear droplet that magnifies the track and fill under it,
+    // and settles back into the solid knob on release
+    float drop = liquid() ? tw(subId(iid, "drop"), act ? 1.f : 0.f, fd(motion::kFast)) : 0.f;
+    if (act && !liquid()) DL()->AddCircleFilled(ImVec2(kx, cy), kr + 5 * s, C(ACCENT, 46), 32);  // pressed: a soft accent halo
+    if (drop > 0.f) {
+        float dr = kr + 5 * s;
+        lg::Shape sh = lgShape(LG::Droplet, dr);
+        lgPointer(sh, drop);
+        liquidAt(DL(), ImVec2(kx - dr, cy - dr), ImVec2(kx + dr, cy + dr), sh, drop);
+    }
+    DL()->AddCircleFilled(ImVec2(kx, cy + 0.75f * s), kr + 0.5f * s, C(0x000000, (int)(60 * (1.f - drop))), 28);  // knob shadow
+    DL()->AddCircleFilled(ImVec2(kx, cy), kr + hv * 1.f * s, C(0xEEF0F4, (int)(255 * (1.f - 0.85f * drop))), 28);
     if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) DL()->AddCircle(ImVec2(kx, cy), kr + 3 * s, C(T.focus), 28, 1.5f * s);
     if (readoutW > 0 && text) {
         ImVec2 ts = ImGui::CalcTextSize(text);
@@ -1076,9 +1230,17 @@ static bool segmented(const char* id, const std::vector<std::string>& items, int
     float pa = tw(ImGui::GetID("##pilla"), has ? 1.f : 0.f, fd(motion::kFast));
     if (pa > 0.f) {
         ImVec2 a = p + ImVec2(iw * px, 0) + ImVec2(in, in), b = p + ImVec2(iw * (px + 1), h) - ImVec2(in, in);
-        DL()->AddRectFilled(a, b, C(T.tint, (int)(T.ctlActiveAlpha * 1.4f * pa)), pr);
+        if (liquid()) {  // a clear Liquid Glass pill sliding over the track, with a sheen that follows the pointer
+            float hvc = tw(ImGui::GetID("##ctlhv"), ImGui::IsMouseHoveringRect(p, p + ImVec2(w, h)) ? 1.f : 0.f, fd(motion::kFast));
+            lg::Shape sh = lgShape(LG::Pill, pr);
+            sh.tintA += T.ctlActiveAlpha / 255.f;  // the pill stays as visible as the raised tile was
+            lgPointer(sh, hvc);
+            liquidAt(DL(), a, b, sh, pa);
+        } else {
+            DL()->AddRectFilled(a, b, C(T.tint, (int)(T.ctlActiveAlpha * 1.4f * pa)), pr);
+        }
         DL()->AddRect(a, b, C(T.hairline, (int)(T.popupHairlineAlpha * pa)), pr, 0, std::max(1.f, s));
-        specularEdge(DL(), a, b, pr, (int)(T.specularAlpha * pa));
+        if (!liquid()) specularEdge(DL(), a, b, pr, (int)(T.specularAlpha * pa));
     }
     for (size_t i = 0; i < items.size(); ++i) {
         ImVec2 a = p + ImVec2(iw * i, 0);
@@ -1142,9 +1304,17 @@ static bool choiceChip(const char* label, bool on) {
     float t = tw(ImGui::GetID("##on"), on ? 1.f : 0.f, fd(motion::kFast));
     float r = 8 * s;
     int fill = (int)(T.ctlAlpha + (T.ctlHoverAlpha - T.ctlAlpha) * hv + (T.ctlActiveAlpha * 1.4f - T.ctlAlpha) * t);
-    DL()->AddRectFilled(p, p + sz, C(T.tint, fill), r);
+    if (liquid()) {  // the chosen chip is a clear glass pill; every chip catches the pointer
+        lg::Shape sh = lgShape(LG::Pill, r);
+        sh.tintA += fill / 255.f;
+        sh.specTop *= 0.5f + 0.5f * t, sh.rim *= 0.5f + 0.5f * t;
+        lgPointer(sh, hv);
+        liquidAt(DL(), p, p + sz, sh);
+    } else {
+        DL()->AddRectFilled(p, p + sz, C(T.tint, fill), r);
+    }
     DL()->AddRect(p, p + sz, C(T.hairline, (int)(T.hairlineAlpha + (T.popupHairlineAlpha - T.hairlineAlpha) * t)), r, 0, std::max(1.f, s));
-    if (t > 0.f) specularEdge(DL(), p, p + sz, r, (int)(T.specularAlpha * t));
+    if (t > 0.f && !liquid()) specularEdge(DL(), p, p + sz, r, (int)(T.specularAlpha * t));
     DL()->AddText(ImVec2(std::round(p.x + (sz.x - ts.x) / 2), std::round(p.y + (sz.y - ts.y) / 2)), C(lerpCol(lerpCol(MUTED, TEXT_SOFT, hv), TEXT, t)),
                   label, ImGui::FindRenderedTextEnd(label));
     ImGui::PopFont();
@@ -1289,7 +1459,13 @@ static void navPill(ImGuiWindow* win, ImVec2 p, float w) {
     ImGui::GetStyle().Alpha = 1.f;
     // a quiet raised row (8px radius) with a short accent bar on its left edge; both slide to the new page together
     ImVec2 a0(p.x, win->Pos.y - win->Scroll.y + y), a1(p.x + w, a0.y + np.h);
-    DL()->AddRectFilled(a0, a1, C(T.tint, (int)(T.navAlpha * a)), 8 * s);
+    if (liquid()) {  // a clear Liquid Glass capsule gliding over the glass navigation
+        lg::Shape sh = lgShape(LG::Pill, 8 * s);
+        sh.tintA += T.navAlpha / 255.f;
+        liquidAt(DL(), a0, a1, sh, a);
+    } else {
+        DL()->AddRectFilled(a0, a1, C(T.tint, (int)(T.navAlpha * a)), 8 * s);
+    }
     float bh = 16 * s, by = std::round(a0.y + (np.h - bh) * 0.5f);
     DL()->AddRectFilled(ImVec2(a0.x, by), ImVec2(a0.x + 3 * s, by + bh), C(ACCENT_TEXT, (int)(255 * a)), 1.5f * s);
     ImGui::GetStyle().Alpha = keep;
@@ -1438,7 +1614,14 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
             if (go) g_page = P_SETTINGS;
             float hv = tw(ImGui::GetID("##updhv"), hov ? 1.f : 0.f, fd(motion::kFast));
             // a glass row like the device card; the accent dot is the only colour
-            DL()->AddRectFilled(bp, bp + ImVec2(bw, bh), C(T.tint, (int)(T.ctlAlpha + (T.ctlHoverAlpha - T.ctlAlpha) * hv)), 8 * s);
+            if (liquid()) {
+                lg::Shape sh = lgShape(LG::Pill, 8 * s);
+                sh.tintA += (T.ctlAlpha + (T.ctlHoverAlpha - T.ctlAlpha) * hv) / 255.f;
+                lgPointer(sh, hv);
+                liquidAt(DL(), bp, bp + ImVec2(bw, bh), sh);
+            } else {
+                DL()->AddRectFilled(bp, bp + ImVec2(bw, bh), C(T.tint, (int)(T.ctlAlpha + (T.ctlHoverAlpha - T.ctlAlpha) * hv)), 8 * s);
+            }
             DL()->AddRect(bp, bp + ImVec2(bw, bh), C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
             std::string t = us.state == updater::State::Available ? ("Update to " + us.latest)
                           : us.state == updater::State::Downloading ? ("Downloading " + std::to_string(us.progress) + "%")
@@ -1457,7 +1640,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
     ImGui::SetCursorPos(ImVec2(12 * s, height - bottom - ch - 10 * s));
     ImVec2 p = ImGui::GetCursorScreenPos();
     float w = sbW - 24 * s;
-    glassPanel(DL(), p, p + ImVec2(w, ch), kCardR * s, CARD, T.glassAlpha, false);
+    glassPanel(DL(), p, p + ImVec2(w, ch), kCardR * s, CARD, T.glassAlpha, false, 0, 0, 0.6f);  // glass on glass: clearer
     ImVec2 q = p + ImVec2(16 * s, 16 * s);
     if (kbPage || whPage) {
         bool con = false;
@@ -1695,10 +1878,18 @@ static void pageDpi(const DeviceStatus& d) {
         float hv = tw(ImGui::GetID("##hv"), hov && !sel ? 1.f : 0.f, fd(motion::kFast));
         float sv = tw(ImGui::GetID("##sv"), sel ? 1.f : 0.f, fd(motion::kStandard), Ease::Weighted);
         int fa = (int)(T.fieldAlpha + (T.fieldHoverAlpha - T.fieldAlpha) * hv + (T.ctlActiveAlpha - T.fieldAlpha) * sv);
-        DL()->AddRectFilled(cp, cp + ImVec2(chipW, chipH), C(T.tint, fa), 8 * s);
+        if (liquid()) {  // stage tiles are clear glass; the chosen one gets the full bevel
+            lg::Shape sh = lgShape(LG::Pill, 8 * s);
+            sh.tintA += fa / 255.f;
+            sh.specTop *= 0.4f + 0.6f * sv, sh.rim *= 0.4f + 0.6f * sv, sh.accentRim *= sv * 2.f;
+            lgPointer(sh, std::max(hv, hov ? 1.f : 0.f));
+            liquidAt(DL(), cp, cp + ImVec2(chipW, chipH), sh);
+        } else {
+            DL()->AddRectFilled(cp, cp + ImVec2(chipW, chipH), C(T.tint, fa), 8 * s);
+        }
         DL()->AddRect(cp + ImVec2(0.5f, 0.5f), cp + ImVec2(chipW - 0.5f, chipH - 0.5f),
                       sv > 0.5f ? C(ACCENT_TEXT, (int)(220 * sv)) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, 1.f * s);
-        if (sv > 0.f) specularEdge(DL(), cp, cp + ImVec2(chipW, chipH), 8 * s, (int)(T.specularAlpha * sv));
+        if (sv > 0.f && !liquid()) specularEdge(DL(), cp, cp + ImVec2(chipW, chipH), 8 * s, (int)(T.specularAlpha * sv));
         char lbl[32];
         snprintf(lbl, sizeof lbl, "Stage %d", i + 1);
         ImGui::PushFont(fSmall);
@@ -2877,7 +3068,15 @@ static void setTheme(int mode, uint32_t accent) {
     app::markDirty();                 // saved a moment later; nothing is sent to the devices
 }
 
-static void appearanceCard(float width, bool showTheme = true, bool showAccent = true) {
+static void setGlass(int glass) {
+    Settings& st = app::cfg.s;
+    if (st.glass == glass) return;
+    st.glass = glass;
+    theme::set(st.theme, st.accent, glass);  // cross-fades to the new surfaces (syncTheme)
+    app::markDirty();
+}
+
+static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
     cardTitle("Look and colour");
@@ -2887,6 +3086,19 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         rowBegin("Theme", st.theme == theme::Oled ? "True black, so OLED pixels switch off." : "Dark glass on a charcoal background.", segW);
         int mode = st.theme == theme::Oled ? 1 : 0;
         if (segmented("##thememode", {"Dark", "OLED"}, &mode, segW)) setTheme(mode == 1 ? theme::Oled : theme::Dark, st.accent);
+        rowEnd();
+    }
+    if (showGlass) {
+        float segW = 300 * s;
+        bool transp = !(T.glass == theme::Solid && st.glass != theme::Solid);  // Solid without being chosen: Windows asked for it
+        const char* help = !transp ? "Windows' transparency effects are off, so Plume uses solid surfaces."
+                         : st.glass == theme::Liquid && !lg::ready() ? "Your graphics driver can't run Liquid Glass, so Plume shows Frosted."
+                         : st.glass == theme::Liquid ? "Glass that bends and blurs what's behind it, with light on its edges."
+                         : st.glass == theme::Frosted ? "Lighter translucent glass, without the refraction."
+                                                      : "Opaque surfaces with crisp edges.";
+        rowBegin("Glass", help, segW);
+        int g = st.glass;
+        if (segmented("##glassstyle", {"Liquid Glass", "Frosted", "Solid"}, &g, segW)) setGlass(g);
         rowEnd();
     }
     if (!showAccent) {
@@ -2960,7 +3172,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
 enum SetCat { SC_LOOK, SC_STARTUP, SC_DEVICES, SC_UPDATES, SC_ADVANCED, SC_COUNT };
 struct SetCatInfo { const char* icon; const char* name; const char* sub; };
 static const SetCatInfo kSetCats[SC_COUNT] = {
-    {I_COLOR, "Appearance", "Theme and accent colour."},
+    {I_COLOR, "Appearance", "Theme, glass and accent colour."},
     {I_POWER, "Startup & tray", "Sign-in, closing the window and the tray icon."},
     {I_MOUSE, "Devices & profiles", "Your mouse and how game profiles switch."},
     {I_REFRESH, "Updates & about", "New versions and what changed."},
@@ -2970,6 +3182,7 @@ struct SetEntry { int cat; const char* id; const char* label; const char* keys; 
 // what the search box looks through (label, the category name and these extra words)
 static const SetEntry kSetEntries[] = {
     {SC_LOOK, "theme", "Theme", "dark oled black mode night appearance switch"},
+    {SC_LOOK, "glass", "Glass", "liquid glass frosted solid blur transparency transparent refraction material"},
     {SC_LOOK, "accent", "Accent colour", "color colour accent hex highlight purple violet custom reset"},
     {SC_STARTUP, "startWithWindows", "Start with Windows", "autostart boot login sign in launch"},
     {SC_STARTUP, "startMinimized", "Start minimized", "tray hidden background launch"},
@@ -3304,8 +3517,8 @@ static void settingsAdvanced() {
 static void settingsCategory(int cat, const DeviceStatus& d) {
     switch (cat) {
         case SC_LOOK:
-            if (showAny({"theme", "accent"})) {
-                appearanceCard(-1, showSet("theme"), showSet("accent"));
+            if (showAny({"theme", "glass", "accent"})) {
+                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"));
                 ImGui::Dummy(ImVec2(0, 6 * s));
             }
             break;
@@ -3456,7 +3669,7 @@ static void whatsNewWindow() {
     ImGui::SetNextWindowSize(ImVec2(560 * s, 520 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * s, 24 * s));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(POPUP));
+    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(POPUP, liquid() ? 0.f : 1.f));  // Liquid Glass draws its own
     if (ImGui::BeginPopupModal("##whatsnew", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
         ImGui::PushFont(fTitle);
         ImGui::TextUnformatted("What's new in Plume " PLUME_VERSION);
@@ -3546,7 +3759,42 @@ static void windowButtons() {
     }
 }
 
+// A soft round glow: `a` (0..255) at the centre fading smoothly to nothing at radius `r`. One static mesh, no animation.
+static void radialGlow(ImDrawList* dl, ImVec2 c, float r, uint32_t rgb, int a) {
+    if (a <= 0 || r <= 1) return;
+    if (liquid()) {  // the GPU pass draws it dithered, so a glow this faint shows no 8-bit bands
+        lg::Shape sh;
+        sh.glow = true, sh.tint = rgb, sh.tintA = a / 255.f;
+        liquidAt(dl, c - ImVec2(r, r), c + ImVec2(r, r), sh);
+        return;
+    }
+    const int seg = 96, nr = 12;  // fine rings with a smooth (gaussian-like) falloff, so the faint glow has no visible bands
+    ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    dl->PrimReserve(seg * 3 + seg * 6 * (nr - 1), 1 + seg * nr);
+    ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
+    dl->PrimWriteVtx(c, uv, C(rgb, a));
+    for (int k = 1; k <= nr; ++k) {
+        float f = (float)k / nr, fa = k == nr ? 0.f : std::exp(-3.2f * f * f) * (1.f - f * f);
+        for (int i = 0; i < seg; ++i) {
+            float ang = i * 2.f * IM_PI / seg;
+            dl->PrimWriteVtx(c + ImVec2(std::cos(ang), std::sin(ang)) * (r * f), uv, C(rgb, (int)(a * fa + 0.5f)));
+        }
+    }
+    auto ring = [&](int k, int i) { return (ImDrawIdx)(base + 1 + (k - 1) * seg + (i % seg)); };
+    for (int i = 0; i < seg; ++i) {  // centre fan
+        dl->PrimWriteIdx(base);
+        dl->PrimWriteIdx(ring(1, i));
+        dl->PrimWriteIdx(ring(1, i + 1));
+    }
+    for (int k = 1; k < nr; ++k)  // bands between rings
+        for (int i = 0; i < seg; ++i) {
+            dl->PrimWriteIdx(ring(k, i)), dl->PrimWriteIdx(ring(k + 1, i)), dl->PrimWriteIdx(ring(k + 1, i + 1));
+            dl->PrimWriteIdx(ring(k, i)), dl->PrimWriteIdx(ring(k + 1, i + 1)), dl->PrimWriteIdx(ring(k, i + 1));
+        }
+}
+
 static void drawFrame() {
+    lg::beginFrame();  // this frame's Liquid Glass shapes (drawn when ImGui renders, after this function)
     // motion bookkeeping: frame counter, stagger order, and instant layout while the window is being resized
     ++g_frameNo;
     g_revealIdx = 0;
@@ -3602,8 +3850,25 @@ static void drawFrame() {
     ImDrawList* dl = DL();
     // the canvas: a quiet vertical shade from the top of the window down (Dark); OLED's top and bottom are both black
     if (T.bgTop != T.bg) dl->AddRectFilledMultiColor(vp->Pos, vp->Pos + vp->Size, C(T.bgTop), C(T.bgTop), C(BG), C(BG));
-    // navigation: a recessed column with a 1px hairline edge
-    dl->AddRectFilled(vp->Pos, vp->Pos + ImVec2(sbW, vp->Size.y), C(SIDEBAR, T.sidebarAlpha));
+    // ambient light: a few static, very faint accent glows behind where the floating glass sits, so the glass has
+    // colour and luminance underneath to refract (on OLED everything else stays #000000). Never animated.
+    if (T.ambientAlpha > 0) {
+        ImVec2 o = vp->Pos, sz = vp->Size;
+        float cw = sz.x - sbW;
+        radialGlow(dl, o + ImVec2(sbW + cw * 0.32f, sz.y * 0.24f), std::max(cw, sz.y) * 0.55f, ACCENT, T.ambientAlpha);
+        radialGlow(dl, o + ImVec2(sbW * 0.85f, sz.y * 0.80f), sz.y * 0.42f, ACCENT, T.ambientAlpha * 3 / 4);
+        radialGlow(dl, o + ImVec2(sz.x * 0.94f, sz.y * 0.92f), cw * 0.38f, theme::rotateHue(ACCENT, 24.f), T.ambientAlpha * 2 / 3);
+    }
+    // navigation: a recessed column with a 1px hairline edge (Liquid Glass: a smoked glass column whose right edge
+    // bends the glow behind it; its other edges sit outside the window)
+    if (liquid()) {
+        lg::Shape sh = lgShape(LG::Panel, 0);
+        if (T.mode != theme::Oled) sh.tintA = std::min(0.92f, sh.tintA + 0.18f);  // the navigation stays calmer than the cards
+        float m = 64 * s;
+        liquidAt(dl, vp->Pos - ImVec2(m, m), vp->Pos + ImVec2(sbW, vp->Size.y + m), sh);
+    } else {
+        dl->AddRectFilled(vp->Pos, vp->Pos + ImVec2(sbW, vp->Size.y), C(SIDEBAR, T.sidebarAlpha));
+    }
     dl->AddLine(vp->Pos + ImVec2(sbW - 0.5f, 0), vp->Pos + ImVec2(sbW - 0.5f, vp->Size.y), C(T.tint, T.sideEdgeAlpha), std::max(1.f, s));
 
     sidebar(d, sbW, vp->Size.y);
@@ -3770,6 +4035,9 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_SETTINGCHANGE:
             if (wp == SPI_SETCLIENTAREAANIMATION) g_motion = theme::motionEnabled();  // "Show animations" toggled
+            // "Transparency effects" or high contrast may have switched: Solid surfaces follow Windows' choice
+            // (one registry read; the palette is only rebuilt when it actually changed)
+            theme::refreshSystem();
             break;
         case WM_GETMINMAXINFO: {
             auto* mm = (MINMAXINFO*)lp;

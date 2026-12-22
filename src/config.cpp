@@ -716,7 +716,7 @@ bool saveConfig(const Config& c) {
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
                      {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate},
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
-                     {"accentV2", true}};
+                     {"accentV2", true},                         {"glass", theme::glassName(c.s.glass)}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -824,6 +824,8 @@ bool loadConfig(Config& c) {
             // (no "accentV2") that still has the old default was never customised: give it the new default. A
             // violet picked again afterwards is saved with "accentV2" and stays.
             if (!s.value("accentV2", false) && n.s.accent == theme::kLegacyAccent) n.s.accent = theme::kDefaultAccent;
+            n.s.glass = s.contains("glass") && s["glass"].is_string() ? theme::glassFromName(s["glass"].get<std::string>())
+                                                                      : theme::kDefaultGlass;
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;
