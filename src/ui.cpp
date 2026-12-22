@@ -3077,7 +3077,7 @@ static void setGlass(int glass) {
     app::markDirty();
 }
 
-static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true) {
+static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true, bool showGlow = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
     cardTitle("Look and colour");
@@ -3100,6 +3100,34 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         rowBegin("Glass", help, segW);
         int g = st.glass;
         if (segmented("##glassstyle", {"Liquid Glass", "Frosted", "Solid"}, &g, segW)) setGlass(g);
+        rowEnd();
+    }
+    // Glow: how strong the coloured light behind Liquid Glass is, kept separately for Dark and OLED. Only Liquid Glass
+    // has that light, so the row shows only while it is the style in use.
+    if (showGlow && T.glass == theme::Liquid) {
+        bool oled = st.theme == theme::Oled;
+        int* v = oled ? &st.glowOled : &st.glowDark;
+        int def = oled ? theme::kDefaultGlowOled : theme::kDefaultGlowDark;
+        float sw = 300 * s;
+        rowBegin(oled ? "Glow (OLED)" : "Glow (Dark)",
+                 *v == 0 ? (oled ? "Off: the background stays pure black." : "Off: a plain background behind the glass.")
+                         : "The coloured light behind the glass. Each theme keeps its own.",
+                 sw);
+        ImGui::SetNextItemWidth(sw - buttonW("Reset") - 8 * s);
+        if (slider("##glow", v, 0, theme::kGlowMax, "%d%%")) {
+            theme::setGlow(st.glowDark, st.glowOled);  // the next frame draws it (syncTheme)
+            app::markDirty();
+        }
+        ImGui::SameLine(0, 8 * s);
+        ImGui::PushID("glowreset");
+        ImGui::BeginDisabled(*v == def);
+        if (button("Reset")) {
+            *v = def;
+            theme::setGlow(st.glowDark, st.glowOled);
+            app::markDirty();
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
         rowEnd();
     }
     if (!showAccent) {
@@ -3184,6 +3212,7 @@ struct SetEntry { int cat; const char* id; const char* label; const char* keys; 
 static const SetEntry kSetEntries[] = {
     {SC_LOOK, "theme", "Theme", "dark oled black mode night appearance switch"},
     {SC_LOOK, "glass", "Glass", "liquid glass frosted solid blur transparency transparent refraction material"},
+    {SC_LOOK, "glow", "Glow", "glow light ambient colour color background brightness slider aurora"},
     {SC_LOOK, "accent", "Accent colour", "color colour accent hex highlight purple violet custom reset"},
     {SC_STARTUP, "startWithWindows", "Start with Windows", "autostart boot login sign in launch"},
     {SC_STARTUP, "startMinimized", "Start minimized", "tray hidden background launch"},
@@ -3518,8 +3547,9 @@ static void settingsAdvanced() {
 static void settingsCategory(int cat, const DeviceStatus& d) {
     switch (cat) {
         case SC_LOOK:
-            if (showAny({"theme", "glass", "accent"})) {
-                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"));
+            // the Glow row only exists with Liquid Glass, so a search for it alone shows nothing in the other styles
+            if (showAny({"theme", "glass", "accent"}) || (showSet("glow") && T.glass == theme::Liquid)) {
+                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"), showSet("glow"));
                 ImGui::Dummy(ImVec2(0, 6 * s));
             }
             break;

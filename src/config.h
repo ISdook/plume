@@ -234,6 +234,8 @@ struct Settings {
     int theme = 2;              // theme::Mode: 2 dark, 3 OLED (JSON "theme": "dark"; old "system"/"light" load as dark)
     uint32_t accent = 0x7389A9;  // accent colour 0xRRGGBB (JSON "accent": "#7389A9"; steel blue since 1.9)
     int glass = 0;               // theme::Glass: 0 Liquid Glass, 1 Frosted, 2 Solid (JSON "glass": "liquid")
+    int glowDark = 100;          // Liquid Glass light behind the glass, % (0..140), Dark theme (JSON "glowDark")
+    int glowOled = 60;           // the same for OLED (JSON "glowOled")
 };
 
 struct Config {

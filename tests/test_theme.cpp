@@ -100,8 +100,10 @@ int main() {
 
     // ---- Liquid Glass
     for (int m = Dark; m <= Oled; ++m)
-        for (uint32_t a : accents) {
-            Palette p = build(m, a, Liquid);
+        for (uint32_t a : accents)
+        for (int gl : {-1, kGlowMax}) {  // the default glow, and the Glow slider at its maximum
+            bool mx = gl == kGlowMax;
+            Palette p = build(m, a, Liquid, gl);
             CHECK(p.glass == Liquid, "%s liquid flag", names[m]);
             // what Liquid Glass surfaces show: smoked tint over the canvas, over the brightest ambient glow, and a
             // popup over a glass card (the GPU blur only averages those colours, so these bound what text sits on)
@@ -112,14 +114,16 @@ int main() {
                 CHECK(contrast(p.text, s) >= 7, "%s %06X liquid text on %06X", names[m], a, s);
                 // worst case, right over the brightest spot of the light behind the glass: descriptions stay well above
                 // WCAG AA (4.5), hints and counts above the 3:1 for large text and UI
-                CHECK(contrast(p.muted, s) >= 6.0, "%s %06X liquid muted on %06X = %.2f", names[m], a, s, contrast(p.muted, s));
-                CHECK(contrast(p.dim, s) >= 3.5, "%s %06X liquid dim on %06X = %.2f", names[m], a, s, contrast(p.dim, s));
+                // (with the Glow slider all the way up: still WCAG AA for descriptions, 3:1 for hints)
+                CHECK(contrast(p.muted, s) >= (mx ? 4.5 : 6.0), "%s %06X glow %d liquid muted on %06X = %.2f", names[m], a, gl, s, contrast(p.muted, s));
+                CHECK(contrast(p.dim, s) >= (mx ? 3.0 : 3.5), "%s %06X glow %d liquid dim on %06X = %.2f", names[m], a, gl, s, contrast(p.dim, s));
                 CHECK(contrast(p.accentText, s) >= 4.5, "%s %06X liquid accent text on %06X = %.2f", names[m], a, s, contrast(p.accentText, s));
                 CHECK(contrast(p.focus, s) >= 3.0, "%s %06X liquid focus ring", names[m], a);  // UI controls: 3:1
             }
             // the light behind the glass stays a dark coloured light: capped by brightness, never a pale background
-            CHECK(p.ambientAlpha >= 20 && p.ambientAlpha <= 120, "%s ambient glow %d", names[m], p.ambientAlpha);
-            CHECK(luminance(glow) <= (m == Oled ? 0.023 : 0.051), "%s %06X glow too bright", names[m], a);
+            double base = m == Oled ? 0.022 : 0.050, pct = mx ? kGlowMax : (m == Oled ? kDefaultGlowOled : kDefaultGlowDark);
+            CHECK(p.ambientAlpha > 0 && luminance(glow) <= luminance(p.bg) + (base - luminance(p.bg)) * pct / 100 + 0.001,
+                  "%s %06X glow %d too bright", names[m], a, gl);
         }
     {
         Palette d = build(Dark, kDefaultAccent, Liquid), o = build(Oled, kDefaultAccent, Liquid);
@@ -139,6 +143,15 @@ int main() {
         Palette m2 = blend(d, o, 0.5f);
         CHECK(m2.lgTintA > d.lgTintA && m2.lgTintA < o.lgTintA && m2.glass == Liquid, "liquid blend");
     }
+    // Glow slider: 0 turns the light off (OLED stays pure black), more is brighter, OLED starts lower than Dark
+    for (int m = Dark; m <= Oled; ++m) {
+        CHECK(build(m, kDefaultAccent, Liquid, 0).ambientAlpha == 0, "%s glow 0 is off", names[m]);
+        CHECK(build(m, kDefaultAccent, Liquid, 30).ambientAlpha < build(m, kDefaultAccent, Liquid, 100).ambientAlpha &&
+              build(m, kDefaultAccent, Liquid, 100).ambientAlpha < build(m, kDefaultAccent, Liquid, kGlowMax).ambientAlpha, "%s glow grows", names[m]);
+        CHECK(build(m, kDefaultAccent, Liquid, 999).ambientAlpha == build(m, kDefaultAccent, Liquid, kGlowMax).ambientAlpha, "%s glow clamped", names[m]);
+    }
+    CHECK(kDefaultGlowOled < kDefaultGlowDark && kDefaultGlowDark == 100, "OLED glow starts lower");
+
     // ---- Solid (and Windows' transparency effects off)
     for (int m = Dark; m <= Oled; ++m) {
         Palette p = build(m, kDefaultAccent, Solid);

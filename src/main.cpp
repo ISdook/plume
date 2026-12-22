@@ -58,6 +58,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     }
     // the same physical mouse saved more than once (older versions, receiver vs cable): merge and save it once
     if (hadConfig && !configUnreadable && app::cfg.dedupeMice() > 0) app::saveNow();
+    theme::setGlow(app::cfg.s.glowDark, app::cfg.s.glowOled);
     theme::set(app::cfg.s.theme, app::cfg.s.accent, app::cfg.s.glass);  // before any window exists, so nothing flashes the wrong theme
     {
         auto& p = app::cfg.profiles[0];

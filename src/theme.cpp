@@ -78,7 +78,7 @@ static uint32_t readableOn(uint32_t c, uint32_t to, double ratio, std::initializ
 }
 
 // ---------------------------------------------------------------- palettes
-Palette build(int mode, uint32_t accent, int glass) {
+Palette build(int mode, uint32_t accent, int glass, int glow) {
     if (mode != Oled) mode = Dark;
     if (glass != Frosted && glass != Solid) glass = Liquid;
     accent &= 0xFFFFFF;
@@ -161,7 +161,14 @@ Palette build(int mode, uint32_t accent, int glass) {
     // The light behind the glass is the accent at ambientAlpha over the canvas. A bright accent (white, yellow) would
     // turn that into a pale patch under text, so the strength is lowered until the glow stays a dark, coloured light.
     {
-        const double cap = mode == Oled ? 0.022 : 0.050;  // relative luminance of the glow at its brightest
+        // the Glow setting scales the brightness the light may reach (0 = no light at all)
+        if (glow < 0) glow = mode == Oled ? kDefaultGlowOled : kDefaultGlowDark;
+        glow = std::clamp(glow, 0, kGlowMax);
+        // the brightness the light may add over the canvas: 100% is the designed strength
+        const double base = mode == Oled ? 0.022 : 0.050, lbg = luminance(p.bg);
+        const double cap = lbg + (base - lbg) * glow / 100.0;
+        if (glow == 0) p.ambientAlpha = 0;
+        else if (p.ambientAlpha > 0) p.ambientAlpha = 255;  // the brightness cap below decides how strong it gets
         p.ambient = vivid(accent);
         while (p.ambientAlpha > 0 && luminance(over(p.ambient, p.ambientAlpha, p.bg)) > cap) --p.ambientAlpha;
     }
@@ -184,9 +191,9 @@ Palette build(int mode, uint32_t accent, int glass) {
     // accent as text / icons / outlines: lightened until readable on every surface
     uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassSide = over(p.sidebar, p.sidebarAlpha, p.bg);
     // Liquid Glass surfaces: the smoked tint over the canvas, and over the brightest part of the accent glow
-    uint32_t glow = over(p.ambient, p.ambientAlpha, p.bg);
+    uint32_t glowC = over(p.ambient, p.ambientAlpha, p.bg);
     uint32_t lgCard = over(p.lgTint, (int)std::lround(p.lgTintA * 255), p.bg);
-    uint32_t lgCardGlow = over(p.lgTint, (int)std::lround(p.lgTintA * 255), glow);
+    uint32_t lgCardGlow = over(p.lgTint, (int)std::lround(p.lgTintA * 255), glowC);
     uint32_t lgPopup = over(p.lgPopupTint, (int)std::lround(p.lgPopupTintA * 255), glassCard);
     p.accentText = readableOn(accent, 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide, lgCard, lgCardGlow, lgPopup});
     p.accentSubtle = mix(p.card, accent, 0.18f);
@@ -237,6 +244,7 @@ static int g_mode = kDefaultMode;
 static uint32_t g_accent = kDefaultAccent;
 static int g_glass = kDefaultGlass;   // the user's choice
 static bool g_transp = true;          // Windows' transparency effects, read by set() and refreshSystem()
+static int g_glowDark = kDefaultGlowDark, g_glowOled = kDefaultGlowOled;
 static std::atomic<uint32_t> g_gen{1};
 
 bool motionEnabled() {
@@ -264,7 +272,7 @@ int effectiveGlass(int choice, bool transparencyOn) {
 }
 
 static void rebuild() {
-    Palette p = build(g_mode, g_accent, effectiveGlass(g_glass, g_transp));
+    Palette p = build(g_mode, g_accent, effectiveGlass(g_glass, g_transp), g_mode == Oled ? g_glowOled : g_glowDark);
     g_cur = p;
     g_gen.fetch_add(1);
 }
@@ -282,6 +290,13 @@ void set(int mode, uint32_t accent, int glass) {
     g_accent = accent & 0xFFFFFF;
     g_glass = glass == Frosted || glass == Solid ? glass : Liquid;
     g_transp = transparencyEnabled();
+    rebuild();
+}
+void setGlow(int dark, int oled) {
+    std::lock_guard<std::mutex> lk(g_mx);
+    dark = std::clamp(dark, 0, kGlowMax), oled = std::clamp(oled, 0, kGlowMax);
+    if (dark == g_glowDark && oled == g_glowOled) return;
+    g_glowDark = dark, g_glowOled = oled;
     rebuild();
 }
 int glassChoice() {
