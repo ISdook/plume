@@ -71,8 +71,47 @@ static void setup() {
     snapshot("start");
 }
 static const char* kWords[] = {"glass", "theme", "tray", "update", "mouse", "zoom", "x", "", "exit", "osd", "glow strength", "zzz"};
+// Demo mode (PLUME_DEMO=1): no chaos. A made-up connected mouse, and the page PLUME_PAGE (a Page number) open,
+// so pages that need a device can be rendered and measured.
+static bool demo = getenv("PLUME_DEMO") && *getenv("PLUME_DEMO");
+static void demoStep() {
+    {
+        std::lock_guard<std::mutex> lk(app::devMx);
+        DeviceStatus& d = app::dev;
+        d.state = DeviceStatus::Connected, d.name = "PRO X SUPERLIGHT", d.via = "LIGHTSPEED receiver";
+        d.battery = 87, d.charging = false, d.currentDpi = 1600, d.currentHz = 1000, d.hasDpi = d.hasRate = true;
+        d.hostMode = true, d.hasBattery = true, d.rates = {125, 250, 500, 1000, 2000, 4000, 8000};
+    }
+    static bool once = false;
+    if (!once) {
+        once = true;
+        const char* pg = getenv("PLUME_PAGE");
+        if (pg && *pg) g_page = atoi(pg), g_devPicked = true, g_devKind = DevKind::Mouse;
+        const char* cat = getenv("PLUME_SETCAT");
+        if (cat && *cat) g_setCat = atoi(cat);
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+        if (app::cfg.macros.size() < 3)
+            for (int i = 0; i < 12; ++i) {
+                Macro m = makeTemplate((MacroKind)(i % 3 + 1), app::cfg.nextId++);
+                m.name = "Macro " + std::to_string(i + 1);
+                buildSteps(m);
+                app::cfg.macros.push_back(m);
+            }
+        for (int i = 0; i < 8; ++i) {
+            Profile p = app::cfg.profiles[0];
+            p.id = app::cfg.nextId++;
+            p.name = "Game " + std::to_string(i + 1);
+            app::cfg.profiles.push_back(p);
+        }
+        if (!app::cfg.macros.empty()) g_selMacro = app::cfg.macros.back().id;
+    }
+}
 // one frame of chaos, before drawFrame
 static void frameStep() {
+    if (demo) {
+        demoStep();
+        return;
+    }
     if (frame == 0) setup();
     ++frame;
     LARGE_INTEGER now;

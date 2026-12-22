@@ -323,6 +323,7 @@ static bool fileExists(const char* p) { return GetFileAttributesA(p) != INVALID_
 // readout. Every text size, and every line height derived from one, comes from these constants. Segoe UI's figures are tabular (every digit has the same
 // width), so numbers that change in place don't jitter. Plume's stroke icons (icons.h) are rasterized straight
 // into the atlas for every text font at U+E000 + id, sized to the font and centred on its capital letters.
+static std::unordered_map<ImFont*, float> g_figMid;  // per font: the figures' ink middle, in glyph y
 static void buildFonts() {
     ImGuiIO& io = ImGui::GetIO();
     io.Fonts->Clear();
@@ -400,6 +401,67 @@ static void buildFonts() {
         g->X0 = 0, g->X1 = (float)r.px;
         g->Y0 = std::round(mid - r.px * 0.5f), g->Y1 = g->Y0 + r.px;
     }
+    // Numbers sit in the middle of their boxes: ImGui centres a line of text by its line height, which has more room
+    // above the figures than below (Segoe UI's figures sit about 1 px low at 16 px, 2 px at 48). Move every glyph of
+    // each font (icons included, so they stay on the figures) by whole pixels until the figures' middle is the
+    // line's middle. Whole pixels keep the text crisp; what's left over is under half a pixel.
+    // The glyph's box is rounded outward, so the figures' true middle is read from the drawn "0" in the atlas: the
+    // first and last rows that are more than half covered.
+    g_figMid.clear();
+    for (ImFont* f : {fBody, fSemi, fSmall, fHead, fTitle, fPage, fTiny, fBold, fBig}) {
+        const ImFontGlyph* z = f ? f->FindGlyphNoFallback('0') : nullptr;
+        if (!z) continue;
+        float mid = (z->Y0 + z->Y1) * 0.5f;
+        if (tex && z->V1 > z->V0) {
+            int ax0 = (int)std::lround(z->U0 * tw), ax1 = (int)std::lround(z->U1 * tw);
+            int ay0 = (int)std::lround(z->V0 * th), ay1 = (int)std::lround(z->V1 * th);
+            int top = -1, bot = -1;
+            for (int y = ay0; y < ay1; ++y) {
+                int peak = 0;
+                for (int x = ax0; x < ax1; ++x) peak = std::max(peak, (int)tex[(y * tw + x) * 4 + 3]);
+                if (peak >= 128) bot = y, top = top < 0 ? y : top;
+            }
+            if (top >= 0) {
+                float k = (z->Y1 - z->Y0) / (float)(ay1 - ay0);
+                mid = z->Y0 + ((top - ay0) + (bot + 1 - ay0)) * 0.5f * k;
+            }
+        }
+        float d = std::round(f->FontSize * 0.5f - mid);
+        g_figMid[f] = mid + d;
+        if (d == 0.f) continue;
+        for (ImFontGlyph& g : f->Glyphs) g.Y0 += d, g.Y1 += d;
+    }
+}
+
+// Where a string's ink is, relative to where AddText would start it, in the current font: figures have side
+// bearings ("1" sits right of its slot) and the line has room above and below, so centring CalcTextSize can leave
+// a number a pixel or more off. Vertically the figures' height is used, so a "%" or a letter doesn't move it.
+static ImVec4 inkBounds(const char* t) {
+    ImFont* f = ImGui::GetFont();
+    float k = ImGui::GetFontSize() / f->FontSize, x = 0, x0 = 1e9f, x1 = -1e9f;
+    for (const char* c = t; *c;) {
+        unsigned int ch = 0;
+        c += ImTextCharFromUtf8(&ch, c, nullptr);
+        const ImFontGlyph* g = f->FindGlyph((ImWchar)ch);
+        if (!g) continue;
+        if (g->Visible) x0 = std::min(x0, x + g->X0 * k), x1 = std::max(x1, x + g->X1 * k);
+        x += g->AdvanceX * k;
+    }
+    const ImFontGlyph* z = f->FindGlyphNoFallback('0');
+    float y0 = z ? z->Y0 * k : 0.f, y1 = z ? z->Y1 * k : ImGui::GetFontSize();
+    auto m = g_figMid.find(f);  // the figures' true middle, measured from the atlas
+    if (m != g_figMid.end()) {
+        float h = (y1 - y0) * 0.5f;
+        y0 = m->second * k - h, y1 = m->second * k + h;
+    }
+    if (x0 > x1) x0 = 0, x1 = x;
+    return ImVec4(x0, y0, x1, y1);
+}
+// Draw `t` with its ink centred on `c` (whole pixels); `onlyY` keeps x as given (left edge) and centres it vertically
+static void textCentred(ImDrawList* dl, ImVec2 c, ImU32 col, const char* t, bool onlyY = false) {
+    ImVec4 b = inkBounds(t);
+    float x = onlyY ? c.x : c.x - (b.x + b.z) * 0.5f;
+    dl->AddText(ImVec2(std::round(x), std::round(c.y - (b.y + b.w) * 0.5f)), col, t);
 }
 
 static void applyStyle() {
@@ -1347,8 +1409,8 @@ static bool sliderCore(const char* id, float* v, float lo, float hi, bool logSca
     DL()->AddCircleFilled(ImVec2(kx, cy), kr + hv * 1.f * s, C(0xEEF0F4, (int)(255 * (1.f - 0.85f * drop))), 28);
     if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible) DL()->AddCircle(ImVec2(kx, cy), kr + 3 * s, C(T.focus), 28, 1.5f * s);
     if (readoutW > 0 && text) {
-        ImVec2 ts = ImGui::CalcTextSize(text);
-        DL()->AddText(ImVec2(std::round(p.x + trackW + gap + readoutW - ts.x), std::round(cy - ts.y / 2)), C(TEXT_SOFT), text);
+        ImVec4 ib = inkBounds(text);  // right-aligned by its ink, its figures level with the track
+        textCentred(DL(), ImVec2(p.x + trackW + gap + readoutW - ib.z, cy), C(TEXT_SOFT), text, true);
         ImGui::SameLine(0, 0);
         ImGui::Dummy(ImVec2(gap + readoutW, h));
     }
@@ -1481,7 +1543,7 @@ static bool segmented(const char* id, const std::vector<std::string>& items, int
         // labels wider than their slot are clipped instead of spilling into the next one
         ImVec2 ta = a + ImVec2(std::max(6 * s, (iw - ts.x) / 2), (h - ts.y) / 2);
         DL()->PushClipRect(a + ImVec2(4 * s, 0), a + ImVec2(iw - 4 * s, h), true);
-        DL()->AddText(ImFloor(ta), C(lerpCol(idle, TEXT, on)), label);
+        textCentred(DL(), ImVec2(std::floor(ta.x), a.y + h * 0.5f), C(lerpCol(idle, TEXT, on)), label, true);  // level with the pill's middle
         DL()->PopClipRect();
         ImGui::PopFont();
         if (hov && ts.x > iw - 12 * s) ImGui::SetTooltip("%s", label);
@@ -1725,10 +1787,10 @@ static bool navItem(const char* icon, const char* label, bool selected, int coun
         char n[12];
         snprintf(n, sizeof n, "%d", count);
         ImGui::PushFont(fSmall);
-        ImVec2 ts = ImGui::CalcTextSize(n);
-        DL()->AddText(ImVec2(std::round(right - ts.x), std::round(p.y + (h - ts.y) / 2)), C(lerpCol(DIM, MUTED, sv)), n);
+        ImVec4 ib = inkBounds(n);  // right-aligned by its ink, figures centred on the row
+        textCentred(DL(), ImVec2(right - ib.z, p.y + h / 2), C(lerpCol(DIM, MUTED, sv)), n, true);
         ImGui::PopFont();
-        right -= ts.x + 8 * s;
+        right -= ib.z + 8 * s;
     }
     DL()->PushClipRect(ImVec2(p.x, p.y), ImVec2(right, p.y + h), true);
     DL()->AddText(ImVec2(std::round(p.x + 42 * s), ty), C(textCol), label);
@@ -1904,7 +1966,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
                 batteryIcon(q + ImVec2(0, 80 * s), 26 * s, 13 * s, batt, chg);
                 char b[64];
                 snprintf(b, sizeof b, "%d%%%s", batt, chg ? "  charging" : "");
-                DL()->AddText(q + ImVec2(36 * s, 77 * s), C(TEXT), b);
+                textCentred(DL(), q + ImVec2(36 * s, 86.5f * s), C(TEXT), b, true);  // level with the battery's middle
             }
         } else {
             DL()->AddText(q + ImVec2(0, 49 * s), C(DIM), kbPage ? "Switch it on or plug it in." : "Plug it in.");
@@ -1932,7 +1994,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
             char b[64];
             if (d.battery >= 0) snprintf(b, sizeof b, "%d%%%s", d.battery, d.charging ? "  charging" : "");
             else snprintf(b, sizeof b, "Battery \xE2\x80\x94");
-            DL()->AddText(q + ImVec2(36 * s, 77 * s), C(TEXT), b);
+            textCentred(DL(), q + ImVec2(36 * s, 86.5f * s), C(TEXT), b, true);  // level with the battery's middle
         } else {
             DL()->AddText(q + ImVec2(0, 77 * s), C(MUTED), "Wired");
         }
@@ -2443,8 +2505,8 @@ static void pageButtons(const DeviceStatus& d) {
         char num[4];
         snprintf(num, sizeof num, "%d", k + 1);
         ImGui::PushFont(fSemi);
-        ImVec2 ns = ImGui::CalcTextSize(num);
-        DL()->AddText(ImFloor(rp + ImVec2(12 * s - ns.x / 2, 1 * s)), C(sel ? TEXT : DIM), num);
+        ImVec4 nb = inkBounds(num);  // centred on its slot by its ink ("1" sits right of its advance)
+        DL()->AddText(ImFloor(rp + ImVec2(12 * s - (nb.x + nb.z) / 2, 1 * s)), C(sel ? TEXT : DIM), num);
         DL()->AddText(rp + ImVec2(32 * s, 1 * s), C(TEXT), buttonName(btn, &mm).c_str());
         ImGui::PopFont();
         ImGui::PushFont(fSmall);
@@ -3154,7 +3216,7 @@ static void pageProfiles() {
             }
             DL()->AddRectFilled(cp, cp + ImVec2(cw, chh), C(FRAME), 8 * s);
             DL()->AddRect(cp, cp + ImVec2(cw, chh), C(T.hairline, T.hairlineAlpha), 8 * s);
-            DL()->AddText(ImFloor(cp + ImVec2(12 * s, (chh - ts.y) / 2)), C(TEXT), t.c_str());
+            textCentred(DL(), cp + ImVec2(std::round(12 * s), chh * 0.5f), C(TEXT), t.c_str(), true);
             ImGui::SetCursorScreenPos(cp + ImVec2(cw - 28 * s, 3 * s));
             ImGui::PushStyleColor(ImGuiCol_Button, V(0, 0));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4 * s, 2 * s));
@@ -3344,8 +3406,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
             ImVec2 p = ImGui::GetCursorScreenPos();
             ImGui::Dummy(ImVec2(vw, ImGui::GetFrameHeight()));
             ImGui::PushFont(fSemi);
-            ImVec2 ts = ImGui::CalcTextSize(v);
-            DL()->AddText(ImFloor(p + ImVec2((vw - ts.x) * 0.5f, (ImGui::GetFrameHeight() - ts.y) * 0.5f)), C(TEXT), v);
+            textCentred(DL(), p + ImVec2(vw, ImGui::GetFrameHeight()) * 0.5f, C(TEXT), v);
             ImGui::PopFont();
         }
         ImGui::SameLine();
@@ -4217,7 +4278,7 @@ static void pageSettings(const DeviceStatus& d) {
                 ImVec2 ts = ImGui::CalcTextSize(n);
                 ImVec2 c0(mx.x - 14 * s - ts.x / 2, (mn.y + mx.y) / 2);
                 DL()->AddCircleFilled(c0, std::max(ts.x, ts.y) * 0.5f + 4 * s, C(ACCENT, 60), 16);
-                DL()->AddText(c0 - ts / 2, C(TEXT), n);
+                textCentred(DL(), c0, C(TEXT), n);
                 ImGui::PopFont();
             } else if (c == SC_UPDATES && updateReady && q.empty()) {  // a status dot: an update is ready
                 statusDot(ImVec2(mx.x - 14 * s, (mn.y + mx.y) / 2), ACCENT, 4 * s);
@@ -4326,7 +4387,7 @@ static void pageSettings(const DeviceStatus& d) {
             odl->AddRectFilled(p, p + sz, C(T.mode == theme::Oled ? 0x000000 : 0x11141D, (int)(235 * a)), sz.y * 0.5f);
             odl->AddRectFilled(p, p + sz, C(GREEN, (int)(36 * a)), sz.y * 0.5f);
             odl->AddRect(p, p + sz, C(GREEN, (int)(150 * a)), sz.y * 0.5f, 0, std::max(1.f, s));
-            odl->AddText(p + ImVec2(11 * s, 4 * s), C(GREEN, (int)(255 * a)), txt);
+            textCentred(odl, p + sz * 0.5f, C(GREEN, (int)(255 * a)), txt);
             ImGui::PopFont();
         }
     }
@@ -4440,7 +4501,7 @@ static void zoomToast() {
     ImVec2 p(std::round(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f), vp->Pos.y + 12 * s);
     dl->AddRectFilled(p, p + sz, C(T.mode == theme::Oled ? 0x000000 : POPUP, (int)(240 * a)), sz.y * 0.5f);
     dl->AddRect(p, p + sz, C(T.hairline, (int)(std::min(255, T.hairlineAlpha + 30) * a)), sz.y * 0.5f, 0, std::max(1.f, s));
-    dl->AddText(p + ImVec2(14 * s, 6 * s), C(TEXT, (int)(255 * a)), txt);
+    textCentred(dl, p + sz * 0.5f, C(TEXT, (int)(255 * a)), txt);
     ImGui::PopFont();
 }
 

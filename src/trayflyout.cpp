@@ -144,6 +144,29 @@ IDWriteTextFormat* fmt(float size, int weight) {
                            DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size * s, L"en-us", &f);
     if (f) {
         f->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        // Centre the figures' ink, not the line box: one even line whose baseline sits half a
+        // cap height below its middle, so a paragraph-centred line puts the caps on the centre.
+        float cap = 0.70f;  // Segoe UI's cap height per em, used if the font can't be read
+        IDWriteFontCollection* fc = nullptr;
+        if (SUCCEEDED(g_dw->GetSystemFontCollection(&fc, FALSE)) && fc) {
+            UINT32 idx = 0;
+            BOOL has = FALSE;
+            IDWriteFontFamily* ff = nullptr;
+            IDWriteFont* fo = nullptr;
+            if (SUCCEEDED(fc->FindFamilyName(fam, &idx, &has)) && has && SUCCEEDED(fc->GetFontFamily(idx, &ff)) && ff &&
+                SUCCEEDED(ff->GetFirstMatchingFont(weight == 1 ? DWRITE_FONT_WEIGHT_SEMI_BOLD : DWRITE_FONT_WEIGHT_NORMAL,
+                                                   DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL, &fo)) &&
+                fo) {
+                DWRITE_FONT_METRICS m{};
+                fo->GetMetrics(&m);
+                if (m.designUnitsPerEm && m.capHeight) cap = (float)m.capHeight / m.designUnitsPerEm;
+            }
+            release(fo);
+            release(ff);
+            fc->Release();
+        }
+        float px = size * s, ls = std::round(px * 1.3f);
+        f->SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, ls, ls / 2 + px * cap / 2);
         f->SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP);
         if (!g_ellipsis) g_dw->CreateEllipsisTrimmingSign(f, &g_ellipsis);
         DWRITE_TRIMMING tr{DWRITE_TRIMMING_GRANULARITY_CHARACTER, 0, 0};

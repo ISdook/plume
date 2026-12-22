@@ -245,10 +245,11 @@ static void pageHome(const DeviceStatus& d) {
         if (c.connected && c.hasBattery && c.battery >= 0) {
             char b[32];
             snprintf(b, sizeof b, "%d%%", c.battery);
-            ImVec2 ts = ImGui::CalcTextSize(b);
-            float bx = p.x + cw - 16 * s - ts.x;
-            dl->AddText(ImVec2(bx, sp.y), C(c.battery <= 15 && !c.charging ? RED : TEXT_SOFT), b);
-            batteryIcon(ImVec2(bx - 30 * s, sp.y + std::round((fh - 11 * s) / 2)), 22 * s, 11 * s, c.battery, c.charging);
+            ImVec4 ib = inkBounds(b);
+            float bx = std::round(p.x + cw - 16 * s - ib.z), iy = sp.y + std::round((fh - 11 * s) / 2);
+            // the percentage's figures level with the battery's middle
+            textCentred(dl, ImVec2(bx, iy + 5.5f * s), C(c.battery <= 15 && !c.charging ? RED : TEXT_SOFT), b, true);
+            batteryIcon(ImVec2(bx + ib.x - 30 * s, iy), 22 * s, 11 * s, c.battery, c.charging);
         }
         ImGui::PopFont();
         if (hov) ImGui::SetTooltip(c.connected ? "Click to customize" : "Not connected: you can still change its settings");
@@ -318,8 +319,7 @@ static void mouseArt(ImVec2 size, const MouseModel& mm, const std::vector<int>& 
         char t[4];
         snprintf(t, sizeof t, "%d", b.num);
         ImGui::PushFont(fSmall);
-        ImVec2 ts = ImGui::CalcTextSize(t);
-        DL()->AddText(b.at - ts / 2, C(g_selBtn == b.id ? ON_ACCENT : TEXT), t);
+        textCentred(DL(), b.at, C(g_selBtn == b.id ? ON_ACCENT : TEXT), t);  // in the middle of its circle by its ink
         ImGui::PopFont();
     }
 }
@@ -605,8 +605,7 @@ static void pageKbKeys() {
         DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), C(T.tint, T.fieldAlpha), 8 * s);
         DL()->AddRect(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), sel ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
         std::string sh = id == KEY_MR ? "MR" : nm;
-        ImVec2 ts = ImGui::CalcTextSize(sh.c_str());
-        DL()->AddText(ImFloor(rp + ImVec2(18 * s, 22 * s) - ts / 2), C(sel ? TEXT : TEXT_SOFT), sh.c_str());
+        textCentred(DL(), rp + ImVec2(18 * s, 22 * s), C(sel ? TEXT : TEXT_SOFT), sh.c_str());  // in the middle of its keycap
         DL()->AddText(rp + ImVec2(50 * s, 1 * s), C(TEXT), nm.c_str());
         ImGui::PopFont();
         Binding cb = ks.get(id);
@@ -897,8 +896,7 @@ static void pageWheelButtons() {
         char t[8];
         snprintf(t, sizeof t, "%d", i + 1);
         ImGui::PushFont(fSemi);
-        ImVec2 ts = ImGui::CalcTextSize(t);
-        DL()->AddText(ImFloor(q + ImVec2(cell, cell * 0.8f) / 2 - ts / 2), C(down ? ON_ACCENT : selB ? TEXT : TEXT_SOFT), t);
+        textCentred(DL(), q + ImVec2(cell, cell * 0.8f) / 2, C(down ? ON_ACCENT : selB ? TEXT : TEXT_SOFT), t);
         ImGui::PopFont();
         ImGui::PopID();
     }

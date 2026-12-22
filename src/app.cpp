@@ -659,6 +659,14 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RECT tr = rc;
             tr.left += s / 4 + std::max(2, s / 24) + s / 4;
             tr.right -= s / 4;
+            {  // DT_VCENTER centres the whole text cell; move it so the capitals and figures sit in the middle
+                OUTLINETEXTMETRICW om{};
+                om.otmSize = sizeof om;
+                if (GetOutlineTextMetricsW(dc, sizeof om, &om) && om.otmsCapEmHeight) {
+                    int d = (int)std::lround((om.otmTextMetrics.tmAscent - om.otmTextMetrics.tmDescent - (int)om.otmsCapEmHeight) / 2.0);
+                    OffsetRect(&tr, 0, -d);
+                }
+            }
             DrawTextW(dc, g_osdText.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             SelectObject(dc, old);
             EndPaint(h, &ps);
