@@ -14,6 +14,7 @@
 #include "icons.h"
 #include "liquidglass.h"
 #include <d3d11.h>
+#include <wincodec.h>
 #include <dwmapi.h>
 #include <commdlg.h>
 #include <shellapi.h>
@@ -22,6 +23,11 @@
 #include <set>
 #include <cmath>
 #include <unordered_map>
+#ifdef PLUME_STRESS
+#include <psapi.h>
+#include <random>
+#include <thread>
+#endif
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM, LPARAM);
 
@@ -91,6 +97,8 @@ static void loadTheme(const theme::Palette& pal) {
 #define I_CANCEL "\xEE\x80\x9A"  // Ban
 #define I_SEARCH "\xEE\x80\x9C"  // Search
 #define I_MARK "\xEE\x80\x9D"  // Mark
+#define I_BACK "\xEE\x80\xA4"  // ChevronLeft
+#define I_OPEN_EXT "\xEE\x80\xA2"  // External
 
 // ---------------------------------------------------------------- state
 static ID3D11Device* g_dev = nullptr;
@@ -98,10 +106,16 @@ static ID3D11DeviceContext* g_ctx = nullptr;
 static IDXGISwapChain* g_sc = nullptr;
 static ID3D11RenderTargetView* g_rtv = nullptr;
 static HWND g_hwnd = nullptr;
-static float s = 1.f;  // DPI scale
+static float s = 1.f;  // UI scale: Windows' DPI scale times Plume's zoom
+static float g_dpiS = 1.f;  // Windows' DPI scale for the window (96 dpi = 1)
+static int g_zoom = 100;    // Plume's own zoom, % (Settings > Appearance, Ctrl+plus / minus / 0, Ctrl+wheel)
+static int g_zoomWant = 0;  // a zoom asked for this frame, applied before the next frame is laid out
+static double g_zoomToastAt = -1;
+static bool g_zoomSnap = false;  // the zoom just changed: lay out at the new size at once (no sliding)
 static bool g_rebuildFonts = false, g_running = false;
 static UINT g_resizeW = 0, g_resizeH = 0;
 static ImFont *fBody, *fSemi, *fHead, *fTitle, *fBig, *fSmall;
+static ImFont *fPage, *fTiny, *fBold;  // Settings: 22px page titles, 11.5px group headings, bold 16px
 // the type scale (unscaled px, see buildFonts)
 static constexpr float kFontBody = 16.f, kFontSmall = 14.f, kFontHead = 18.f, kFontTitle = 26.f, kFontBig = 48.f;
 // a list row with a title and a line under it (macros, profiles, macro templates)
@@ -154,6 +168,10 @@ static const SetCatInfo kSetCats[SC_COUNT] = {
 struct SetGroup { const char* name; int first; };
 static const SetGroup kSetGroups[] = {{"GENERAL", SC_STARTUP}, {"DEVICES", SC_DEVICES}, {"APP", SC_UPDATES}};
 static int g_setCat = SC_LOOK;
+static std::string g_setSearch;  // the Settings search box
+static const char* g_rowId = nullptr;  // the setting the next settings row belongs to (rowBegin / toggleSetting use it)
+static void jumpToSetting(const char* id);  // open a setting's page, scroll to it and light it
+static int g_setSub = 0;  // a page inside a Settings page (1 = Updates > What's new), with a back arrow
 static int g_beforeSettings = P_HOME;  // the page Settings was opened from (its Done button goes back there)
 static bool g_navFilled = false;       // navigation pills drawn as filled accent pills (the Settings sidebar)
 
@@ -210,7 +228,61 @@ static bool createDevice(HWND h) {
     createRT();
     return true;
 }
+static ID3D11ShaderResourceView* g_markSrv = nullptr;  // the sidebar's feather (app icon art), at g_markPx
+static int g_markPx = 0;
+static void releaseMark() {
+    if (g_markSrv) g_markSrv->Release();
+    g_markSrv = nullptr, g_markPx = 0;
+}
+// The feather from the app icon (resource 2, a PNG), scaled by WIC to exactly `px` pixels for the current zoom and
+// DPI, so it stays as crisp as the text beside it. Made again only when that size changes.
+static ID3D11ShaderResourceView* markTexture(int px) {
+    if (!g_dev || px <= 0) return nullptr;
+    if (g_markSrv && g_markPx == px) return g_markSrv;
+    releaseMark();
+    HMODULE inst = GetModuleHandleW(nullptr);
+    HRSRC rs = FindResourceW(inst, MAKEINTRESOURCEW(2), MAKEINTRESOURCEW(10) /*RT_RCDATA*/);
+    HGLOBAL rg = rs ? LoadResource(inst, rs) : nullptr;
+    const BYTE* data = rg ? (const BYTE*)LockResource(rg) : nullptr;
+    DWORD size = rs ? SizeofResource(inst, rs) : 0;
+    if (!data || !size) return nullptr;
+    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    IWICImagingFactory* f = nullptr;
+    IWICStream* st = nullptr;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* fr = nullptr;
+    IWICBitmapScaler* sc = nullptr;
+    IWICFormatConverter* cv = nullptr;
+    std::vector<BYTE> px4((size_t)px * px * 4);
+    bool ok = SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+              SUCCEEDED(f->CreateStream(&st)) && SUCCEEDED(st->InitializeFromMemory((BYTE*)data, size)) &&
+              SUCCEEDED(f->CreateDecoderFromStream(st, nullptr, WICDecodeMetadataCacheOnDemand, &dec)) &&
+              SUCCEEDED(dec->GetFrame(0, &fr)) && SUCCEEDED(f->CreateBitmapScaler(&sc)) &&
+              SUCCEEDED(sc->Initialize(fr, px, px, WICBitmapInterpolationModeFant)) && SUCCEEDED(f->CreateFormatConverter(&cv)) &&
+              SUCCEEDED(cv->Initialize(sc, GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom)) &&
+              SUCCEEDED(cv->CopyPixels(nullptr, px * 4, (UINT)px4.size(), px4.data()));
+    for (IUnknown* u : {(IUnknown*)cv, (IUnknown*)sc, (IUnknown*)fr, (IUnknown*)dec, (IUnknown*)st, (IUnknown*)f})
+        if (u) u->Release();
+    if (SUCCEEDED(co)) CoUninitialize();
+    if (!ok) return nullptr;
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = d.Height = px;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_IMMUTABLE;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sd{px4.data(), (UINT)px * 4, 0};
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(g_dev->CreateTexture2D(&d, &sd, &tex))) return nullptr;
+    g_dev->CreateShaderResourceView(tex, nullptr, &g_markSrv);
+    tex->Release();
+    if (g_markSrv) g_markPx = px;
+    return g_markSrv;
+}
+
 static void destroyDevice() {
+    releaseMark();
     cleanupRT();
     lg::shutdown();
     if (g_sc) g_sc->Release();
@@ -227,7 +299,9 @@ static void applyStyle();  // below, with the fonts
 static bool liquid();      // Liquid Glass is in use (with the glass helpers)
 // The GPU driver was updated, crashed or the GPU was removed: Present() reports the device lost. Build a new
 // device and hand it to ImGui, or the window would stay black until Plume restarts.
+static void forgetGhosts();  // fading-out popups keep texture ids of the device that is going away
 static bool recreateDevice() {
+    forgetGhosts();
     if (g_dxReady) ImGui_ImplDX11_Shutdown();
     g_dxReady = false;
     destroyDevice();
@@ -262,8 +336,9 @@ static void buildFonts() {
     char win[MAX_PATH];
     GetWindowsDirectoryA(win, MAX_PATH);
     std::string fonts = std::string(win) + "\\Fonts\\";
-    std::string reg = fonts + "segoeui.ttf", semi = fonts + "seguisb.ttf";
+    std::string reg = fonts + "segoeui.ttf", semi = fonts + "seguisb.ttf", bold = fonts + "segoeuib.ttf";
     if (!fileExists(semi.c_str())) semi = reg;
+    if (!fileExists(bold.c_str())) bold = semi;
 
     // Sharper text: stb_truetype draws Segoe UI without hinting, so small sizes come out thin and grey. Three
     // horizontal subpixel positions keep letter spacing even and edges crisp; a little extra coverage (strongest on
@@ -282,6 +357,9 @@ static void buildFonts() {
     fSmall = add(reg, kFontSmall);
     fHead = add(semi, kFontHead);
     fTitle = add(semi, kFontTitle);
+    fPage = add(bold, 22.f);
+    fTiny = add(semi, 11.5f);
+    fBold = add(bold, kFontBody);
     // the big font only ever shows DPI numbers: baking just those glyphs keeps the font atlas (and startup) small
     static const ImWchar bigGlyphs[] = {0x0020, 0x0020, 0x002C, 0x0039, 0};  // space , - . / 0-9
     fBig = add(semi, kFontBig, bigGlyphs);
@@ -292,7 +370,7 @@ static void buildFonts() {
     };
     std::vector<IconRect> rects;
     // ImFont::FontSize is only set by Build(), so size the icons from the sizes the fonts were requested at
-    const std::pair<ImFont*, float> iconFonts[] = {{fBody, kFontBody}, {fSemi, kFontBody}, {fSmall, kFontSmall}, {fHead, kFontHead}, {fTitle, kFontTitle}};
+    const std::pair<ImFont*, float> iconFonts[] = {{fBody, kFontBody}, {fSemi, kFontBody}, {fSmall, kFontSmall}, {fHead, kFontHead}, {fTitle, kFontTitle}, {fPage, 22.f}, {fBold, kFontBody}};
     for (auto [f, size] : iconFonts) {
         int px = std::max(10, (int)std::lround(size * s * 1.15f));
         for (int i = 0; i < icons::Count; ++i)
@@ -433,6 +511,57 @@ static void twStart(ImGuiID id, float from, float to, float dur, Ease e, float d
     g_tw.start(id, from, to, dur, e, ImGui::GetTime(), g_frameNo, delay);
     if (dur > 0) g_animating = true;
 }
+// ---- zoom: the whole UI (text, icons, spacing, glass radii) is laid out at s = DPI scale x zoom. A change rebuilds
+// the font atlas at the new size (crisp text, nothing stretched) between two frames; nothing redraws on its own.
+// the zoom steps (the shared Settings spec: 67% to 150%, like a browser's)
+static constexpr int kZoomSteps[] = {67, 75, 80, 90, 100, 110, 125, 150};
+static constexpr int kZoomMin = 67, kZoomMax = 150, kZoomStep = 1;  // kZoomStep: one step along kZoomSteps
+static int zoomNearest(int z) {
+    int best = 100;
+    for (int v : kZoomSteps)
+        if (std::abs(v - z) < std::abs(best - z)) best = v;
+    return best;
+}
+static POINT minWindowSize(HWND h) {
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+    LONG wx = mi.rcWork.right - mi.rcWork.left, wy = mi.rcWork.bottom - mi.rcWork.top;
+    return {std::min<LONG>((LONG)(940 * s), wx), std::min<LONG>((LONG)(640 * s), wy)};
+}
+static void zoomTo(int z) {
+    z = zoomNearest(std::clamp(z, kZoomMin, kZoomMax));
+    g_zoomWant = z;
+    g_animating = true;  // one more frame, which applies it
+}
+static void zoomBy(int d) {  // d steps along kZoomSteps
+    int cur = zoomNearest(g_zoomWant ? g_zoomWant : g_zoom), n = IM_ARRAYSIZE(kZoomSteps), i = 0;
+    while (i < n && kZoomSteps[i] != cur) ++i;
+    zoomTo(kZoomSteps[std::clamp(i + (d > 0 ? 1 : d < 0 ? -1 : 0), 0, n - 1)]);
+}
+static void applyZoom() {
+    int z = g_zoomWant;
+    g_zoomWant = 0;
+    g_zoomToastAt = ImGui::GetTime();
+    if (z == g_zoom) return;
+    g_zoom = z;
+    app::cfg.s.zoom = z;
+    app::markDirty();
+    s = g_dpiS * g_zoom / 100.f;
+    g_rebuildFonts = true;
+    g_zoomSnap = true;
+    // zooming in grows a window that would be too small for the bigger layout (as far as the screen allows)
+    RECT wr;
+    GetWindowRect(g_hwnd, &wr);
+    POINT mn = minWindowSize(g_hwnd);
+    if (!IsZoomed(g_hwnd) && (wr.right - wr.left < mn.x || wr.bottom - wr.top < mn.y)) {
+        MONITORINFO mi{sizeof(mi)};
+        GetMonitorInfoW(MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST), &mi);
+        LONG w = std::max<LONG>(wr.right - wr.left, mn.x), hh = std::max<LONG>(wr.bottom - wr.top, mn.y);
+        LONG x = std::clamp<LONG>(wr.left, mi.rcWork.left, mi.rcWork.right - w), y = std::clamp<LONG>(wr.top, mi.rcWork.top, mi.rcWork.bottom - hh);
+        SetWindowPos(g_hwnd, nullptr, x, y, w, hh, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 static bool seenLastFrame(ImGuiID id) { return g_tw.lastSeen(id) + 1 >= g_frameNo; }
 // first frames after the window opens draw everything in place: no entrance effects, so no launch flicker
 static bool launching() { return g_frameNo < 4; }
@@ -590,6 +719,7 @@ struct Ghost {
     float gr = 0;
 };
 static std::unordered_map<ImGuiID, Ghost> g_ghosts;
+static void forgetGhosts() { g_ghosts.clear(); }
 static void snapWindowTree(ImGuiWindow* w, std::vector<GhostList>& out) {
     if (!w->Active || !w->DrawList) return;
     GhostList gl;
@@ -837,13 +967,52 @@ static void muted(const char* fmt, ...) {
 
 // Cards are glass panels. The child window itself is transparent; endCard() draws the glass in the parent's
 // draw list, which ImGui renders before the child's, so the panel lands underneath the card's content.
+// The Settings page has its own card and row style (LiteDock's Settings): 16px-radius cards with 22px padding,
+// rows straight on the card with hairlines between them, pill buttons and 42x24 switches.
+static bool g_setUi = false;
+static bool g_escUsed = false;  // something inside Settings used this frame's Esc (a confirm), so the page doesn't also go back
+static int g_cardRows = 0;  // settings rows drawn so far in the current card (a hairline goes above every row but the first)
+static float g_rowsTop = 0, g_rowsBot = 0;  // the current card's rows (screen y): they sit in one rounded inner card
+static constexpr uint32_t kCardGhost = 0xFE000001, kCardDanger = 0xFE000002;  // Settings: "Good to know" and danger cards
+// A Settings card. No backdrop blur on purpose: the cards scroll, and blur under scrolling cards costs every frame.
+// Liquid Glass gives them its rims (a top specular line, a soft bottom rim) and a shadow over a smoked fill;
+// OLED cards are #000 with a 1px hairline and nothing glowing behind them; Frosted and Solid keep calmer fills.
+static void settingsCardPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, uint32_t kind) {
+    if (b.x - a.x < 1 || b.y - a.y < 1) return;
+    float r = 16 * s, lw = std::max(1.f, s);
+    bool oled = T.mode == theme::Oled;
+    if (kind == kCardGhost) {  // "Good to know": a transparent card, hairline only
+        dl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), r, 0, lw);
+        return;
+    }
+    if (!oled && T.shadowAlpha > 0)
+        for (int i = 3; i >= 1; --i) {
+            float g = i * 3.f * s, h = g * 0.5f;
+            dl->AddRect(a - ImVec2(h, h - g * 0.35f), b + ImVec2(h, h + g * 0.35f), C(0x000000, T.shadowAlpha / (i * 2 + 1)), r + h, 0, g);
+        }
+    if (oled) dl->AddRectFilled(a, b, C(0x000000), r);
+    else if (T.glass == theme::Liquid) dl->AddRectFilled(a, b, C(0x11141D, 184), r);  // rgba(17,20,29,.72)
+    else dl->AddRectFilled(a, b, C(CARD, T.glass == theme::Solid ? 255 : T.glassAlpha), r);
+    uint32_t edge = kind == kCardDanger ? RED : T.hairline;
+    int edgeA = kind == kCardDanger ? 110 : T.hairlineAlpha;
+    dl->AddRect(a, b, C(edge, edgeA), r, 0, lw);
+    if (T.glass == theme::Liquid) {  // the glass rims, without the blur
+        specularEdge(dl, a, b, r, (int)(T.lgSpecTop * 255 * (oled ? 0.6f : 0.8f)));
+        bounceEdge(dl, a, b, r, (int)(T.lgSpecBottom * 255 * 0.7f));
+    } else {
+        specularEdge(dl, a, b, r, T.specularAlpha);
+    }
+}
+
 static ImVector<uint32_t> g_cardBg;
 static constexpr float kCardR = 12;  // card corner radius (unscaled); controls use 8, small marks 4
 static bool beginCard(const char* id, ImVec2 size, uint32_t bg = CARD) {
     g_cardBg.push_back(bg);
+    g_cardRows = 0;
+    g_rowsTop = 1e9f, g_rowsBot = -1e9f;
     itemFxBegin(ImGui::GetID(id));
     ImGui::PushStyleColor(ImGuiCol_ChildBg, V(0, 0));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(20 * s, 20 * s));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, g_setUi ? ImVec2(22 * s, 22 * s) : ImVec2(20 * s, 20 * s));
     ImGuiChildFlags cf = ImGuiChildFlags_AlwaysUseWindowPadding;
     if (size.y == 0) cf |= ImGuiChildFlags_AutoResizeY;
     bool r = ImGui::BeginChild(id, size, cf, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -860,13 +1029,36 @@ static void endCard() {
         g_cardBg.pop_back();
     }
     bool selected = bg == CARD_HI;  // selected rows: lifted glass with a quiet accent hairline
-    glassPanel(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kCardR * s, bg,
-               bg == CARD || selected ? T.glassAlpha : 255, true, selected ? ACCENT_BORDER : 0, selected ? 150 : 0);
+    if (g_setUi) {
+        ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+        ImDrawList* pdl = ImGui::GetWindowDrawList();
+        settingsCardPanel(pdl, a, b, bg);
+        if (g_rowsBot > g_rowsTop) {  // the rows' inner card (spec v3): a rounded panel inside the section card
+            ImVec2 i0(a.x + 22 * s, g_rowsTop), i1(b.x - 22 * s, g_rowsBot);
+            bool oled = T.mode == theme::Oled;
+            pdl->AddRectFilled(i0, i1, oled ? C(0x000000) : C(0xFFFFFF, 9), 12 * s);
+            pdl->AddRect(i0, i1, C(0xFFFFFF, oled ? 26 : 18), 12 * s, 0, std::max(1.f, s));
+        }
+    } else {
+        glassPanel(ImGui::GetWindowDrawList(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), kCardR * s, bg,
+                   bg == CARD || selected ? T.glassAlpha : 255, true, selected ? ACCENT_BORDER : 0, selected ? 150 : 0);
+    }
     itemFxEnd(localPos(ImGui::GetItemRectMin()));  // the card and its glass appear / move together
 }
 
 // A card's heading (16px semibold) with an optional one-line description under it.
 static void cardTitle(const char* title, const char* sub = nullptr) {
+    if (g_setUi) {  // Settings: a bold title with one grey line 4px under it; the rows follow straight away
+        bool danger = !g_cardBg.empty() && g_cardBg.back() == kCardDanger;
+        textColored(fBold, danger ? RED : TEXT, "%s", title);
+        if (sub) {
+            ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + 3 * s);  // 4px under the title
+            muted("%s", sub);
+        }
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - ImGui::GetStyle().ItemSpacing.y + 14 * s);
+        ImGui::Dummy(ImVec2(0, 0));
+        return;
+    }
     ImGui::PushFont(fHead);
     ImGui::TextUnformatted(title);
     ImGui::PopFont();
@@ -906,7 +1098,8 @@ static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
             ++pushed;
         }
     }
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.f * s);  // every button shares the 8px control radius
+    float btnR = g_setUi ? 99.f * s : 8.f * s;  // every button shares the 8px control radius; Settings uses pills
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, btnR);
     int vtx = DL()->VtxBuffer.Size;
     // Liquid Glass: a secondary (glass) button is a clear glass pill under ImGui's light fill, and catches the pointer.
     // Its rectangle is worked out the way ImGui::Button lays it out.
@@ -914,7 +1107,7 @@ static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
         ImVec2 ls = ImGui::CalcTextSize(label, nullptr, true);
         ImVec2 bsz = ImGui::CalcItemSize(size, ls.x + st.FramePadding.x * 2, ls.y + st.FramePadding.y * 2);
         ImVec2 bp = ImGui::GetCursorScreenPos();
-        lg::Shape sh = lgShape(LG::Pill, 8.f * s);
+        lg::Shape sh = lgShape(LG::Pill, std::min(btnR, bsz.y * 0.5f));
         sh.tintA = 0.02f, sh.specTop *= 0.8f;
         lgPointer(sh, hv);
         liquidAt(DL(), bp, bp + bsz, sh);
@@ -1033,7 +1226,7 @@ static bool confirmPopup(const char* id, const char* title, const char* body, co
 }
 
 static bool toggle(const char* id, bool* v) {
-    float h = 20 * s, w = 36 * s;
+    float h = (g_setUi ? 24 : 20) * s, w = (g_setUi ? 42 : 36) * s;  // Settings uses LiteDock's 42x24 switch
     ImVec2 p = ImGui::GetCursorScreenPos();
     bool changed = false;
     if (ImGui::InvisibleButton(id, ImVec2(w, h))) {  // mouse click, or Space/Enter with keyboard focus
@@ -1328,7 +1521,7 @@ static bool choiceChip(const char* label, bool on) {
     bool hov = ImGui::IsItemHovered();
     float hv = tw(ImGui::GetID("##hv"), hov ? 1.f : 0.f, fd(motion::kFast));
     float t = tw(ImGui::GetID("##on"), on ? 1.f : 0.f, fd(motion::kFast));
-    float r = 8 * s;
+    float r = g_setUi ? sz.y * 0.5f : 8 * s;  // Settings: pills
     int fill = (int)(T.ctlAlpha + (T.ctlHoverAlpha - T.ctlAlpha) * hv + (T.ctlActiveAlpha * 1.4f - T.ctlAlpha) * t);
     if (liquid()) {  // the chosen chip is a clear glass pill; every chip catches the pointer
         lg::Shape sh = lgShape(LG::Pill, r);
@@ -1486,19 +1679,18 @@ static void navPill(ImGuiWindow* win, ImVec2 p, float w) {
     // a quiet raised row (8px radius) with a short accent bar on its left edge; both slide to the new page together
     ImVec2 a0(p.x, win->Pos.y - win->Scroll.y + y), a1(p.x + w, a0.y + np.h);
     float pr = g_navFilled ? (a1.y - a0.y) * 0.5f : 8 * s;  // Settings: a filled capsule
-    if (g_navFilled) DL()->AddRectFilled(a0, a1, C(ACCENT, (int)(78 * a)), pr);  // the accent fill under the glass
+    if (g_navFilled) {  // Settings' side list (LiteDock): a white 8% pill that slides between pages
+        DL()->AddRectFilled(a0, a1, C(0xFFFFFF, (int)((T.mode == theme::Oled ? 24 : 20) * a)), pr);
+        if (T.glass == theme::Liquid) specularEdge(DL(), a0, a1, pr, (int)(T.lgSpecTop * 255 * 0.5f * a));
+        ImGui::GetStyle().Alpha = keep;
+        return;
+    }
     if (liquid()) {  // a clear Liquid Glass capsule gliding over the glass navigation
         lg::Shape sh = lgShape(LG::Pill, pr);
         sh.tintA += T.navAlpha / 255.f;
-        if (g_navFilled) sh.accentRim *= 1.6f;
         liquidAt(DL(), a0, a1, sh, a);
     } else {
         DL()->AddRectFilled(a0, a1, C(T.tint, (int)(T.navAlpha * a)), pr);
-    }
-    if (g_navFilled) {
-        DL()->AddRect(a0, a1, C(ACCENT_TEXT, (int)(110 * a)), pr, 0, std::max(1.f, s));
-        ImGui::GetStyle().Alpha = keep;
-        return;  // a filled pill needs no side bar
     }
     float bh = 16 * s, by = std::round(a0.y + (np.h - bh) * 0.5f);
     DL()->AddRectFilled(ImVec2(a0.x, by), ImVec2(a0.x + 3 * s, by + bh), C(ACCENT_TEXT, (int)(255 * a)), 1.5f * s);
@@ -1523,7 +1715,7 @@ static bool navItem(const char* icon, const char* label, bool selected, int coun
     ImGui::PopID();
     if (hv > 0.f) DL()->AddRectFilled(p, p + ImVec2(w, h), C(T.tint, (int)(T.navAlpha * 0.6f * hv + 6 * pv)), 8 * s);
     int vtx = DL()->VtxBuffer.Size;
-    ImGui::PushFont(selected ? fSemi : fBody);
+    ImGui::PushFont(g_navFilled ? (selected ? fBold : fSemi) : selected ? fSemi : fBody);  // Settings: weight 600, bold when chosen
     float ty = std::round(p.y + (h - ImGui::GetFontSize()) / 2);
     uint32_t iconCol = lerpCol(lerpCol(MUTED, TEXT_SOFT, hv), TEXT, sv);
     uint32_t textCol = lerpCol(lerpCol(TEXT_NAV, TEXT, hv), TEXT, sv);
@@ -1572,10 +1764,18 @@ static void themeSwitch(float sbW, float height) {
 }
 
 static void sidebar(const DeviceStatus& d, float sbW, float height) {
-    // the wordmark: Plume's feather in the stroke icon style, then the name
-    ImGui::SetCursorPos(ImVec2(24 * s, 22 * s));
+    // the wordmark: Plume's feather (the app icon's art), then the name
+    ImGui::SetCursorPos(ImVec2(22 * s, 22 * s));
     ImGui::PushFont(fTitle);
-    textColored(fTitle, TEXT, I_MARK);
+    float lh = ImGui::GetTextLineHeight();
+    int mpx = (int)std::lround(34 * s);
+    ImVec2 mp = ImGui::GetCursorScreenPos() + ImVec2(0, std::round((lh - mpx) * 0.5f));
+    if (ID3D11ShaderResourceView* mark = markTexture(mpx)) {
+        ImGui::Dummy(ImVec2((float)mpx, lh));
+        DL()->AddImage((ImTextureID)mark, ImFloor(mp), ImFloor(mp) + ImVec2((float)mpx, (float)mpx));
+    } else {
+        textColored(fTitle, TEXT, I_MARK);  // (WIC unavailable: the stroke feather)
+    }
     ImGui::SameLine(0, 8 * s);
     ImGui::TextUnformatted("Plume");
     ImGui::PopFont();
@@ -1645,7 +1845,7 @@ static void sidebar(const DeviceStatus& d, float sbW, float height) {
             ImVec2 bp = ImGui::GetCursorScreenPos();
             bool go = ImGui::InvisibleButton("##updbadge", ImVec2(bw, bh));
             bool hov = ImGui::IsItemHovered();
-            if (go) g_page = P_SETTINGS, g_setCat = SC_UPDATES;
+            if (go) g_setSub = 0, g_setSearch.clear(), jumpToSetting("version");
             float hv = tw(ImGui::GetID("##updhv"), hov ? 1.f : 0.f, fd(motion::kFast));
             // a glass row like the device card; the accent dot is the only colour
             if (liquid()) {
@@ -2005,7 +2205,10 @@ static void pageDpi(const DeviceStatus& d) {
     ImGui::SameLine(0, 6 * s);
     ImGui::SetNextItemWidth(96 * s);
     int typed = val;
-    if (inputInt("##exact", &typed, 0, 0, ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) {
+    // applied when you press Enter or click away, not on every keystroke (typing 1600 must not send 1, 16 and 160
+    // to the mouse first; ImGui's number field doesn't support "Enter returns true")
+    inputInt("##exact", &typed, 0, 0);
+    if (ImGui::IsItemDeactivatedAfterEdit()) {
         val = mm.snapDpi(typed);
         g_dirty = stageChanged = true;
     }
@@ -3111,16 +3314,48 @@ static void setGlass(int glass) {
 }
 
 static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true, bool showGlow = true,
-                           bool showStrength = true) {
+                           bool showStrength = true, bool showZoom = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
     cardTitle("Look and colour", "How Plume's windows look. Changes show straight away.");
 
     if (showTheme) {
         float segW = 200 * s;
+        g_rowId = "theme";
         rowBegin("Theme", st.theme == theme::Oled ? "True black, so OLED pixels switch off." : "Dark glass on a charcoal background.", segW);
         int mode = st.theme == theme::Oled ? 1 : 0;
         if (segmented("##thememode", {"Dark", "OLED"}, &mode, segW)) setTheme(mode == 1 ? theme::Oled : theme::Dark, st.accent);
+        rowEnd();
+    }
+    if (showZoom) {  // minus, the zoom, plus, and Reset (the same as Ctrl + minus / plus / 0)
+        int z = g_zoomWant ? g_zoomWant : g_zoom;
+        const char* rs = "Reset";
+        float vw = 64 * s, bw = ImGui::GetFrameHeight() + 8 * s;
+        float cw = bw * 2 + vw + buttonW(rs) + ImGui::GetStyle().ItemSpacing.x * 3;
+        g_rowId = "zoom";
+        rowBegin("Zoom", "Makes everything in this window bigger or smaller. Ctrl + plus or minus, or Ctrl + mouse wheel.", cw);
+        ImGui::BeginDisabled(z <= kZoomMin);
+        if (button(I_MIN "##zoomout", ImVec2(bw, 0))) zoomBy(-kZoomStep);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        {
+            char v[8];
+            snprintf(v, sizeof v, "%d%%", z);
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            ImGui::Dummy(ImVec2(vw, ImGui::GetFrameHeight()));
+            ImGui::PushFont(fSemi);
+            ImVec2 ts = ImGui::CalcTextSize(v);
+            DL()->AddText(ImFloor(p + ImVec2((vw - ts.x) * 0.5f, (ImGui::GetFrameHeight() - ts.y) * 0.5f)), C(TEXT), v);
+            ImGui::PopFont();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(z >= kZoomMax);
+        if (button(I_ADD "##zoomin", ImVec2(bw, 0))) zoomBy(+kZoomStep);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(z == 100);
+        if (button(rs)) zoomTo(100);
+        ImGui::EndDisabled();
         rowEnd();
     }
     if (showGlass) {
@@ -3131,6 +3366,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
                          : st.glass == theme::Liquid ? "Glass that bends and blurs what's behind it, with light on its edges."
                          : st.glass == theme::Frosted ? "Lighter translucent glass, without the refraction."
                                                       : "Opaque surfaces with crisp edges.";
+        g_rowId = "glass";
         rowBegin("Glass", help, segW);
         int g = st.glass;
         if (segmented("##glassstyle", {"Liquid Glass", "Frosted", "Solid"}, &g, segW)) setGlass(g);
@@ -3141,6 +3377,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
     auto pctRow = [&](const char* id, const char* label, const char* help, int* v, int mx, int def, bool glowRow) {
         ImGui::PushID(id);
         float sw = 300 * s;
+        g_rowId = id;
         rowBegin(label, help, sw);
         ImGui::SetNextItemWidth(sw - buttonW("Reset") - 8 * s);
         bool ch = slider("##pct", v, 0, mx, "%d%%");
@@ -3186,6 +3423,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
     };
     const int n = IM_ARRAYSIZE(presets);
     float r = 11 * s, gap = 10 * s, rowW = n * r * 2 + (n - 1) * gap;
+    g_rowId = "accent";
     rowBegin("Accent colour", "Used for the selected item, switches and the main button.", rowW);
     for (int i = 0; i < n; ++i) {
         const Preset& pr = presets[i];
@@ -3207,13 +3445,20 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
 
     // any colour: picker + hex field + reset, on one right-aligned line
     float hexW = 96 * s, resetW = buttonW("Reset"), ctlW = ImGui::GetFrameHeight() + 8 * s + hexW + 8 * s + resetW;
+    g_rowId = "accent";
     rowBegin("Custom colour", "Pick one, or type a hex value.", ctlW);
-    float col[3] = {((st.accent >> 16) & 255) / 255.f, ((st.accent >> 8) & 255) / 255.f, (st.accent & 255) / 255.f};
-    if (ImGui::ColorEdit3("##accentpick", col,
-                          ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_PickerHueWheel |
-                              ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_NoSidePreview | ImGuiColorEditFlags_NoTooltip))
-        setTheme(st.theme, (uint32_t)std::lround(col[0] * 255) << 16 | (uint32_t)std::lround(col[1] * 255) << 8 |
-                               (uint32_t)std::lround(col[2] * 255));
+    // the colour wheel opens inside this card, under the row (never a pop-up)
+    static bool wheelOpen = false;
+    {
+        float fh = ImGui::GetFrameHeight();
+        ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##accentpick", ImVec2(fh, fh))) wheelOpen = !wheelOpen;
+        bool hov = ImGui::IsItemHovered();
+        if (hov) ImGui::SetTooltip(wheelOpen ? "Hide the colour wheel" : "Pick on a colour wheel");
+        float hv = tw(ImGui::GetID("##pickhv"), hov || wheelOpen ? 1.f : 0.f, fd(motion::kFast));
+        DL()->AddRectFilled(p, p + ImVec2(fh, fh), C(st.accent), 7 * s);
+        DL()->AddRect(p, p + ImVec2(fh, fh), C(TEXT, (int)(40 + 120 * hv)), 7 * s, 0, std::max(1.f, s));
+    }
     ImGui::SameLine(0, 8 * s);
     static std::string hex;
     static uint32_t hexOf = 0xFFFFFFFF;
@@ -3236,6 +3481,19 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
     ImGui::EndDisabled();
     rowEnd();
     if (!valid && !hex.empty()) textColored(fSmall, RED, "Use a hex colour like #7389A9.");
+    if (wheelOpen) {
+        float col[3] = {((st.accent >> 16) & 255) / 255.f, ((st.accent >> 8) & 255) / 255.f, (st.accent & 255) / 255.f};
+        float pw = std::min(240 * s, ImGui::GetContentRegionAvail().x);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - pw);
+        ImGui::SetNextItemWidth(pw);
+        if (ImGui::ColorPicker3("##accentwheel", col,
+                                ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel | ImGuiColorEditFlags_PickerHueWheel |
+                                    ImGuiColorEditFlags_NoAlpha | ImGuiColorEditFlags_NoSidePreview |
+                                    ImGuiColorEditFlags_NoOptions | ImGuiColorEditFlags_NoTooltip))
+            setTheme(st.theme, (uint32_t)std::lround(col[0] * 255) << 16 | (uint32_t)std::lround(col[1] * 255) << 8 |
+                                   (uint32_t)std::lround(col[2] * 255));
+        ImGui::Dummy(ImVec2(0, 4 * s));
+    }
     endCard();
 }
 
@@ -3248,6 +3506,7 @@ static const SetEntry kSetEntries[] = {
     {SC_LOOK, "glass", "Glass", "liquid glass frosted solid blur transparency transparent refraction material"},
     {SC_LOOK, "strength", "Glass strength", "glass strength intensity blur refraction bend shine rim effect slider"},
     {SC_LOOK, "glow", "Glow", "glow light ambient colour color background brightness slider aurora"},
+    {SC_LOOK, "zoom", "Zoom", "zoom size scale bigger smaller larger text font interface magnify ctrl plus minus wheel"},
     {SC_LOOK, "accent", "Accent colour", "color colour accent hex highlight purple violet custom reset"},
     {SC_STARTUP, "startWithWindows", "Start with Windows", "autostart boot login sign in launch"},
     {SC_STARTUP, "startMinimized", "Start minimized", "tray hidden background launch"},
@@ -3257,15 +3516,14 @@ static const SetEntry kSetEntries[] = {
     {SC_DEVICES, "restoreOnboard", "Hand control back to the mouse on exit", "onboard memory exit restore mouse"},
     {SC_DEVICES, "autoSwitch", "Automatic game profiles", "game profile switch focus automatic"},
     {SC_DEVICES, "osd", "On-screen popup", "osd overlay popup dpi notification"},
-    {SC_UPDATES, "version", "Check for updates", "update version download install github release"},
+    {SC_UPDATES, "version", "Check for updates", "update download install github release new"},
     {SC_UPDATES, "autoUpdate", "Update automatically", "auto update automatic install"},
     {SC_UPDATES, "whatsNew", "What's new", "changelog changes release notes new"},
-    {SC_ABOUT, "about", "About Plume", "about hid++ g hub logitech version github"},
+    {SC_ABOUT, "about", "About Plume", "about version number hid++ g hub logitech github"},
     {SC_ADVANCED, "runAsAdmin", "Start with administrator rights", "admin administrator elevated uac games restart"},
     {SC_DATA, "folder", "Open settings folder", "config json file folder appdata backup restore data"},
     {SC_ADVANCED, "exit", "Exit Plume", "quit close exit stop danger"},
 };
-static std::string g_setSearch;
 
 static std::string lowerAscii(std::string t) {
     for (char& c : t) c = (char)tolower((unsigned char)c);
@@ -3286,10 +3544,78 @@ static bool setMatches(const SetEntry& e, const std::string& q) {
 }
 static const std::string* g_setQuery = nullptr;  // lower-case search while drawing, or null for "show all"
 static bool showSet(const char* id) {
-    if (!g_setQuery) return true;
+    bool on = !g_setQuery;
+    if (!on)
+        for (const SetEntry& e : kSetEntries)
+            if (!strcmp(e.id, id)) on = setMatches(e, *g_setQuery);
+    if (on) g_rowId = id;
+    return on;
+}
+
+// Search results: the best match is lit, and Enter (or a jump from elsewhere, like the update badge) opens its page,
+// scrolls the setting into view and lights it for a moment
+static const char* g_setBest = nullptr;  // the lit search result
+static const char* g_flashId = nullptr;  // the setting being lit after a jump
+static double g_flashAt = -1;
+static bool g_flashScroll = false;
+static ImGuiWindow* g_setDetailWin = nullptr;
+static std::unordered_map<ImGuiID, float> g_rowHeight;  // each row's height last frame (the light is drawn under it)
+static constexpr double kFlashSecs = 1.8;
+static void jumpToSetting(const char* id) {
     for (const SetEntry& e : kSetEntries)
-        if (!strcmp(e.id, id)) return setMatches(e, *g_setQuery);
-    return false;
+        if (!strcmp(e.id, id)) {
+            g_page = P_SETTINGS;
+            g_setCat = e.cat;
+            g_flashId = e.id, g_flashAt = ImGui::GetTime(), g_flashScroll = true;
+            g_animating = true;
+            return;
+        }
+}
+// how strongly a row is lit (0..1): the best search result stays lit; a jumped-to row fades out
+static float rowLight(const char* id) {
+    if (!id) return 0.f;
+    if (g_setQuery) return g_setBest && !strcmp(id, g_setBest) ? 1.f : 0.55f;  // every result is lit, the best one most
+    if (!g_setQuery && g_flashId && !strcmp(id, g_flashId)) {
+        double t = ImGui::GetTime() - g_flashAt;
+        if (t >= kFlashSecs) return 0.f;
+        g_animating = true;
+        if (!g_motion) return 1.f;  // reduced motion: lit, then simply off
+        double hold = 0.9;
+        return t < hold ? 1.f : (float)(1.0 - motion::ease(Ease::Out, (float)((t - hold) / (kFlashSecs - hold))));
+    }
+    return 0.f;
+}
+// draw the light under a settings row that starts at `p` and is `w` wide (height from last frame), and scroll a
+// jumped-to row into view once
+// A row's surroundings, drawn under it (sizes from the row's height last frame): in Settings a hairline above
+// every row but a card's first, a soft hover fill, and the light for search results and a setting jumped to
+// (a 3px accent bar on the left and a faint accent tint). Also scrolls a jumped-to row into view once.
+static void rowLightDraw(const char* id, ImGuiID key, ImVec2 p, float w) {
+    float a = rowLight(id);
+    auto it = g_rowHeight.find(key);
+    float h = it == g_rowHeight.end() ? 0.f : it->second;
+    if (g_setUi) {  // the row spans its inner card; its text is inset 16px
+        ImVec2 a0 = p, a1 = p + ImVec2(w, h);
+        g_rowsTop = std::min(g_rowsTop, p.y);
+        if (h > 0.f) g_rowsBot = std::max(g_rowsBot, p.y + h);
+        if (g_cardRows++ > 0) DL()->AddLine(ImVec2(a0.x + 2 * s, p.y), ImVec2(a1.x - 2 * s, p.y), C(T.hairline, T.hairlineAlpha), std::max(1.f, s));
+        bool hov = h > 0.f && ImGui::IsWindowHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem) && ImGui::IsMouseHoveringRect(a0, a1, false);
+        float hv = tw(subId(key, "rowhv"), hov ? 1.f : 0.f, fd(motion::kFast));
+        if (hv > 0.f && h > 0.f) DL()->AddRectFilled(a0 + ImVec2(1, 1) * s, a1 - ImVec2(1, 0) * s, C(0xFFFFFF, (int)(14 * hv)), 11 * s);  // white 5.5%
+        if (a > 0.f && h > 0.f) {
+            DL()->AddRectFilled(a0 + ImVec2(1, 1) * s, a1 - ImVec2(1, 0) * s, C(ACCENT, (int)(26 * a)), 11 * s);
+            DL()->AddRectFilled(ImVec2(a0.x, a0.y + 8 * s), ImVec2(a0.x + 3 * s, a1.y - 8 * s), C(ACCENT, (int)(255 * a)), 1.5f * s);
+        }
+    } else if (a > 0.f && h > 0.f) {
+        ImVec2 a0 = p - ImVec2(10 * s, 6 * s), a1 = p + ImVec2(w + 10 * s, h);
+        DL()->AddRectFilled(a0, a1, C(ACCENT, (int)(T.mode == theme::Oled ? 30 * a : 38 * a)), 10 * s);
+        DL()->AddRect(a0, a1, C(ACCENT, (int)(130 * a)), 10 * s, 0, std::max(1.f, s));
+    }
+    if (g_flashScroll && id && g_flashId && !strcmp(id, g_flashId) && !g_setQuery && g_setDetailWin) {
+        ImGui::ScrollToRectEx(g_setDetailWin, ImRect(p - ImVec2(0, 20 * s), p + ImVec2(w, std::max(h, 40 * s) + 20 * s)),
+                              ImGuiScrollFlags_KeepVisibleCenterY);
+        if (h > 0.f) g_flashScroll = false;  // the row has been measured, so it is in place
+    }
 }
 static bool showAny(std::initializer_list<const char*> ids) {
     for (const char* id : ids)
@@ -3300,11 +3626,17 @@ static bool showAny(std::initializer_list<const char*> ids) {
 // A settings row: label and helper text on the left, the control (controlW wide) on the right.
 // Draw the control right after rowBegin, then call rowEnd.
 static ImVec2 g_rowStart, g_rowTextEnd;
+static ImGuiID g_rowKey = 0;
 static void rowBegin(const char* label, const char* help, float controlW, uint32_t helpCol) {
     float avail = ImGui::GetContentRegionAvail().x;
     g_rowStart = ImGui::GetCursorScreenPos();
     float startX = ImGui::GetCursorPosX();
-    itemFxBegin(ImGui::GetID(label));  // rows fade in, and slide when a search filters the rows around them
+    g_rowKey = ImGui::GetID(label);
+    itemFxBegin(g_rowKey);  // rows fade in, and slide when a search filters the rows around them
+    rowLightDraw(g_rowId, g_rowKey, g_rowStart, avail);  // a search's best match, or a setting jumped to
+    g_rowId = nullptr;
+    float padY = g_setUi ? 13 * s : 0.f, padX = g_setUi ? 16 * s : 0.f;  // Settings rows: 13px / 16px padding
+    if (g_setUi) ImGui::SetCursorScreenPos(g_rowStart + ImVec2(padX, padY)), startX += padX, avail -= padX * 2;
     ImGui::BeginGroup();
     ImGui::PushTextWrapPos(startX + std::max(80 * s, avail - controlW - 24 * s));
     ImGui::PushFont(fSemi);
@@ -3320,10 +3652,20 @@ static void rowBegin(const char* label, const char* help, float controlW, uint32
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
     g_rowTextEnd = ImGui::GetCursorScreenPos();
-    ImGui::SetCursorScreenPos(ImVec2(g_rowStart.x + avail - controlW, g_rowStart.y));
+    ImGui::SetCursorScreenPos(ImVec2(g_rowStart.x + padX + avail - controlW, g_rowStart.y + padY));
 }
 static void rowEnd() {
+    if (g_setUi) {  // the row ends 13px under its text or its control, whichever is lower
+        float y = std::max(g_rowTextEnd.y - ImGui::GetStyle().ItemSpacing.y, ImGui::GetItemRectMax().y) + 13 * s;
+        g_rowHeight[g_rowKey] = y - g_rowStart.y;
+        ImGui::SetCursorScreenPos(ImVec2(g_rowStart.x, y));
+        ImGui::Dummy(ImVec2(0, 0));
+        ImGui::SetCursorScreenPos(ImVec2(g_rowStart.x, y));
+        itemFxEnd(localPos(g_rowStart));
+        return;
+    }
     float y = std::max(g_rowTextEnd.y, ImGui::GetItemRectMax().y + ImGui::GetStyle().ItemSpacing.y);
+    g_rowHeight[g_rowKey] = y - g_rowStart.y;
     ImGui::SetCursorScreenPos(ImVec2(g_rowStart.x, y));
     ImGui::Dummy(ImVec2(0, 6 * s));
     itemFxEnd(localPos(g_rowStart));
@@ -3338,9 +3680,21 @@ static float buttonW(const char* label, bool filled) {
 // a toggle setting in row form; returns true when it was switched
 static bool toggleSetting(const char* id, const char* label, const char* help, bool* v) {
     if (!showSet(id)) return false;
+    if (g_setUi) {  // Settings: the same row as every other setting, with a 42x24 switch on the right
+        ImGui::PushID(id);
+        rowBegin(label, help, 42 * s);
+        bool r = toggle("##t", v);
+        rowEnd();
+        ImGui::PopID();
+        return r;
+    }
     ImVec2 p = ImGui::GetCursorScreenPos();
-    itemFxBegin(ImGui::GetID(id));
+    ImGuiID key = ImGui::GetID(id);
+    itemFxBegin(key);
+    rowLightDraw(id, key, p, ImGui::GetContentRegionAvail().x);
+    g_rowId = nullptr;
     bool r = toggleRow(label, help, v);
+    g_rowHeight[key] = ImGui::GetCursorScreenPos().y - p.y;
     itemFxEnd(localPos(p));
     return r;
 }
@@ -3472,7 +3826,7 @@ static void settingsUpdates() {
             const char* chk = I_REFRESH "  Check for updates";
             bool showPage = canInstall && !us.pageUrl.empty();
             float cw = canInstall ? buttonW(upd.c_str(), true) + (showPage ? buttonW(page) + ImGui::GetStyle().ItemSpacing.x : 0) : buttonW(chk);
-            rowBegin("Plume " PLUME_VERSION, help.c_str(), cw, helpCol);
+            rowBegin("Check for updates", help.c_str(), cw, helpCol);
             if (canInstall) {
                 if (accentButton(upd.c_str())) updater::installNow();
                 if (showPage) {
@@ -3510,7 +3864,7 @@ static void settingsUpdates() {
         if (showSet("whatsNew")) {
             const char* wn = "Show changes";
             rowBegin("What's new", "Changes in each version.", buttonW(wn));
-            if (button(wn)) app::showWhatsNew = true;
+            if (button(wn)) g_setSub = 1;
             rowEnd();
         }
         endCard();
@@ -3521,7 +3875,8 @@ static void settingsUpdates() {
 static void settingsAbout() {
     if (showSet("about")) {
         beginCard("##about", ImVec2(-1, 0));
-        cardTitle("Plume " PLUME_VERSION, "A small stand-in for G HUB.");
+        cardTitle("What it is", "A small stand-in for G HUB.");
+        textColored(fSemi, TEXT, "Version " PLUME_VERSION);  // the one place the version is shown
         muted("It talks to Logitech devices directly over HID++ through the standard Windows driver, so no other Logitech "
               "software is needed.");
         muted("New versions come from github.com/" PLUME_REPO ".");
@@ -3556,15 +3911,33 @@ static void settingsAdvanced() {
         ImGui::Dummy(ImVec2(0, 6 * s));
     }
     if (showSet("exit")) {
-        beginCard("##danger", ImVec2(-1, 0));
+        beginCard("##danger", ImVec2(-1, 0), kCardDanger);
         cardTitle("Exit", "Close Plume completely, tray icon included.");
+        // the confirm is a bar inside this card (never a pop-up): Exit Plume, then Exit or Cancel
+        static bool asking = false;
         const char* ex = I_POWER "  Exit Plume";
-        rowBegin("Exit Plume", "Closes Plume and its tray icon.", buttonW(ex, true));
-        if (dangerButton(ex)) ImGui::OpenPopup("##confirmexit");
-        rowEnd();
-        if (confirmPopup("##confirmexit", "Exit Plume?",
-                         "Button remaps, macros and game profiles stop working until you open Plume again.", "Exit Plume"))
-            app::requestQuit();
+        const char* cancel = "Cancel";
+        const char* yes = I_POWER "  Exit now";
+        if (!asking) {
+            rowBegin("Exit Plume", "Closes Plume and its tray icon.", buttonW(ex, true));
+            if (dangerButton(ex)) asking = true;
+            rowEnd();
+        } else {
+            float cw = buttonW(cancel) + ImGui::GetStyle().ItemSpacing.x + buttonW(yes, true);
+            rowBegin("Exit Plume?", "Button remaps, macros and game profiles stop working until you open Plume again.", cw,
+                     DANGER_TEXT);
+            if (button(cancel) || (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput)) {
+                asking = false;
+                g_escUsed = true;  // Esc closed the confirm, so it doesn't also leave Settings
+            }
+            ImGui::SameLine();
+            if (dangerButton(yes)) {
+                asking = false;
+                app::requestQuit();
+            }
+            rowEnd();
+        }
+        if (g_page != P_SETTINGS) asking = false;
         endCard();
         ImGui::Dummy(ImVec2(0, 6 * s));
     }
@@ -3619,9 +3992,10 @@ static void goodToKnow(int cat) {
             break;
     }
     if (!tips[0]) return;
+    // the last card of the page: transparent, a hairline, a bulleted grey list with accent bullets
+    beginCard("##goodtoknow", ImVec2(-1, 0), kCardGhost);
+    cardTitle("Good to know");
     ImGui::Dummy(ImVec2(0, 6 * s));
-    textColored(fSemi, TEXT_SOFT, "Good to know");
-    ImGui::Dummy(ImVec2(0, 2 * s));
     ImGui::PushFont(fSmall);
     for (const char* tip : tips) {
         if (!tip) continue;
@@ -3637,14 +4011,16 @@ static void goodToKnow(int cat) {
         ImGui::Dummy(ImVec2(0, 2 * s));
     }
     ImGui::PopFont();
+    endCard();
 }
 
 static void settingsCategory(int cat, const DeviceStatus& d) {
     switch (cat) {
         case SC_LOOK:
             // the Glow row only exists with Liquid Glass, so a search for it alone shows nothing in the other styles
-            if (showAny({"theme", "glass", "accent"}) || (showAny({"glow", "strength"}) && T.glass == theme::Liquid)) {
-                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"), showSet("glow"), showSet("strength"));
+            if (showAny({"theme", "glass", "accent", "zoom"}) || (showAny({"glow", "strength"}) && T.glass == theme::Liquid)) {
+                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"), showSet("glow"), showSet("strength"),
+                               showSet("zoom"));
                 ImGui::Dummy(ImVec2(0, 6 * s));
             }
             break;
@@ -3657,125 +4033,184 @@ static void settingsCategory(int cat, const DeviceStatus& d) {
     }
 }
 
-static void pageSettings(const DeviceStatus& d) {
-    // header: the title, and Done on the right (back to the page Settings was opened from)
-    {
-        ImVec2 hp = ImGui::GetCursorPos();
-        float avail = ImGui::GetContentRegionAvail().x;
-        ImGui::PushFont(fTitle);
-        ImGui::TextUnformatted("Settings");
-        ImGui::PopFont();
-        muted("Changes are saved as you make them.");
-        ImVec2 after = ImGui::GetCursorPos();
-        const char* done = "Done";
-        float bw = std::max(96 * s, buttonW(done, true));
-        ImGui::SetCursorPos(ImVec2(hp.x + avail - bw - 10 * s, hp.y + 4 * s));
-        if (accentButton(done, ImVec2(bw, 0))) {
-            g_page = g_beforeSettings;
-            g_capture = {};
+// the best search result: a label that starts with the search, then one that contains it, then any match (rows that
+// only exist with Liquid Glass are skipped in the other styles)
+static const char* bestSetting(const std::string& q) {
+    if (q.empty()) return nullptr;
+    const char* best = nullptr;
+    int bestScore = -1;
+    for (int c = 0; c < SC_COUNT; ++c)
+        for (const SetEntry& e : kSetEntries) {
+            if (e.cat != c || !setMatches(e, q)) continue;
+            if ((!strcmp(e.id, "glow") || !strcmp(e.id, "strength")) && T.glass != theme::Liquid) continue;
+            std::string l = lowerAscii(e.label);
+            int sc = l.rfind(q, 0) == 0 ? 2 : l.find(q) != std::string::npos ? 1 : 0;
+            if (sc > bestScore) best = e.id, bestScore = sc;
         }
-        ImGui::SetCursorPos(after);
+    return best;
+}
+// the search box: a pill with the magnifier inside and a clear button once there is text. Typing filters every
+// page; Enter opens the lit result on its page and lights it there; Ctrl+F or / puts the cursor in it; Esc clears it.
+static bool g_focusSearch = false;
+static void settingsSearchBox(float w) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 99 * s);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(32 * s, 7 * s));
+    if (g_focusSearch) {
+        ImGui::SetKeyboardFocusHere();
+        g_focusSearch = false;
     }
-    ImGui::Dummy(ImVec2(0, 6 * s));
-    float availY = ImGui::GetContentRegionAvail().y - 4 * s;
-    float navW = 220 * s;
-    {  // wide enough for the longest category name in the semibold font (plus icon, padding and a match count)
-        ImGui::PushFont(fSemi);
-        for (int c = 0; c < SC_COUNT; ++c) navW = std::max(navW, ImGui::CalcTextSize(kSetCats[c].name).x + 128 * s);
+    ImGui::SetNextItemWidth(w);
+    inputTextHint("##setsearch", "Search settings", &g_setSearch, ImGuiInputTextFlags_EscapeClearsAll);
+    bool enter = ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Search every page (Ctrl+F). Enter opens the lit setting. Esc clears it.");
+    ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
+    ImGui::PopStyleVar(2);
+    ImGui::PushFont(fSmall);
+    ImVec2 is = ImGui::CalcTextSize(I_SEARCH);
+    DL()->AddText(ImFloor(ImVec2(mn.x + 12 * s, (mn.y + mx.y - is.y) * 0.5f)), C(MUTED), I_SEARCH);
+    ImGui::PopFont();
+    if (!g_setSearch.empty()) {  // the clear button inside the pill's right end
+        float cs = mx.y - mn.y - 8 * s;
+        ImVec2 cp(mx.x - cs - 6 * s, mn.y + 4 * s);
+        ImVec2 back = ImGui::GetCursorScreenPos();
+        ImGui::SetCursorScreenPos(cp);
+        if (ImGui::InvisibleButton("##clearsearch", ImVec2(cs, cs))) g_setSearch.clear();
+        bool hov = ImGui::IsItemHovered();
+        if (hov) DL()->AddCircleFilled(cp + ImVec2(cs, cs) * 0.5f, cs * 0.5f, C(0xFFFFFF, 22), 20);
+        ImGui::PushFont(fSmall);
+        ImVec2 xs = ImGui::CalcTextSize(I_CLOSE);
+        DL()->AddText(ImFloor(cp + (ImVec2(cs, cs) - xs) * 0.5f), C(hov ? TEXT : TEXT_SOFT), I_CLOSE);
         ImGui::PopFont();
-        navW = std::min(navW, ImGui::GetContentRegionAvail().x * 0.42f);
+        ImGui::SetCursorScreenPos(back);
     }
-    // two columns where there is room: a floating sub-navigation card beside the section cards; on a narrow window
-    // the categories become a row of pills above a single column
-    bool narrow = ImGui::GetContentRegionAvail().x < 700 * s;
+    if (enter && g_setBest) {
+        const char* id = g_setBest;
+        g_setSearch.clear();
+        g_setSub = 0;
+        jumpToSetting(id);
+    }
+}
+
+static void whatsNewPage();
+static void settingsBack() {  // Done and Esc: back to the page Settings was opened from
+    g_page = g_beforeSettings;
+    g_setSub = 0;
+    g_capture = {};
+}
+
+// uppercase group heading (11.5px, letter-spaced): GENERAL, DEVICES, APP
+static void groupHeading(const char* name, bool first) {
+    ImGui::Dummy(ImVec2(0, (first ? 2 : 14) * s - ImGui::GetStyle().ItemSpacing.y));
+    ImVec2 p = ImGui::GetCursorScreenPos() + ImVec2(12 * s, 0);
+    ImGui::PushFont(fTiny);
+    float x = p.x, sp = 11.5f * s * 0.07f;
+    uint32_t col = T.mode == theme::Oled ? 0x7C8394 : 0x828A9C;
+    for (const char* c = name; *c; ++c) {
+        char ch[2] = {*c, 0};
+        DL()->AddText(ImVec2(std::round(x), p.y), C(col), ch);
+        x += ImGui::CalcTextSize(ch).x + sp;
+    }
+    ImGui::Dummy(ImVec2(0, ImGui::GetFontSize() + 4 * s - ImGui::GetStyle().ItemSpacing.y));
+    ImGui::PopFont();
+}
+
+// how many settings on a page match the search (0 when there's no search)
+static int pageHits(int c, const std::string& q) {
+    int hits = 0;
+    if (!q.empty())
+        for (const SetEntry& e : kSetEntries) hits += e.cat == c && setMatches(e, q);
+    return hits;
+}
+
+static void pageSettings(const DeviceStatus& d) {
+    g_setUi = true;
+    g_escUsed = false;
+    Settings before = app::cfg.s;  // every change saves at once; the "Saved" pill flashes when one happens
+    static ULONGLONG savedAt = 0;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_RouteGlobal)) g_focusSearch = true;
+    if (!ImGui::GetIO().WantTextInput && !g_capture.type && ImGui::IsKeyPressed(ImGuiKey_Slash, false)) g_focusSearch = true;
+
+    float availW = ImGui::GetContentRegionAvail().x, availY = ImGui::GetContentRegionAvail().y - 4 * s;
+    // under 760px the side list becomes a bar on top: search and Done, then one scrolling row of page pills
+    bool narrow = availW < 760 * s;
 
     std::string q = lowerAscii(g_setSearch);
     while (!q.empty() && q.back() == ' ') q.pop_back();
     while (!q.empty() && q.front() == ' ') q.erase(0, 1);
+    g_setBest = bestSetting(q);
+    static std::string lastQ;
+    bool qChanged = q != lastQ;
+    lastQ = q;
+    bool updateReady = updater::status().state == updater::State::Available;
+    auto pick = [&](int c) {
+        g_setCat = c;
+        g_setSub = 0;
+        g_setSearch.clear();
+        q.clear();
+    };
 
-    // ---- left (LiteDock's look, AniTrack's structure): badge, search, then the pages under group headings
     if (narrow) {
-        ImGui::SetNextItemWidth(-1);
-        inputTextHint("##setsearch", I_SEARCH "  Search settings", &g_setSearch, ImGuiInputTextFlags_EscapeClearsAll);
-        if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_RouteGlobal)) ImGui::ActivateItemByID(ImGui::GetItemID());
+        const char* done = "Done";
+        float dw = std::max(84 * s, buttonW(done, true));
+        settingsSearchBox(availW - dw - 10 * s);
+        ImGui::SameLine(0, 10 * s);
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * s, 7 * s));
+        if (accentButton(done, ImVec2(dw, 0))) settingsBack();
+        ImGui::PopStyleVar();
         ImGui::Dummy(ImVec2(0, 2 * s));
-        float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+        // one row of page pills that scrolls sideways (the mouse wheel scrolls it too); the chosen page stays in view
+        float rowH = ImGui::GetFrameHeight() + 10 * s;
+        ImGui::BeginChild("##setpills", ImVec2(availW, rowH), 0, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoBackground);
+        static int lastCat = -1;
         for (int c = 0; c < SC_COUNT; ++c) {
-            if (c > 0) {
-                ImGui::SameLine(0, 8 * s);
-                ImGui::PushFont(fSemi);
-                float need = ImGui::CalcTextSize(kSetCats[c].name).x + 26 * s;
-                ImGui::PopFont();
-                if (ImGui::GetCursorScreenPos().x + need > right) ImGui::NewLine();
-            }
-            if (choiceChip(kSetCats[c].name, g_setSearch.empty() && g_setCat == c)) {
-                g_setCat = c;
-                g_setSearch.clear();
-                q.clear();
-            }
+            if (c > 0) ImGui::SameLine(0, 8 * s);
+            bool none = !q.empty() && pageHits(c, q) == 0;
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (none ? 0.38f : 1.f));
+            if (choiceChip(kSetCats[c].name, q.empty() && g_setCat == c)) pick(c);
+            ImGui::PopStyleVar();
+            if (c == g_setCat && lastCat != g_setCat) ImGui::SetScrollHereX(0.5f);
         }
-        ImGui::Dummy(ImVec2(0, 4 * s));
+        lastCat = g_setCat;
+        if (ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0.f)
+            ImGui::SetScrollX(ImGui::GetScrollX() - ImGui::GetIO().MouseWheel * 60 * s);
+        ImGui::EndChild();
         availY = ImGui::GetContentRegionAvail().y - 4 * s;
     } else {
-    beginCard("##setnav", ImVec2(navW, availY));
-    {  // LiteDock's badge: the app mark on an accent tile, the name and the version
-        ImVec2 bp = ImGui::GetCursorScreenPos();
-        float bs = 40 * s;
-        DL()->AddRectFilled(bp, bp + ImVec2(bs, bs), C(ACCENT), 11 * s);
-        DL()->AddRect(bp, bp + ImVec2(bs, bs), C(0xFFFFFF, 50), 11 * s, 0, std::max(1.f, s));
-        specularEdge(DL(), bp, bp + ImVec2(bs, bs), 11 * s, 90);
-        ImGui::PushFont(fHead);
-        ImVec2 ms = ImGui::CalcTextSize(I_MARK);
-        DL()->AddText(ImFloor(bp + (ImVec2(bs, bs) - ms) * 0.5f), C(ON_ACCENT), I_MARK);
-        ImGui::PopFont();
-        // name and version stacked, centred on the tile
-        ImGui::PushFont(fSemi);
-        float h1 = ImGui::GetFontSize();
-        ImGui::PopFont();
-        ImGui::PushFont(fSmall);
-        float h2 = ImGui::GetFontSize();
-        ImGui::PopFont();
-        float ty = std::round(bp.y + (bs - h1 - h2 - 2 * s) * 0.5f), tx = bp.x + bs + 12 * s;
-        ImGui::PushFont(fSemi);
-        DL()->AddText(ImVec2(tx, ty), C(TEXT), "Plume");
-        ImGui::PopFont();
-        ImGui::PushFont(fSmall);
-        DL()->AddText(ImVec2(tx, ty + h1 + 2 * s), C(MUTED), "Version " PLUME_VERSION);
-        ImGui::PopFont();
-        ImGui::Dummy(ImVec2(bs, bs));
-        ImGui::Dummy(ImVec2(0, 4 * s));
-    }
-    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_F, ImGuiInputFlags_RouteGlobal)) ImGui::SetKeyboardFocusHere();
-    ImGui::SetNextItemWidth(-1);
-    inputTextHint("##setsearch", I_SEARCH "  Search settings", &g_setSearch, ImGuiInputTextFlags_EscapeClearsAll);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Search all settings (Ctrl+F). Esc clears it.");
-    ImGui::Dummy(ImVec2(0, 2 * s));
-    // the pages scroll inside the sidebar card if a short window can't show them all
-    ImGui::BeginChild("##setpages", ImVec2(0, 0), 0, ImGuiWindowFlags_NoBackground);
-    g_navFilled = true;
-    int group = 0;
-    for (int c = 0; c < SC_COUNT; ++c) {
-        if (group < IM_ARRAYSIZE(kSetGroups) && kSetGroups[group].first == c) {  // small uppercase group heading
-            ImGui::Dummy(ImVec2(0, (group ? 10 : 4) * s));
-            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 14 * s);
-            textColored(fSmall, DIM, "%s", kSetGroups[group].name);
-            ImGui::Dummy(ImVec2(0, 0));
-            ++group;
-        }
-        int hits = 0;
-        if (!q.empty())
-            for (const SetEntry& e : kSetEntries) hits += e.cat == c && setMatches(e, q);
-        // categories with no matches fade back and stop taking clicks while the search is on
-        bool none = !q.empty() && hits == 0;
-        float dim = tw(ImGui::GetID(kSetCats[c].name), none ? 1.f : 0.f, fd(motion::kFast));
-        ImGui::PushItemFlag(ImGuiItemFlags_Disabled, none);
-        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (1.f - 0.62f * dim));
-        bool go = navItem(kSetCats[c].icon, kSetCats[c].name, q.empty() && g_setCat == c);
+        // ---- the side list (LiteDock): a 236px card with the badge, "Settings" and the version, search, the pages
+        // under uppercase group headings, and Done at the bottom
+        float sw = 236 * s;
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10 * s, 16 * s));
+        ImGui::BeginChild("##setside", ImVec2(sw, availY), ImGuiChildFlags_AlwaysUseWindowPadding,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
         ImGui::PopStyleVar();
-        ImGui::PopItemFlag();
-        if (!q.empty()) {
+        // just the title: the app's mark, name and version already show once elsewhere in the window (the
+        // sidebar has the mark and name; the version is on the Updates page)
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + 8 * s);
+        textColored(fBold, TEXT, "Settings");
+        ImGui::Dummy(ImVec2(0, 4 * s));
+        settingsSearchBox(-1);
+        const char* done = "Done";
+        float doneH = 40 * s;
+        float pagesH = ImGui::GetContentRegionAvail().y - doneH - 12 * s;
+        ImGui::BeginChild("##setpages", ImVec2(0, pagesH), 0, ImGuiWindowFlags_NoBackground);
+        g_navFilled = true;
+        int group = 0;
+        for (int c = 0; c < SC_COUNT; ++c) {
+            if (group < IM_ARRAYSIZE(kSetGroups) && kSetGroups[group].first == c) {
+                groupHeading(kSetGroups[group].name, group == 0);
+                ++group;
+            }
+            int hits = pageHits(c, q);
+            // pages with no match fade back and stop taking clicks while the search is on
+            bool none = !q.empty() && hits == 0;
+            float dim = tw(ImGui::GetID(kSetCats[c].name), none ? 1.f : 0.f, fd(motion::kFast));
+            ImGui::PushItemFlag(ImGuiItemFlags_Disabled, none);
+            ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * (1.f - 0.62f * dim));
+            bool go = navItem(kSetCats[c].icon, kSetCats[c].name, q.empty() && g_setCat == c);
+            ImGui::PopStyleVar();
+            ImGui::PopItemFlag();
             ImVec2 mn = ImGui::GetItemRectMin(), mx = ImGui::GetItemRectMax();
-            if (hits > 0) {  // how many settings in this category match
+            if (hits > 0) {  // how many settings on this page match
                 char n[8];
                 snprintf(n, sizeof n, "%d", hits);
                 ImGui::PushFont(fSmall);
@@ -3784,41 +4219,81 @@ static void pageSettings(const DeviceStatus& d) {
                 DL()->AddCircleFilled(c0, std::max(ts.x, ts.y) * 0.5f + 4 * s, C(ACCENT, 60), 16);
                 DL()->AddText(c0 - ts / 2, C(TEXT), n);
                 ImGui::PopFont();
+            } else if (c == SC_UPDATES && updateReady && q.empty()) {  // a status dot: an update is ready
+                statusDot(ImVec2(mx.x - 14 * s, (mn.y + mx.y) / 2), ACCENT, 4 * s);
+            }
+            if (go) pick(c);
+        }
+        g_navFilled = false;
+        ImGui::EndChild();
+        ImGui::Dummy(ImVec2(0, 2 * s));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 99 * s);
+        if (accentButton(done, ImVec2(-1, doneH))) settingsBack();
+        ImGui::PopStyleVar();
+        ImGui::EndChild();
+        // the side list's own surface: Liquid Glass (it keeps its backdrop blur), or #000 with a hairline in OLED
+        {
+            ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+            ImDrawList* pdl = ImGui::GetWindowDrawList();
+            float r = 16 * s;
+            if (T.mode == theme::Oled) {
+                pdl->AddRectFilled(a, b, C(0x000000), r);
+                pdl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), r, 0, std::max(1.f, s));
+                if (T.glass == theme::Liquid) specularEdge(pdl, a, b, r, (int)(T.lgSpecTop * 255 * 0.6f));
+            } else if (liquid()) {
+                lg::Shape sh = lgShape(LG::Panel, r);
+                liquidAt(pdl, a, b, sh);
+                pdl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), r, 0, std::max(1.f, s));
+            } else {
+                settingsCardPanel(pdl, a, b, CARD);
             }
         }
-        if (go) {
-            g_setCat = c;
-            g_setSearch.clear();
-            q.clear();
-        }
-    }
-    g_navFilled = false;
-    ImGui::EndChild();
-    endCard();
-    ImGui::SameLine(0, 16 * s);
+        ImGui::SameLine(0, 14 * s);
     }
 
-    // ---- right: the chosen category, or everything that matches the search
+    // ---- the page: its own scrolling column, at most 720px wide and centred (padding 26 / 30 / 30)
     ImGui::BeginChild("##setdetail", ImVec2(0, availY), 0, ImGuiWindowFlags_NoBackground);
-    if (q.empty()) {
+    g_setDetailWin = ImGui::GetCurrentWindow();
+    if (qChanged && !q.empty()) ImGui::SetScrollY(0);  // results start at the top
+    float dw = ImGui::GetContentRegionAvail().x;
+    float side = narrow ? 4 * s : 30 * s, edge = 8 * s;  // `edge`: room for the cards' shadows
+    float colW = std::min(720 * s, dw - side * 2);
+    float x0 = std::max(0.f, (dw - colW) * 0.5f);
+    ImGui::SetCursorPos(ImVec2(x0 - edge, ImGui::GetCursorPosY() + (narrow ? 8 : 26) * s - edge));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(edge, edge));
+    ImGui::BeginChild("##setcol", ImVec2(colW + edge * 2, 0), ImGuiChildFlags_AutoResizeY | ImGuiChildFlags_AlwaysUseWindowPadding,
+                      ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse | ImGuiWindowFlags_NoBackground);
+    ImGui::PopStyleVar();
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(14 * s, 6 * s));  // pill buttons, 6px 14px
+    ImVec2 colTop = ImGui::GetCursorScreenPos();
+    auto pageHeader = [&](int c) {  // 22px title, the 13px grey lead line right under it
+        textColored(fPage, TEXT, "%s", kSetCats[c].name);
+        ImGui::Dummy(ImVec2(0, -4 * s));
+        muted("%s", kSetCats[c].sub);
+        ImGui::Dummy(ImVec2(0, 10 * s));
+    };
+    if (q.empty() && g_setSub == 1) {
         g_setQuery = nullptr;
-        setCatHeader(g_setCat);
+        whatsNewPage();
+    } else if (q.empty()) {
+        g_setQuery = nullptr;
+        pageHeader(g_setCat);
         settingsCategory(g_setCat, d);
         goodToKnow(g_setCat);
     } else {
         g_setQuery = &q;
         bool any = false;
         for (int c = 0; c < SC_COUNT; ++c) {
-            bool has = false;
-            for (const SetEntry& e : kSetEntries) has |= e.cat == c && setMatches(e, q);
-            if (!has) continue;
+            if (pageHits(c, q) == 0) continue;
             any = true;
             ImGui::PushID(c);
-            setCatHeader(c);
+            textColored(fSmall, MUTED, "%s", kSetCats[c].name);  // each matching page under its small grey title
+            ImGui::Dummy(ImVec2(0, 2 * s));
             settingsCategory(c, d);
             ImGui::PopID();
-            ImGui::Dummy(ImVec2(0, 4 * s));
+            ImGui::Dummy(ImVec2(0, 6 * s));
         }
+        if (any && g_setBest) textColored(fSmall, DIM, "Enter opens the most lit setting on its page.");
         g_setQuery = nullptr;
         if (!any) {
             ImGui::Dummy(ImVec2(0, 30 * s));
@@ -3830,9 +4305,45 @@ static void pageSettings(const DeviceStatus& d) {
             if (button(I_CANCEL "  Clear search")) g_setSearch.clear();
         }
     }
-    ImGuiWindow* detail = ImGui::GetCurrentWindow();
+    ImGui::Dummy(ImVec2(0, 30 * s - edge));
+    ImGui::PopStyleVar();
     ImGui::EndChild();
-    viewMotion(detail, "setcat", q.empty() ? g_setCat : -1);  // switching category, or into / out of a search
+    ImGuiWindow* detail = ImGui::GetCurrentWindow();
+    // "Saved": a small pill top-right for 1.4 s after a change (every change saves and applies at once)
+    if (memcmp(&before, &app::cfg.s, sizeof before) != 0) savedAt = GetTickCount64();
+    {
+        ULONGLONG age = savedAt ? GetTickCount64() - savedAt : 99999;
+        if (age < 1400) {
+            g_animating = true;
+            float a = age < 1100 ? 1.f : 1.f - (age - 1100) / 300.f;
+            if (!g_motion) a = 1.f;
+            ImGui::PushFont(fSmall);
+            const char* txt = I_CHECK " Saved";
+            ImVec2 ts = ImGui::CalcTextSize(txt);
+            ImVec2 sz = ts + ImVec2(22 * s, 8 * s);
+            ImVec2 p(detail->Pos.x + detail->Size.x - sz.x - 22 * s, std::max(colTop.y, detail->Pos.y + 6 * s) + (narrow ? 0 : 4 * s));
+            ImDrawList* odl = ImGui::GetWindowDrawList();
+            odl->AddRectFilled(p, p + sz, C(T.mode == theme::Oled ? 0x000000 : 0x11141D, (int)(235 * a)), sz.y * 0.5f);
+            odl->AddRectFilled(p, p + sz, C(GREEN, (int)(36 * a)), sz.y * 0.5f);
+            odl->AddRect(p, p + sz, C(GREEN, (int)(150 * a)), sz.y * 0.5f, 0, std::max(1.f, s));
+            odl->AddText(p + ImVec2(11 * s, 4 * s), C(GREEN, (int)(255 * a)), txt);
+            ImGui::PopFont();
+        }
+    }
+    ImGui::EndChild();
+    g_rowId = nullptr;
+    g_setDetailWin = nullptr;
+    // switching page, into / out of a search, or into / out of a page inside a page
+    viewMotion(detail, "setcat", q.empty() ? g_setCat + g_setSub * 100 : -1);
+
+    // Esc: clears the search first, then leaves a page inside a page, then goes back to where Settings was opened from
+    if (!g_escUsed && !g_capture.type && !ImGui::GetIO().WantTextInput && ImGui::IsKeyPressed(ImGuiKey_Escape, false) &&
+        !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) {
+        if (!g_setSearch.empty()) g_setSearch.clear();
+        else if (g_setSub) g_setSub = 0;
+        else settingsBack();
+    }
+    g_setUi = false;
 }
 
 // ---------------------------------------------------------------- what's new
@@ -3845,76 +4356,93 @@ static std::string stripBold(std::string t) {
     return t;
 }
 
-static void whatsNewWindow() {
-    if (app::showWhatsNew.exchange(false)) ImGui::OpenPopup("##whatsnew");
-    ImGuiViewport* vp = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(vp->GetCenter(), ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
-    ImGui::SetNextWindowSize(ImVec2(560 * s, 520 * s));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(24 * s, 24 * s));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 12 * s);
-    ImGui::PushStyleColor(ImGuiCol_PopupBg, V(POPUP, liquid() ? 0.f : 1.f));  // Liquid Glass draws its own
-    if (ImGui::BeginPopupModal("##whatsnew", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove)) {
-        ImGui::PushFont(fTitle);
-        ImGui::TextUnformatted("What's new in Plume " PLUME_VERSION);
-        ImGui::PopFont();
-        muted("Here's what changed.");
-        ImGui::Dummy(ImVec2(0, 8 * s));
-        ImGui::BeginChild("##cl", ImVec2(0, -48 * s), 0, ImGuiWindowFlags_NoBackground);
-        // the changelog is split into lines once, not on every frame the window is open
-        static std::vector<std::string> lines;
-        if (lines.empty()) {
-            std::string all = kChangelog;
-            size_t pos = 0;
-            while (pos < all.size()) {
-                size_t e = all.find('\n', pos);
-                if (e == std::string::npos) e = all.size();
-                std::string line = all.substr(pos, e - pos);
-                pos = e + 1;
-                if (!line.empty() && line.back() == '\r') line.pop_back();
-                if (line.rfind("## ", 0) == 0) lines.push_back(line);
-                else if (line.rfind("- ", 0) == 0) lines.push_back(stripBold(line));
-            }
-        }
-        int versions = 0;
-        for (const std::string& line : lines) {
-            if (line.rfind("## ", 0) == 0) {
-                ++versions;
-                if (versions > 1) ImGui::Dummy(ImVec2(0, 10 * s));
-                bool current = versions == 1;
-                ImVec2 p = ImGui::GetCursorScreenPos();
-                ImGui::PushFont(fSemi);
-                std::string v = "Plume " + line.substr(3);
-                ImGui::PushStyleColor(ImGuiCol_Text, V(current ? TEXT : TEXT_SOFT));
-                ImGui::TextUnformatted(v.c_str());
-                ImGui::PopStyleColor();
-                ImGui::PopFont();
-                (void)p, (void)current;
-            } else if (line.rfind("- ", 0) == 0) {
-                ImVec2 p = ImGui::GetCursorScreenPos();
-                DL()->AddCircleFilled(p + ImVec2(6 * s, ImGui::GetFontSize() * 0.55f), 2 * s, C(versions == 1 ? MUTED : DIM), 10);
-                ImGui::SetCursorScreenPos(p + ImVec2(18 * s, 0));
-                ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 4 * s);
-                ImGui::PushStyleColor(ImGuiCol_Text, V(versions == 1 ? TEXT : TEXT_NAV));
-                ImGui::TextWrapped("%s", line.c_str() + 2);
-                ImGui::PopStyleColor();
-                ImGui::PopTextWrapPos();
-            }
-        }
-        ImGui::EndChild();
-        ImGui::Dummy(ImVec2(0, 4 * s));
-        if (accentButton("Got it", ImVec2(140 * s, 0))) ImGui::CloseCurrentPopup();
-        ImGui::SameLine();
-        if (button("All releases on GitHub"))
-            ShellExecuteW(nullptr, L"open", L"https://github.com/" PLUME_REPO_W L"/releases", nullptr, nullptr, SW_SHOWNORMAL);
-        ImGui::EndPopup();
+// Settings > Updates > What's new: a page inside the Settings page (never a pop-up), with a back arrow
+static void whatsNewPage() {
+    if (button(I_BACK "  Updates")) {  // (Esc also goes back: pageSettings)
+        g_setSub = 0;
+        return;
     }
-    ImGui::PopStyleColor();
-    ImGui::PopStyleVar(2);
+    ImGui::Dummy(ImVec2(0, 4 * s));
+    ImGui::PushFont(fHead);
+    ImGui::TextUnformatted("What's new");
+    ImGui::PopFont();
+    muted("The changes in each version, newest first.");
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    // the changelog is split into lines once, not on every frame the page is open
+    static std::vector<std::string> lines;
+    if (lines.empty()) {
+        std::string all = kChangelog;
+        size_t pos = 0;
+        while (pos < all.size()) {
+            size_t e = all.find('\n', pos);
+            if (e == std::string::npos) e = all.size();
+            std::string line = all.substr(pos, e - pos);
+            pos = e + 1;
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            if (line.rfind("## ", 0) == 0) lines.push_back(line);
+            else if (line.rfind("- ", 0) == 0) lines.push_back(stripBold(line));
+        }
+    }
+    // one glass card per version, newest first
+    int versions = 0;
+    bool open = false;
+    for (const std::string& line : lines) {
+        if (line.rfind("## ", 0) == 0) {
+            if (open) {
+                endCard();
+                ImGui::Dummy(ImVec2(0, 6 * s));
+            }
+            ++versions;
+            char cid[24];
+            snprintf(cid, sizeof cid, "##ver%d", versions);  // (an ID pushed around BeginChild would end up inside it)
+            beginCard(cid, ImVec2(-1, 0));
+            open = true;
+            std::string v = "Plume " + line.substr(3);
+            textColored(fSemi, versions == 1 ? TEXT : TEXT_SOFT, "%s", v.c_str());
+            ImGui::Dummy(ImVec2(0, 2 * s));
+        } else if (open && line.rfind("- ", 0) == 0) {
+            ImVec2 p = ImGui::GetCursorScreenPos();
+            DL()->AddCircleFilled(p + ImVec2(6 * s, ImGui::GetFontSize() * 0.55f), 2 * s, C(versions == 1 ? MUTED : DIM), 10);
+            ImGui::SetCursorScreenPos(p + ImVec2(18 * s, 0));
+            ImGui::PushTextWrapPos(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - 4 * s);
+            ImGui::PushStyleColor(ImGuiCol_Text, V(versions == 1 ? TEXT : TEXT_NAV));
+            ImGui::TextWrapped("%s", line.c_str() + 2);
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+        }
+    }
+    if (open) endCard();
+    ImGui::Dummy(ImVec2(0, 8 * s));
+    if (button(I_OPEN_EXT "  All releases on GitHub"))
+        ShellExecuteW(nullptr, L"open", L"https://github.com/" PLUME_REPO_W L"/releases", nullptr, nullptr, SW_SHOWNORMAL);
 }
 
 // ---------------------------------------------------------------- window chrome
 static float g_capH = 52;  // top of the page content; above it the header strip is a drag area
 static constexpr float kSidebarW = 212;  // navigation sidebar width (unscaled)
+
+// a small pill at the top of the window for a moment after the zoom changes ("Zoom 110%")
+static void zoomToast() {
+    if (g_zoomToastAt < 0) return;
+    double age = ImGui::GetTime() - g_zoomToastAt;
+    if (age > 1.3) {
+        g_zoomToastAt = -1;
+        return;
+    }
+    g_animating = true;
+    float a = !g_motion ? 1.f : age < 0.12 ? (float)(age / 0.12) : age > 1.0 ? (float)(1.0 - (age - 1.0) / 0.3) : 1.f;
+    char txt[32];
+    snprintf(txt, sizeof txt, "Zoom %d%%", g_zoom);
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    ImGui::PushFont(fSemi);
+    ImVec2 ts = ImGui::CalcTextSize(txt), sz = ts + ImVec2(28 * s, 12 * s);
+    ImVec2 p(std::round(vp->Pos.x + (vp->Size.x - sz.x) * 0.5f), vp->Pos.y + 12 * s);
+    dl->AddRectFilled(p, p + sz, C(T.mode == theme::Oled ? 0x000000 : POPUP, (int)(240 * a)), sz.y * 0.5f);
+    dl->AddRect(p, p + sz, C(T.hairline, (int)(std::min(255, T.hairlineAlpha + 30) * a)), sz.y * 0.5f, 0, std::max(1.f, s));
+    dl->AddText(p + ImVec2(14 * s, 6 * s), C(TEXT, (int)(255 * a)), txt);
+    ImGui::PopFont();
+}
 
 static void windowButtons() {
     ImGuiViewport* vp = ImGui::GetMainViewport();
@@ -3930,7 +4458,18 @@ static void windowButtons() {
         bool hov = ImGui::IsItemHovered();
         float hv = tw(ImGui::GetID("##wbhv"), hov ? 1.f : 0.f, fd(motion::kFast));
         ImGui::PopID();
-        if (hv > 0.f) dl->AddRectFilled(a, a + ImVec2(bw, bh), i == 1 ? C(0xC42B1C, (int)(255 * hv)) : C(HOVER_OVL, (int)((HOVER_A + 8) * hv)));
+        // the top bar follows the glass style: with Liquid Glass, minimise lights up as a small glass pill; Frosted
+        // and Solid use a flat fill; close is Windows' red in every style
+        if (hv > 0.f) {
+            if (i == 0 && liquid()) {
+                lg::Shape sh = lgShape(LG::Pill, 8 * s);
+                sh.tintA += T.ctlHoverAlpha / 255.f;
+                lgPointer(sh, hv);
+                liquidAt(dl, a + ImVec2(5 * s, 4 * s), a + ImVec2(bw - 5 * s, bh - 4 * s), sh, hv);
+            } else {
+                dl->AddRectFilled(a, a + ImVec2(bw, bh), i == 1 ? C(0xC42B1C, (int)(255 * hv)) : C(HOVER_OVL, (int)((HOVER_A + 8) * hv)));
+            }
+        }
         ImGui::PushFont(fSmall);
         ImVec2 ts = ImGui::CalcTextSize(ic[i]);
         dl->AddText(a + (ImVec2(bw, bh) - ts) / 2 - ImVec2(0, 2 * s), C(hov ? (i == 1 ? 0xFFFFFF : TEXT) : MUTED), ic[i]);
@@ -3984,7 +4523,8 @@ static void drawFrame() {
     {
         static ImVec2 lastSize;
         ImVec2 vs = ImGui::GetMainViewport()->Size;
-        g_layoutSnap = lastSize.x > 0 && (vs.x != lastSize.x || vs.y != lastSize.y);
+        g_layoutSnap = (lastSize.x > 0 && (vs.x != lastSize.x || vs.y != lastSize.y)) || g_zoomSnap;
+        g_zoomSnap = false;
         lastSize = vs;
         if (g_frameNo % 120 == 0) g_tw.gc(g_frameNo, 240);  // forget widgets that are no longer drawn
     }
@@ -3996,6 +4536,30 @@ static void drawFrame() {
         g_wheelStatus = app::wheels;
     }
     if (g_page != P_SETTINGS) g_beforeSettings = g_page;  // where Settings' Done button goes back to
+    // every way into Settings lands on this window's Settings page: the tray menu, Ctrl+comma, and "What's new"
+    // after an update (Settings > Updates > What's new); nothing about settings opens a window of its own
+    {
+        int want = app::openSettings.exchange(-1);
+        if (want >= 0) {
+            g_page = P_SETTINGS, g_setCat = std::clamp(want, 0, SC_COUNT - 1), g_setSub = 0, g_setSearch.clear();
+            g_capture = {};
+        }
+        if (app::showWhatsNew.exchange(false)) {
+            g_page = P_SETTINGS, g_setCat = SC_UPDATES, g_setSub = 1, g_setSearch.clear();
+            g_capture = {};
+        }
+        if (!g_capture.type && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Comma, ImGuiInputFlags_RouteGlobal)) {
+            g_page = P_SETTINGS, g_setSub = 0;
+            g_capture = {};
+        }
+        // zoom: Ctrl + plus / minus, Ctrl + 0 for 100% (Ctrl + mouse wheel is in wndProc)
+        if (!g_capture.type) {
+            auto key = [](ImGuiKey k) { return ImGui::Shortcut(ImGuiMod_Ctrl | k, ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat); };
+            if (key(ImGuiKey_Equal) || key(ImGuiKey_KeypadAdd)) zoomBy(+kZoomStep);
+            if (key(ImGuiKey_Minus) || key(ImGuiKey_KeypadSubtract)) zoomBy(-kZoomStep);
+            if (key(ImGuiKey_0) || key(ImGuiKey_Keypad0)) zoomTo(100);
+        }
+    }
     wheels::setTesting(g_page == P_WHEEL || g_page == P_WBUTTONS || g_page == P_WTEST);
     hooks::suspendHotkeys(g_capture.type != 0);  // let Plume capture e.g. F8 while you choose a key
     // Follow what's happening: a game profile turning on, a different mouse, the DPI button
@@ -4100,9 +4664,7 @@ static void drawFrame() {
     ImGui::EndChild();
     viewMotion(contentWin, "page", g_page);  // the new page rises and fades in
     windowButtons();
-    ImGui::PushFont(fBody);
-    whatsNewWindow();
-    ImGui::PopFont();
+    zoomToast();
     ImGui::End();
     overlayMotion();  // dialogs, dropdowns, popovers and tooltips: entrances, and exits after they close
 }
@@ -4110,15 +4672,38 @@ static void drawFrame() {
 // ---------------------------------------------------------------- Win32
 static COLORREF ref(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); }
 
-// Native window chrome follows the theme: dark DWM frame and the Windows 11 border colour.
+// Native window chrome follows the theme and the glass style (the shared Settings spec's title-bar values). Plume
+// draws its own top bar (the canvas, with its own minimise and close buttons), so Windows' parts are the frame: dark
+// mode for it, and on Windows 11 the caption colour, border colour and caption text (the caption shows in Alt+Space
+// menus and the taskbar preview; the border all round the window). OLED: all black, text dimmed, so no grey line
+// or strip shows at the top. Dark: Liquid Glass #0b0d14 with the accent mixed 42% into the border; Frosted #0d1017 /
+// #1d212b; Solid (also Windows' transparency effects off) #11141d / #222631. DwmSetWindowAttribute is looked up
+// at run time, and Windows 10 simply turns down the attributes it doesn't know.
 static void applyWindowTheme() {
     if (!g_hwnd) return;
+    using SetAttr = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+    static SetAttr set = [] {
+        HMODULE m = LoadLibraryExW(L"dwmapi.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        return m ? (SetAttr)(void*)GetProcAddress(m, "DwmSetWindowAttribute") : nullptr;
+    }();
+    if (!set) return;
     BOOL dark = TRUE;
-    DwmSetWindowAttribute(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark));
-    COLORREF border = ref(theme::over(T.hairline, T.hairlineAlpha, T.bg));  // the window edge is a hairline too
-    DwmSetWindowAttribute(g_hwnd, 34 /*DWMWA_BORDER_COLOR (Windows 11)*/, &border, sizeof(border));
-    COLORREF caption = ref(T.header);  // only shows where Windows draws any caption of its own (e.g. Alt+Space menus)
-    DwmSetWindowAttribute(g_hwnd, 35 /*DWMWA_CAPTION_COLOR (Windows 11)*/, &caption, sizeof(caption));
+    if (FAILED(set(g_hwnd, 20 /*DWMWA_USE_IMMERSIVE_DARK_MODE*/, &dark, sizeof(dark))))
+        set(g_hwnd, 19 /*the same, Windows 10 1809-1909*/, &dark, sizeof(dark));
+    uint32_t caption, border, text;
+    if (T.mode == theme::Oled) {
+        caption = 0x000000, border = 0x000000, text = 0x9AA1AD;
+    } else if (T.glass == theme::Liquid) {
+        caption = 0x0B0D14, border = lerpCol(caption, T.accent, 0.42f), text = T.text;
+    } else if (T.glass == theme::Frosted) {
+        caption = 0x0D1017, border = 0x1D212B, text = T.text;
+    } else {
+        caption = 0x11141D, border = 0x222631, text = T.text;
+    }
+    COLORREF cc = ref(caption), bc = ref(border), tc = ref(text);
+    set(g_hwnd, 35 /*DWMWA_CAPTION_COLOR*/, &cc, sizeof(cc));
+    set(g_hwnd, 34 /*DWMWA_BORDER_COLOR*/, &bc, sizeof(bc));
+    set(g_hwnd, 36 /*DWMWA_TEXT_COLOR*/, &tc, sizeof(tc));
 }
 
 // The theme or accent changed: cross-fade the tokens and ImGui's style colours from what is on screen to the new
@@ -4165,7 +4750,9 @@ static int refineVk(int vk, LPARAM lp) {
     return vk;
 }
 
+static bool g_msgSeen = false;  // a message reached the window (sent ones never pass through the loop's PeekMessage)
 static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg != 0x0118) g_msgSeen = true;  // (WM_SYSTIMER, the caret blink, changes nothing on screen)
     // while recording a macro, keys go to the recorder only (so Space/Enter can't click buttons here)
     if (hooks::isRecording() && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP ||
                                  msg == WM_CHAR || msg == WM_SYSCHAR))
@@ -4177,6 +4764,14 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return 0;
         }
         if (msg == WM_KEYUP || msg == WM_SYSKEYUP || msg == WM_CHAR || msg == WM_SYSCHAR) return 0;
+    }
+    // Ctrl + mouse wheel zooms the whole window (and never scrolls it)
+    if (msg == WM_MOUSEWHEEL && (GET_KEYSTATE_WPARAM(wp) & MK_CONTROL)) {
+        static int acc = 0;
+        acc += GET_WHEEL_DELTA_WPARAM(wp);
+        while (acc >= WHEEL_DELTA) acc -= WHEEL_DELTA, zoomBy(+1);
+        while (acc <= -WHEEL_DELTA) acc += WHEEL_DELTA, zoomBy(-1);
+        return 0;
     }
     if (ImGui::GetCurrentContext() && ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp)) return TRUE;
     switch (msg) {
@@ -4234,10 +4829,11 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             // (one registry read; the palette is only rebuilt when it actually changed)
             theme::refreshSystem();
             break;
-        case WM_GETMINMAXINFO: {
+        case WM_GETMINMAXINFO: {  // the smallest window grows with the zoom, but never past the screen
             auto* mm = (MINMAXINFO*)lp;
-            mm->ptMinTrackSize.x = (LONG)(940 * s);
-            mm->ptMinTrackSize.y = (LONG)(640 * s);
+            POINT mn = minWindowSize(h);
+            mm->ptMinTrackSize.x = mn.x;
+            mm->ptMinTrackSize.y = mn.y;
             return 0;
         }
         case WM_SIZE:
@@ -4246,7 +4842,8 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             g_resizeH = HIWORD(lp);
             return 0;
         case WM_DPICHANGED: {
-            s = HIWORD(wp) / 96.f;
+            g_dpiS = HIWORD(wp) / 96.f;
+            s = g_dpiS * g_zoom / 100.f;
             g_rebuildFonts = true;
             auto* r = (RECT*)lp;
             SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -4259,6 +4856,40 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     }
     return DefWindowProcW(h, msg, wp, lp);
 }
+
+// What the idle refresh would show: if none of it changed since the last look, no frame is drawn. Covers the
+// mouse, keyboards and wheels (connection, battery, DPI, rate), the updater, the active profile and DPI stage, which
+// macros are running and macro recording.
+static uint64_t g_idleSig = 0;
+static uint64_t idleSignature() {
+    uint64_t h = 1469598103934665603ull;
+    auto mixIn = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    auto mixStr = [&](const std::string& t) { for (unsigned char c : t) mixIn(c); mixIn(0xFF); };
+    {
+        std::lock_guard<std::mutex> lk(app::devMx);
+        const DeviceStatus& d = app::dev;
+        mixIn(d.state), mixStr(d.name), mixStr(d.via), mixIn((uint64_t)(int64_t)d.battery), mixIn(d.charging);
+        mixIn(d.currentDpi), mixIn(d.currentHz), mixIn(d.hostMode), mixIn(d.hasDpi), mixIn(d.hasRate);
+        for (const KeyboardStatus& k : app::keyboards)
+            mixStr(k.key), mixIn(k.connected), mixIn((uint64_t)(int64_t)k.battery), mixIn(k.charging), mixIn(k.lightingOwned);
+        for (const WheelStatus& w : app::wheels) mixStr(w.key), mixIn(w.connected), mixIn(w.compat), mixIn(w.needsDriver), mixStr(w.note);
+    }
+    updater::Status us = updater::status();
+    mixIn((int)us.state), mixIn(us.progress), mixStr(us.latest), mixStr(us.error);
+    mixIn(app::activeProfileId), mixIn(app::currentStage), mixIn(hooks::isRecording());
+    {
+        std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+        for (const Macro& m : app::cfg.macros) mixIn(actions::macroRunning(m.id)), mixIn(hooks::hotkeyTaken(m.id));
+        mixIn(app::cfg.profiles.size()), mixIn(app::cfg.macros.size()), mixStr(app::mouseKey);
+        mixIn(app::cfg.models.size()), mixIn(app::cfg.keyboards.size()), mixIn(app::cfg.wheels.size());
+    }
+    if (g_page == P_WTEST) mixIn(GetTickCount64());  // the wheel test page shows live input
+    return h;
+}
+
+#ifdef PLUME_STRESS
+#include "stress.inc"
+#endif
 
 void run() {
     HINSTANCE inst = GetModuleHandleW(nullptr);
@@ -4292,7 +4923,10 @@ void run() {
                              WS_OVERLAPPEDWINDOW,
                              mi.rcWork.left + 100, mi.rcWork.top + 100, 1000, 700, nullptr, nullptr, inst, nullptr);
     if (!g_hwnd) return;
-    s = GetDpiForWindow(g_hwnd) / 96.f;
+    g_dpiS = GetDpiForWindow(g_hwnd) / 96.f;
+    g_zoom = zoomNearest(std::clamp(app::cfg.s.zoom, kZoomMin, kZoomMax));
+    g_zoomWant = 0;
+    s = g_dpiS * g_zoom / 100.f;
     int W = (int)(1100 * s), H = (int)(740 * s);
     W = std::min<int>(W, mi.rcWork.right - mi.rcWork.left - 40);
     H = std::min<int>(H, mi.rcWork.bottom - mi.rcWork.top - 40);
@@ -4356,14 +4990,36 @@ void run() {
             } else if (w == WAIT_OBJECT_0 + 1) {
                 break;
             }
-            // the idle refresh (battery, DPI, connection state) needs one frame; input and wake-ups get two
-            framesLeft = w == WAIT_TIMEOUT ? 1 : 2;
+            // the idle refresh (battery, DPI, connection state) needs one frame, but only when something it shows
+            // has changed; input and wake-ups get two
+            if (w == WAIT_TIMEOUT) {
+                uint64_t sig = idleSignature();
+                framesLeft = sig != g_idleSig ? 1 : 0;
+                g_idleSig = sig;
+                if (!framesLeft) continue;
+            } else {
+                framesLeft = w == WAIT_OBJECT_0 ? 2 : 0;  // a message: the loop below decides whether it needs a frame
+            }
+#ifdef PLUME_STRESS
+            stress::noteWake(w == WAIT_TIMEOUT ? 0 : w == WAIT_OBJECT_0 ? 1 : 2);
+#endif
         }
         MSG msg;
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
-            framesLeft = 3;
+            if (msg.message != 0x0118) framesLeft = 3;  // (WM_SYSTIMER, the caret blink: nothing to draw)
+#ifdef PLUME_STRESS
+            stress::noteMsg(msg.message);
+#endif
+        }
+        if (g_msgSeen) {  // e.g. WM_SIZE, WM_DPICHANGED and WM_SETTINGCHANGE arrive as sent messages
+            g_msgSeen = false;
+            framesLeft = std::max(framesLeft, 3);
+        }
+        if (framesLeft <= 0 && !g_zoomWant && !g_rebuildFonts) {  // woken by a message that changes nothing on screen
+            if (!g_running) break;
+            continue;
         }
         if (!g_running) break;
         if (IsIconic(g_hwnd)) {
@@ -4384,8 +5040,14 @@ void run() {
             }
             createRT();
         }
+#ifdef PLUME_STRESS
+        stress::betweenFrames();
+#endif
+        if (g_zoomWant) applyZoom();  // between frames, so no frame mixes two sizes
         if (g_rebuildFonts) {
             g_rebuildFonts = false;
+            // a fading-out popup's last frame refers to the old font texture, which is about to be freed
+            g_ghosts.clear();
             ImGui_ImplDX11_InvalidateDeviceObjects();
             buildFonts();
             applyStyle();
@@ -4397,6 +5059,9 @@ void run() {
         g_animating = false;
         {
             std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
+#ifdef PLUME_STRESS
+            stress::frameStep();
+#endif
             drawFrame();
             if (g_dirty) {
                 g_dirty = false;
@@ -4425,6 +5090,12 @@ void run() {
         }
         --framesLeft;
         if (ImGui::IsAnyItemActive() || g_capture.type || g_animating) framesLeft = std::max(framesLeft, 1);
+        // ImGui hands queued input over one change per frame (a fast Ctrl+0 is four changes): keep drawing until it
+        // has all of it, or a quick shortcut would wait for the next wake-up
+        if (GImGui->InputEventsQueue.Size > 0) framesLeft = std::max(framesLeft, 1);
+#ifdef PLUME_STRESS
+        stress::noteFrame(g_animating, ImGui::IsAnyItemActive());
+#endif
     }
 
     if (hooks::isRecording()) hooks::stopRecording();

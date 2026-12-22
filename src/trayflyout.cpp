@@ -39,9 +39,9 @@ void loadPalette() {
 // the same stroke icons as the main window (icons.h), drawn with Direct2D
 const icons::Id IC_DESKTOP = icons::Monitor, IC_GAME = icons::Gamepad, IC_CHECK = icons::Check, IC_MORE = icons::More,
                 IC_AUTO = icons::Auto, IC_BATTERY = icons::Battery, IC_DOWNLOAD = icons::Download, IC_SYNC = icons::Refresh,
-                IC_OPEN = icons::External, IC_POWER = icons::Power, IC_BOLT = icons::Bolt;
+                IC_OPEN = icons::External, IC_POWER = icons::Power, IC_BOLT = icons::Bolt, IC_GEAR = icons::Gear;
 
-enum Kind { K_NONE, K_HEADER, K_PROFILE, K_MORE, K_STAGE, K_AUTO, K_BATT, K_UPDATE, K_CHECK, K_OPEN, K_EXIT };
+enum Kind { K_NONE, K_HEADER, K_PROFILE, K_MORE, K_STAGE, K_AUTO, K_BATT, K_UPDATE, K_CHECK, K_OPEN, K_SETTINGS, K_EXIT };
 struct Item {
     Kind kind;
     int arg;
@@ -522,9 +522,9 @@ void build(const Snap& n, bool draw) {
         y += 36 + 8;
     }
 
-    // footer: Open Plume + Exit
+    // footer: Open Plume, Settings (the main window's Settings page) and Exit
     {
-        float exitW = 92, gap = 6, openW = W - 16 - exitW - gap;
+        float exitW = 92, gap = 6, setW = 38, openW = W - 16 - exitW - setW - gap * 2;
         int i = add(K_OPEN, 0, rc(8, y, openW, 38));
         if (draw) {
             bool hot = i == g_hot;
@@ -535,13 +535,21 @@ void build(const Snap& n, bool draw) {
             icon(IC_OPEN, 14, x0 + 7, y + 19, ON_ACCENT), x0 += 22;
             text(L"Open Plume", 14, 1, rc(x0, y, openW, 38), ON_ACCENT);
         }
-        int e = add(K_EXIT, 0, rc(8 + openW + gap, y, exitW, 38));
+        int g = add(K_SETTINGS, 0, rc(8 + openW + gap, y, setW, 38));
+        if (draw) {
+            bool hot = g == g_hot;
+            fill(g_items[g].r, 8, g == g_pressed && hot ? PRESS : hot ? HOVER : CHIP);
+            if (g_kbd && g == g_focus) stroke(g_items[g].r, 8, ACCENT_TX, 1, 1.5f);
+            icon(IC_GEAR, 15, 8 + openW + gap + setW / 2, y + 19, hot ? TEXT : TEXT_SOFT);
+        }
+        float ex = 8 + openW + gap + setW + gap;
+        int e = add(K_EXIT, 0, rc(ex, y, exitW, 38));
         if (draw) {
             bool hot = e == g_hot;
             fill(g_items[e].r, 8, e == g_pressed && hot ? EXIT_DOWN : hot ? EXIT_HOT : CHIP);
             if (g_kbd && e == g_focus) stroke(g_items[e].r, 8, ACCENT_TX, 1, 1.5f);
             float tw = textWidth(L"Exit", 14, 0) + 22;
-            float x0 = 8 + openW + gap + (exitW - tw) / 2;
+            float x0 = ex + (exitW - tw) / 2;
             uint32_t c = hot ? RED : TEXT;
             icon(IC_POWER, 14, x0 + 7, y + 19, c), x0 += 22;
             text(L"Exit", 14, 0, rc(x0, y, exitW, 38), c);
@@ -694,6 +702,10 @@ void activate(int idx) {
             destroy(false);
             tray::command(1);
             return;
+        case K_SETTINGS:
+            destroy(false);
+            tray::command(7);
+            return;
         case K_EXIT:
             destroy(false);
             tray::command(9);
@@ -800,10 +812,13 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     if (g_focus >= 0 && g_focus < (int)g_items.size() && g_items[g_focus].kind == K_STAGE) {
                         int n = g_focus + d;
                         if (n >= 0 && n < (int)g_items.size() && g_items[n].kind == K_STAGE) g_focus = n;
-                    } else if (g_focus >= 0 && g_items[g_focus].kind == K_OPEN && d > 0) {
-                        g_focus++;
-                    } else if (g_focus >= 0 && g_items[g_focus].kind == K_EXIT && d < 0) {
-                        g_focus--;
+                    } else if (g_focus >= 0 && g_focus < (int)g_items.size() &&
+                               (g_items[g_focus].kind == K_OPEN || g_items[g_focus].kind == K_SETTINGS ||
+                                g_items[g_focus].kind == K_EXIT)) {  // the footer row: Open, Settings, Exit
+                        int n = g_focus + d;
+                        if (n >= 0 && n < (int)g_items.size() && (g_items[n].kind == K_OPEN || g_items[n].kind == K_SETTINGS ||
+                                                                 g_items[n].kind == K_EXIT))
+                            g_focus = n;
                     }
                     break;
                 }

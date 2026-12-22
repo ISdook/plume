@@ -718,7 +718,8 @@ bool saveConfig(const Config& c) {
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
                      {"accentV2", true},                         {"glass", theme::glassName(c.s.glass)},
                      {"glowDark", c.s.glowDark},                 {"glowOled", c.s.glowOled},
-                     {"strengthDark", c.s.strengthDark},         {"strengthOled", c.s.strengthOled}};
+                     {"strengthDark", c.s.strengthDark},         {"strengthOled", c.s.strengthOled},
+                     {"zoom", c.s.zoom}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -835,6 +836,8 @@ bool loadConfig(Config& c) {
             n.s.glowOled = pct("glowOled", theme::kDefaultGlowOled, theme::kGlowMaxOled);
             n.s.strengthDark = pct("strengthDark", theme::kDefaultStrength, theme::kStrengthMax);
             n.s.strengthOled = pct("strengthOled", theme::kDefaultStrength, theme::kStrengthMaxOled);
+            if (s.contains("zoom") && s["zoom"].is_number_integer())  // 67..150 (the window snaps it to a zoom step)
+                n.s.zoom = std::clamp(s["zoom"].get<int>(), 67, 150);
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;

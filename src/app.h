@@ -73,7 +73,8 @@ extern std::atomic<bool> isAdmin;
 extern HWND trayHwnd;
 extern HANDLE showEvent, quitEvent;
 extern std::wstring exePath;
-extern std::atomic<bool> showWhatsNew;  // open the "What's new" window when the UI opens
+extern std::atomic<bool> showWhatsNew;  // open Settings > Updates > "What's new" when the UI opens
+extern std::atomic<int> openSettings;   // -1, or a Settings page to open in the main window (0 = General)
 extern std::vector<KeyboardStatus> keyboards;  // guarded by devMx
 extern std::vector<WheelStatus> wheels;        // guarded by devMx
 extern std::atomic<bool> winLock;              // block the Windows key (a game profile asks for it)

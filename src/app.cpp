@@ -36,6 +36,7 @@ HWND trayHwnd = nullptr;
 HANDLE showEvent = nullptr, quitEvent = nullptr;
 std::wstring exePath;
 std::atomic<bool> showWhatsNew{false};
+std::atomic<int> openSettings{-1};
 
 static std::string g_fgExe;
 static std::mutex g_fgMx;
@@ -496,6 +497,10 @@ static void updateTip() {
 
 void command(int cmd, bool quiet) {
     if (cmd == 1) SetEvent(showEvent);
+    else if (cmd == 7) {  // Settings: the main window opens (or comes forward) on its Settings page
+        openSettings = 0;
+        SetEvent(showEvent);
+    }
     else if (cmd == 9) requestQuit();
     else if (cmd == 3) {
         bool on;
@@ -567,6 +572,7 @@ static void classicMenu(HWND h, POINT pt) {
                         (std::to_wstring(ams.stages[i]) + L" DPI").c_str());
         AppendMenuW(m, MF_STRING, 1, L"Open Plume");
         SetMenuDefaultItem(m, 1, FALSE);
+        AppendMenuW(m, MF_STRING, 7, L"Settings");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_POPUP, (UINT_PTR)mp, L"Profile");
         AppendMenuW(m, MF_POPUP, (UINT_PTR)md, L"DPI");

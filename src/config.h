@@ -238,6 +238,7 @@ struct Settings {
     int glowOled = 50;           // the same for OLED, 0..100 (JSON "glowOled")
     int strengthDark = 100;      // Liquid Glass strength %, Dark (0..150; JSON "strengthDark")
     int strengthOled = 100;      // the same for OLED (JSON "strengthOled")
+    int zoom = 100;              // the main window's zoom, % (67..150: 67 75 80 90 100 110 125 150; JSON "zoom")
 };
 
 struct Config {
