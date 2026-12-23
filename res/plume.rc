@@ -1,5 +1,6 @@
 #include <windows.h>
 1 ICON "plume.ico"
+2 RCDATA "plume_mark.png"  // the feather alone, for the sidebar (the app icon without its tile)
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "plume.manifest"
 VS_VERSION_INFO VERSIONINFO
 FILEVERSION 2,0,0,0

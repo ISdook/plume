@@ -36,6 +36,7 @@ HWND trayHwnd = nullptr;
 HANDLE showEvent = nullptr, quitEvent = nullptr;
 std::wstring exePath;
 std::atomic<bool> showWhatsNew{false};
+std::atomic<int> openSettings{-1};
 
 static std::string g_fgExe;
 static std::mutex g_fgMx;
@@ -496,6 +497,10 @@ static void updateTip() {
 
 void command(int cmd, bool quiet) {
     if (cmd == 1) SetEvent(showEvent);
+    else if (cmd == 7) {  // Settings: the main window opens (or comes forward) on its Settings page
+        openSettings = 0;
+        SetEvent(showEvent);
+    }
     else if (cmd == 9) requestQuit();
     else if (cmd == 3) {
         bool on;
@@ -567,6 +572,7 @@ static void classicMenu(HWND h, POINT pt) {
                         (std::to_wstring(ams.stages[i]) + L" DPI").c_str());
         AppendMenuW(m, MF_STRING, 1, L"Open Plume");
         SetMenuDefaultItem(m, 1, FALSE);
+        AppendMenuW(m, MF_STRING, 7, L"Settings");
         AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
         AppendMenuW(m, MF_POPUP, (UINT_PTR)mp, L"Profile");
         AppendMenuW(m, MF_POPUP, (UINT_PTR)md, L"DPI");
@@ -605,7 +611,7 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
             // A glass panel: flat popup fill, a 1px hairline and a lit top edge (GDI has no alpha, so each is blended
             // over the fill here; the whole window fades as one layer)
-            uint32_t fillC = tp.popup;
+            uint32_t fillC = tp.mode == theme::Oled ? 0x000000 : tp.popup;  // OLED: pure black, as the tray menu
             HBRUSH bg = CreateSolidBrush(ref(fillC));
             FillRect(dc, &rc, bg);
             DeleteObject(bg);
@@ -617,13 +623,31 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             SelectObject(dc, ob);
             SelectObject(dc, op);
             DeleteObject(pen);
-            if (tp.specularAlpha > 0) {
-                HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, tp.specularAlpha, fillC)));
+            bool liquidGlass = tp.glass == theme::Liquid;
+            if (liquidGlass) {  // Liquid Glass: a Fresnel rim just inside the edge
+                HPEN rp = CreatePen(PS_SOLID, 1, ref(theme::over(0xFFFFFF, (int)(tp.lgRim * 0.6f * 255), fillC)));
+                HGDIOBJ o3 = SelectObject(dc, rp), ob3 = SelectObject(dc, GetStockObject(NULL_BRUSH));
+                RoundRect(dc, 1, 1, rc.right - 1, rc.bottom - 1, s / 2 - 2, s / 2 - 2);
+                SelectObject(dc, ob3);
+                SelectObject(dc, o3);
+                DeleteObject(rp);
+            }
+            if (tp.specularAlpha > 0) {  // the lit top edge (Liquid Glass: the brighter specular bevel)
+                int a = liquidGlass ? (int)(tp.lgSpecTop * 255) : tp.specularAlpha;
+                HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, a, fillC)));
                 HGDIOBJ o2 = SelectObject(dc, sp);
                 MoveToEx(dc, s / 2, 1, nullptr);
                 LineTo(dc, rc.right - s / 2, 1);
                 SelectObject(dc, o2);
                 DeleteObject(sp);
+            }
+            if (liquidGlass) {  // and the softer bounce of light along the bottom
+                HPEN bp = CreatePen(PS_SOLID, 1, ref(theme::over(0xFFFFFF, (int)(tp.lgSpecBottom * 255), fillC)));
+                HGDIOBJ o4 = SelectObject(dc, bp);
+                MoveToEx(dc, s / 2, rc.bottom - 2, nullptr);
+                LineTo(dc, rc.right - s / 2, rc.bottom - 2);
+                SelectObject(dc, o4);
+                DeleteObject(bp);
             }
             RECT bar = {s / 4, s / 3, s / 4 + std::max(2, s / 24), s - s / 3};
             HBRUSH ac = CreateSolidBrush(ref(tp.accent));
@@ -635,6 +659,14 @@ static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             RECT tr = rc;
             tr.left += s / 4 + std::max(2, s / 24) + s / 4;
             tr.right -= s / 4;
+            {  // DT_VCENTER centres the whole text cell; move it so the capitals and figures sit in the middle
+                OUTLINETEXTMETRICW om{};
+                om.otmSize = sizeof om;
+                if (GetOutlineTextMetricsW(dc, sizeof om, &om) && om.otmsCapEmHeight) {
+                    int d = (int)std::lround((om.otmTextMetrics.tmAscent - om.otmTextMetrics.tmDescent - (int)om.otmsCapEmHeight) / 2.0);
+                    OffsetRect(&tr, 0, -d);
+                }
+            }
             DrawTextW(dc, g_osdText.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             SelectObject(dc, old);
             EndPaint(h, &ps);
@@ -733,6 +765,8 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             flyout::refresh();
             return 0;
         case WM_SETTINGCHANGE:  // taskbar or apps colour switch: redraw the tray icon and flyout
+            // "Transparency effects" or high contrast switched: every Plume window follows (Solid surfaces)
+            theme::refreshSystem();  // one registry read; the palette is only rebuilt when it changed
             updateTip();
             flyout::refresh();
             return 0;

@@ -140,6 +140,28 @@ int main() {
         Config c;
         CHECK(loadConfig(c) && c.s.accent == 0x22C55E);
     }
+    // Round 2: Glow starts at 0%. An older config with the old starting values (Dark 100, OLED 50, no "glowV2")
+    // moves to 0; a Glow the user picked stays; after a save, 100 is kept as the user's own choice
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"glowDark":100,"glowOled":50},
+      "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
+    {
+        Config g;
+        CHECK(loadConfig(g) && g.s.glowDark == 0 && g.s.glowOled == 0);
+        g.s.glowDark = 100;
+        CHECK(saveConfig(g));
+        Config h;
+        CHECK(loadConfig(h) && h.s.glowDark == 100 && h.s.glowOled == 0);
+    }
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"glowDark":70,"glowOled":20},
+      "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
+    {
+        Config g;
+        CHECK(loadConfig(g) && g.s.glowDark == 70 && g.s.glowOled == 20);
+    }
+    {
+        Config fresh;
+        CHECK(fresh.s.glowDark == 0 && fresh.s.glowOled == 0);
+    }
     // a hand-edited macro step that isn't a pair of numbers is skipped, not a crash
     writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"profiles":[{"id":1,"name":"Desktop","exes":[]}],"macros":[
       {"id":101,"name":"Mine","kind":0,"steps":[[1,65],"x",[2],[3,"b"],null,[4,40]]}]})");

@@ -13,7 +13,7 @@ namespace icons {
 enum Id : int {
     Mouse, Keyboard, Gamepad, Gear, Plus, Trash, Copy, ChevronUp, ChevronDown, Record, Stop, Folder, Close, Minimize,
     Check, Refresh, Timer, Play, Pencil, Info, Shield, Power, Home, Sun, Wheel, Gauge, Ban, Bolt, Search, Mark,
-    Monitor, More, Battery, Download, External, Auto, Count
+    Monitor, More, Battery, Download, External, Auto, ChevronLeft, Count
 };
 
 constexpr float kStroke = 1.75f;  // design stroke on the 24-unit grid (one weight for every icon)
@@ -84,6 +84,7 @@ inline std::vector<Prim> shape(Id id) {
         case Copy: rect(v, 8.5f, 8.5f, 12.5f, 12.5f, 2.5f); poly(v, {4.5f, 15.5f, 4.5f, 4.5f, 15.5f, 4.5f}, false); break;
         case ChevronUp: poly(v, {6, 15, 12, 9, 18, 15}, false); break;
         case ChevronDown: poly(v, {6, 9, 12, 15, 18, 9}, false); break;
+        case ChevronLeft: poly(v, {15, 6, 9, 12, 15, 18}, false); break;
         case Record: circle(v, 12, 12, 8.5f); dot(v, 12, 12, 4); break;
         case Stop: rect(v, 6, 6, 12, 12, 2.5f); break;
         case Folder: poly(v, {3, 19, 3, 5, 9, 5, 11, 7.5f, 21, 7.5f, 21, 19}, true); break;

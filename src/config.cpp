@@ -716,7 +716,11 @@ bool saveConfig(const Config& c) {
                      {"osd", c.s.osd},                           {"closeToTray", c.s.closeToTray},
                      {"trayBattery", c.s.trayBattery},           {"autoUpdate", c.s.autoUpdate},
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
-                     {"accentV2", true}};
+                     {"accentV2", true},                         {"glass", theme::glassName(c.s.glass)},
+                     {"glowDark", c.s.glowDark},                 {"glowOled", c.s.glowOled},
+                     {"glowV2", true},
+                     {"strengthDark", c.s.strengthDark},         {"strengthOled", c.s.strengthOled},
+                     {"zoom", c.s.zoom}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
         json mice = json::object();
@@ -824,6 +828,23 @@ bool loadConfig(Config& c) {
             // (no "accentV2") that still has the old default was never customised: give it the new default. A
             // violet picked again afterwards is saved with "accentV2" and stays.
             if (!s.value("accentV2", false) && n.s.accent == theme::kLegacyAccent) n.s.accent = theme::kDefaultAccent;
+            n.s.glass = s.contains("glass") && s["glass"].is_string() ? theme::glassFromName(s["glass"].get<std::string>())
+                                                                      : theme::kDefaultGlass;
+            auto pct = [&](const char* k, int def, int mx) {
+                return s.contains(k) && s[k].is_number_integer() ? std::clamp(s[k].get<int>(), 0, mx) : def;
+            };
+            n.s.glowDark = pct("glowDark", theme::kDefaultGlowDark, theme::kGlowMax);
+            n.s.glowOled = pct("glowOled", theme::kDefaultGlowOled, theme::kGlowMaxOled);
+            // Glow now starts at 0%. A config saved before that (no "glowV2") that still has the old starting values
+            // (Dark 100%, OLED 50%) was never moved: give it the new start. A Glow the user picked stays.
+            if (!s.value("glowV2", false)) {
+                if (n.s.glowDark == 100) n.s.glowDark = theme::kDefaultGlowDark;
+                if (n.s.glowOled == 50) n.s.glowOled = theme::kDefaultGlowOled;
+            }
+            n.s.strengthDark = pct("strengthDark", theme::kDefaultStrength, theme::kStrengthMax);
+            n.s.strengthOled = pct("strengthOled", theme::kDefaultStrength, theme::kStrengthMaxOled);
+            if (s.contains("zoom") && s["zoom"].is_number_integer())  // 67..150 (the window snaps it to a zoom step)
+                n.s.zoom = std::clamp(s["zoom"].get<int>(), 67, 150);
         }
         for (auto& jp : j.value("profiles", json::array())) {
             Profile p;
