@@ -24,14 +24,15 @@ constexpr int kDefaultGlass = Liquid;
 // OLED is kept OLED-friendly: its canvas stays #000000 and the light is only a thin, faint halo at the panels'
 // edges (no wide lit areas), with a lower range.
 constexpr int kGlowMax = 140, kGlowMaxOled = 100;
-constexpr int kDefaultGlowDark = 0, kDefaultGlowOled = 0;  // off until the user turns it up (Round 2)
+constexpr int kDefaultGlowDark = 0, kDefaultGlowOled = 25;  // Dark: off until turned up; OLED: a thin light at the edges
 inline int glowMax(int mode) { return mode == Oled ? kGlowMaxOled : kGlowMax; }
 // Glass strength: the whole Liquid Glass effect (blur, bending, colour boost, bevels and rims) in percent of the
 // designed strength, per theme. 0 leaves plain smoked panels with a hairline; the smoke itself never changes, so
 // text contrast doesn't depend on it.
 constexpr int kStrengthMax = 150, kStrengthMaxOled = 120;  // OLED: no bright static rims at the top of the range
-constexpr int kDefaultStrength = 100;
+constexpr int kDefaultStrength = 100, kDefaultStrengthOled = 20;  // 100 = the designed look (Dark)
 inline int strengthMax(int mode) { return mode == Oled ? kStrengthMaxOled : kStrengthMax; }
+inline int strengthDefault(int mode) { return mode == Oled ? kDefaultStrengthOled : kDefaultStrength; }
 
 struct Palette {
     int mode = Dark;     // Dark or Oled

@@ -2,14 +2,22 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-2.0.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-2.0.0.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-2.1.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-2.1.0.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 2.0.0
+## What's new in 2.1.0
+- **Liquid Glass**: cards, menus, the sidebar and controls now bend and blur what's behind them, with light on their edges. Pick Liquid Glass, Frosted or Solid, and set **Glass strength** and **Glow** for Dark and OLED separately
+- **Settings inside the window**: every setting is a page in Plume, with a side list, search (Ctrl+F) and a title bar that follows the theme
+- **Zoom** from 67% to 150% (Settings > Appearance, Ctrl + plus / minus, or Ctrl + mouse wheel)
+- **New feather icon**, and a **tray menu** redrawn to match the app
+- **OLED**: now starts with Glass strength 20% and Glow 25%. If you had left them at the old starting values, you're moved once; your own values stay
+- **Fixes**: the zoom minus and plus sit in the middle of their buttons; numbers are centred in their boxes; after closing and reopening the window, the zoom pill or a highlighted setting no longer comes back and keeps redrawing; and more
+
+## Also new in 2.0.0
 - **Larger, clearer text**: bigger text on every screen, sharper letters, and brighter descriptions in Dark and OLED
 - **A calmer, handcrafted look**: every screen rebuilt on one Cinematic Glass design, with colour kept for what's selected
 - **Dark and OLED, refined**: near-black charcoal with frosted glass, or pure black with dark glass, set apart by thin hairline edges

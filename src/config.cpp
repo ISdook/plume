@@ -718,7 +718,7 @@ bool saveConfig(const Config& c) {
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
                      {"accentV2", true},                         {"glass", theme::glassName(c.s.glass)},
                      {"glowDark", c.s.glowDark},                 {"glowOled", c.s.glowOled},
-                     {"glowV2", true},
+                     {"glowV2", true},                           {"oledLookV3", true},
                      {"strengthDark", c.s.strengthDark},         {"strengthOled", c.s.strengthOled},
                      {"zoom", c.s.zoom}};
     j["profiles"] = json::array();
@@ -842,7 +842,13 @@ bool loadConfig(Config& c) {
                 if (n.s.glowOled == 50) n.s.glowOled = theme::kDefaultGlowOled;
             }
             n.s.strengthDark = pct("strengthDark", theme::kDefaultStrength, theme::kStrengthMax);
-            n.s.strengthOled = pct("strengthOled", theme::kDefaultStrength, theme::kStrengthMaxOled);
+            n.s.strengthOled = pct("strengthOled", theme::kDefaultStrengthOled, theme::kStrengthMaxOled);
+            // 2.1 changed OLED's starting look (Glow 0% -> 25%, Glass strength 100% -> 20%). A config saved before
+            // that (no "oledLookV3") that still has an old starting value gets the new one, once.
+            if (!s.value("oledLookV3", false)) {
+                if (n.s.glowOled == 0) n.s.glowOled = theme::kDefaultGlowOled;
+                if (n.s.strengthOled == theme::kDefaultStrength) n.s.strengthOled = theme::kDefaultStrengthOled;
+            }
             if (s.contains("zoom") && s["zoom"].is_number_integer())  // 67..150 (the window snaps it to a zoom step)
                 n.s.zoom = std::clamp(s["zoom"].get<int>(), 67, 150);
         }

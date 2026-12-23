@@ -31,6 +31,11 @@ jobs:
             tests/test_logic.cpp src/config.cpp src/devicedb.cpp src/lighting.cpp src/hidpp.cpp src/theme.cpp -o build/test_logic.exe \
             -static -lole32 -lshell32 -luuid -lhid -lsetupapi
 
+      - name: Compile the Liquid Glass shader test (runs on Windows)
+        run: |
+          x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DUNICODE -D_UNICODE -DNOMINMAX -D_WIN32_WINNT=0x0A00 -Ithird_party/imgui \
+            tests/test_liquidglass.cpp src/liquidglass.cpp -o build/test_liquidglass.exe -static -ld3dcompiler_47
+
       - name: Run theme tests (contrast of every theme and accent; runs here)
         run: |
           g++ -std=c++17 -Wall tests/test_theme.cpp src/theme.cpp -o build/test_theme

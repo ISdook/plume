@@ -101,7 +101,7 @@ int main() {
     // ---- Liquid Glass
     for (int m = Dark; m <= Oled; ++m)
         for (uint32_t a : accents)
-        for (int gl : {-1, m == Oled ? 50 : 100, glowMax(m)}) {  // the default glow (off), a lit glow, and the Glow slider at its maximum
+        for (int gl : {-1, m == Oled ? 50 : 100, glowMax(m)}) {  // the default glow, a lit glow, and the Glow slider at its maximum
             bool mx = gl == glowMax(m);
             Palette p = build(m, a, Liquid, gl);
             CHECK(p.glass == Liquid, "%s liquid flag", names[m]);
@@ -144,14 +144,15 @@ int main() {
         Palette m2 = blend(d, o, 0.5f);
         CHECK(m2.lgTintA > d.lgTintA && m2.lgTintA < o.lgTintA && m2.glass == Liquid, "liquid blend");
     }
-    // Glow slider: 0 turns the light off (OLED stays pure black), more is brighter; both themes start at 0
+    // Glow slider: 0 turns the light off (OLED stays pure black), more is brighter; Dark starts at 0, OLED at 25
     for (int m = Dark; m <= Oled; ++m) {
         CHECK(build(m, kDefaultAccent, Liquid, 0).ambientAlpha == 0, "%s glow 0 is off", names[m]);
         CHECK(build(m, kDefaultAccent, Liquid, 30).ambientAlpha < build(m, kDefaultAccent, Liquid, 100).ambientAlpha &&
               build(m, kDefaultAccent, Liquid, 50).ambientAlpha < build(m, kDefaultAccent, Liquid, glowMax(m)).ambientAlpha, "%s glow grows", names[m]);
         CHECK(build(m, kDefaultAccent, Liquid, 999).ambientAlpha == build(m, kDefaultAccent, Liquid, glowMax(m)).ambientAlpha, "%s glow clamped", names[m]);
     }
-    CHECK(kDefaultGlowDark == 0 && kDefaultGlowOled == 0, "Glow starts at 0%% in Dark and OLED");
+    CHECK(kDefaultGlowDark == 0 && kDefaultGlowOled == 25, "Glow starts at 0%% in Dark and 25%% in OLED");
+    CHECK(strengthDefault(Dark) == 100 && strengthDefault(Oled) == 20, "Glass strength starts at 100%% in Dark, 20%% in OLED");
     // OLED friendly: a lower ceiling for both sliders, and even at the top the brightest spot of its light (a thin
     // halo at a panel's edge) stays very dark
     CHECK(kGlowMaxOled < kGlowMax && kStrengthMaxOled < kStrengthMax, "OLED ranges are lower");

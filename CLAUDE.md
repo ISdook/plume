@@ -78,11 +78,7 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 
 ## Still open
 
-- Round 1 (Liquid Glass, in-window Settings, theme title bar, zoom 67–150%, new feather icon, number centring, bug
-  fixes) and Round 2 (centred zoom buttons, Glow starts at 0%, tray menu in the new look, pure black OSD in OLED) are
-  merged here but not released. The version is still 2.0.0; 2.1.0 was the suggested next version. `CHANGELOG.md` and
-  `.github/RELEASE_NOTES.md` have no entry for them yet.
-- Round 1 also added a CI step that compiles `tests/test_liquidglass.cpp`. It was left out of `main`'s
-  `release.yml` because editing that file publishes a release; add it back together with the next release. The
-  step is on the `round-2` branch.
+- 2.1.0 is the current version (Rounds 1 and 2, OLED defaults Glow 25% / Glass strength 20%).
 - The tray menu has only been seen under Wine; check it on a real Windows PC (Segoe UI, DPI scaling, the feather).
+- README screenshots live in `docs/screenshots/`. They were rendered under Wine in demo mode with Selawik
+  (Microsoft's open Segoe UI stand-in) renamed to "Segoe UI" in the Wine prefix.

@@ -13,6 +13,25 @@ mouse / keyboard / wheel ──▶ Plume.exe (tray) ──▶ DPI · buttons · 
 > **Unofficial project.** Not affiliated with, endorsed by, or sponsored by Logitech. Logitech, G HUB, LIGHTSPEED and
 > PRO X SUPERLIGHT are trademarks of Logitech, used here only to say which devices Plume works with.
 
+![DPI & Speed page in the OLED theme](docs/screenshots/dpi-oled.png)
+
+| Buttons (Dark) | Tray menu (OLED) |
+|---|---|
+| <img src="docs/screenshots/buttons-dark.png" alt="Buttons page in the Dark theme" width="620"> | <img src="docs/screenshots/tray-oled.png" alt="Tray menu in the OLED theme" width="240"> |
+
+| Appearance (OLED) | Appearance (Dark) |
+|---|---|
+| ![Appearance settings in OLED](docs/screenshots/set-oled.png) | ![Appearance settings in Dark](docs/screenshots/set-dark.png) |
+
+*Screenshots of Plume 2.1.0 with a demo mouse, rendered under Wine with an open font in place of Segoe UI.*
+
+## ✨ What it looks like
+
+- **Liquid Glass, Frosted or Solid** surfaces, in a **Dark** or pure black **OLED** theme, with your own accent colour
+- **Glass strength** and **Glow** sliders, kept separately for Dark and OLED (OLED starts at 20% and 25%)
+- **Zoom** from 67% to 150%: Ctrl + plus / minus, or Ctrl + mouse wheel
+- **Settings inside the window**, with a side list and search (Ctrl+F)
+
 ## ⬇️ Download
 
 **[Get the latest release →](../../releases/latest)**
@@ -35,17 +54,19 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 | `src/wheels.cpp` | Racing wheels: rotation range, centering spring, force strength, rev lights, buttons, live test. |
 | `src/devicedb.cpp`, `src/art.cpp` | Which picture each device gets, and Plume's own drawings of mice, keyboards and wheels. |
 | `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
-| `src/theme.cpp` | Themes (Dark and OLED) and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
+| `src/theme.cpp` | Themes (Dark and OLED), glass styles and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
+| `src/liquidglass.cpp` | The DirectX 11 Liquid Glass pass: refraction, blur and light on the edges. |
+| `src/motion.h`, `src/icons.h` | Animation timings and the line icon set. |
 | `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
 | `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
 | `src/ui.cpp`, `src/ui_devices.inc` | The window (Dear ImGui + DirectX 11): your devices, then each device's pages. Only draws when something changes. |
 | `CHANGELOG.md` | Version history, built into the app's *What's new* window. |
 | `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
 | `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), on-screen DPI popup, start with Windows. |
-| `src/trayflyout.cpp` | The dark tray menu (right-click the tray icon), drawn with Direct2D. |
+| `src/trayflyout.cpp` | The tray menu (right-click the tray icon), drawn with Direct2D. |
 | `installer.nsi` | The setup wizard (NSIS). |
-| `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release whenever the version number changes. |
-| `tests/` | Logic tests (DPI parsing, per-mouse settings) and a tray-icon render test. |
+| `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release when the installer script, release notes or workflow change on `main`. |
+| `tests/` | Theme, motion, icon, settings, shader and updater tests, plus a stress build that drives the window. |
 
 ## Setup (about 2 minutes)
 
@@ -66,7 +87,7 @@ Plume reads the limits from your mouse, so a PRO X SUPERLIGHT 2 shows up to 32,0
 **Game profiles → New profile → Add running program** (start the game first) or **Browse for .exe**.
 When the game is in focus Plume switches to its profile, and the DPI & Speed page follows along. Leave the game and it goes back to **Desktop**.
 
-**Tray menu**: right-click the tray icon for a dark quick menu: battery, profiles, DPI stages, the two tray switches, updates, Open Plume and Exit. It works with the keyboard too (arrows, Enter, Esc).
+**Tray menu**: right-click the tray icon for a quick menu: battery, profiles, DPI stages, the two tray switches, updates, Open Plume, Settings and Exit. It works with the keyboard too (arrows, Enter, Esc).
 
 ### 5. Buttons and macros
 **Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up/down/cycle or DPI shift.
@@ -75,6 +96,8 @@ When the game is in focus Plume switches to its profile, and the DPI & Speed pag
 **Skipping dialogue in gacha games**: Plume has a built-in **Skip dialogues (gacha)** macro for story quests and events with no Skip button. In the game, point at the dialogue box and press **F8** to start clicking (10 per second); press **F8** again to stop. It stops by itself if you switch windows. Change the key or speed on the Macros page, or switch it **Off** there if you don't want it (it can't be deleted). **HoYoverse games (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero) run as administrator, so Plume must too**: use *Restart as administrator* on the macro, or turn on *Start with administrator rights*.
 
 ## Settings
+
+Open **Settings** in the sidebar, the tray menu, or with Ctrl + comma. Look and colour are under **Appearance**.
 
 | Setting | What it does | Default |
 |---|---|---|
@@ -138,8 +161,8 @@ Cross-compiles from Linux with MinGW-w64 (posix threads) and NSIS:
 makensis installer.nsi     # -> build/PlumeSetup-x.y.z.exe
 ```
 
-To publish a new version: bump `VERSION` in `installer.nsi` (and `PLUME_VERSION` in `src/app.h`), update `.github/RELEASE_NOTES.md`,
-and push to `main`. GitHub Actions builds both exe files, creates the `vX.Y.Z` tag and publishes the Release.
+To publish a new version: bump the version in `installer.nsi`, `updater.nsi`, `src/app.h` and `res/plume.rc`, add it to `CHANGELOG.md`
+and `.github/RELEASE_NOTES.md`, and push to `main`. GitHub Actions builds both exe files, creates the `vX.Y.Z` tag and publishes the Release.
 
 ## FAQ
 

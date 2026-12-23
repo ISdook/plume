@@ -255,7 +255,7 @@ static uint32_t g_accent = kDefaultAccent;
 static int g_glass = kDefaultGlass;   // the user's choice
 static bool g_transp = true;          // Windows' transparency effects, read by set() and refreshSystem()
 static int g_glowDark = kDefaultGlowDark, g_glowOled = kDefaultGlowOled;
-static int g_strDark = kDefaultStrength, g_strOled = kDefaultStrength;
+static int g_strDark = kDefaultStrength, g_strOled = kDefaultStrengthOled;
 static std::atomic<uint32_t> g_gen{1};
 
 bool motionEnabled() {

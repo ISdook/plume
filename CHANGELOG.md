@@ -1,3 +1,11 @@
+## 2.1.0
+- **Liquid Glass**: cards, menus, the sidebar and controls now bend and blur what's behind them, with light on their edges. Pick Liquid Glass, Frosted or Solid, and set **Glass strength** and **Glow** for Dark and OLED separately
+- **Settings inside the window**: every setting is a page in Plume, with a side list, search (Ctrl+F) and a title bar that follows the theme
+- **Zoom** from 67% to 150% (Settings > Appearance, Ctrl + plus / minus, or Ctrl + mouse wheel)
+- **New feather icon**, and a **tray menu** redrawn to match the app
+- **OLED**: now starts with Glass strength 20% and Glow 25%. If you had left them at the old starting values, you're moved once; your own values stay
+- **Fixes**: the zoom minus and plus sit in the middle of their buttons; numbers are centred in their boxes; after closing and reopening the window, the zoom pill or a highlighted setting no longer comes back and keeps redrawing; and more
+
 ## 2.0.0
 - **Larger, clearer text**: text is bigger on every screen (16 px, with 14 px descriptions), letters render sharper, and grey descriptions and sidebar labels are brighter in Dark and OLED. The tray menu and the on-screen DPI popup got bigger text too
 - **A calmer, handcrafted look**: every screen was rebuilt on one Cinematic Glass design. Colour is now almost all neutral, and the accent only marks what's selected, the main button, slider fills and keyboard focus

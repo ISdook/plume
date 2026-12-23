@@ -865,7 +865,9 @@ static void overlayMotion() {
 }
 
 // fresh state each time the window opens (ImGui's clock restarts with its context)
+static void forgetTimedEffects();  // the zoom pill and a lit Settings row, which hold ImGui times
 static void motionReset() {
+    forgetTimedEffects();
     g_tw.clear();
     g_viewVal.clear();
     g_ghosts.clear();
@@ -2292,7 +2294,10 @@ static void pageDpi(const DeviceStatus& d) {
 
     // fine controls
     ImGui::Dummy(ImVec2(0, 2 * s));
-    if (button("−", ImVec2(36 * s, 0))) {
+    g_btnGlyph = BG_MINUS;  // drawn centred, like the zoom buttons
+    bool down = button("##minus", ImVec2(36 * s, 0));
+    g_btnGlyph = BG_NONE;
+    if (down) {
         val = mm.stepDpi(val, -1);
         g_dirty = stageChanged = true;
     }
@@ -2307,7 +2312,10 @@ static void pageDpi(const DeviceStatus& d) {
         g_dirty = stageChanged = true;
     }
     ImGui::SameLine(0, 6 * s);
-    if (button("+", ImVec2(36 * s, 0))) {
+    g_btnGlyph = BG_PLUS;  // drawn centred, like the zoom buttons
+    bool up = button("##plus", ImVec2(36 * s, 0));
+    g_btnGlyph = BG_NONE;
+    if (up) {
         val = mm.stepDpi(val, +1);
         g_dirty = stageChanged = true;
     }
@@ -3498,7 +3506,7 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
             int* v = oled ? &st.strengthOled : &st.strengthDark;
             pctRow("strength", oled ? "Glass strength (OLED)" : "Glass strength (Dark)",
                    *v == 0 ? "Off: plain smoked panels, no bending or shine." : "How much the glass blurs, bends and shines. Each theme keeps its own.",
-                   v, theme::strengthMax(st.theme), theme::kDefaultStrength, false);
+                   v, theme::strengthMax(st.theme), theme::strengthDefault(st.theme), false);
         }
         if (showGlow) {
             int* v = oled ? &st.glowOled : &st.glowDark;
@@ -3663,6 +3671,10 @@ static bool g_flashScroll = false;
 static ImGuiWindow* g_setDetailWin = nullptr;
 static std::unordered_map<ImGuiID, float> g_rowHeight;  // each row's height last frame (the light is drawn under it)
 static constexpr double kFlashSecs = 1.8;
+static void forgetTimedEffects() {
+    g_zoomToastAt = -1;
+    g_flashId = nullptr, g_flashAt = -1, g_flashScroll = false;
+}
 static void jumpToSetting(const char* id) {
     for (const SetEntry& e : kSetEntries)
         if (!strcmp(e.id, id)) {

@@ -140,17 +140,17 @@ int main() {
         Config c;
         CHECK(loadConfig(c) && c.s.accent == 0x22C55E);
     }
-    // Round 2: Glow starts at 0%. An older config with the old starting values (Dark 100, OLED 50, no "glowV2")
-    // moves to 0; a Glow the user picked stays; after a save, 100 is kept as the user's own choice
+    // Round 2: Glow starts at 0% in Dark. An older config with the old starting values (Dark 100, OLED 50, no "glowV2")
+    // moves to today's start; a Glow the user picked stays; after a save, 100 is kept as the user's own choice
     writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"glowDark":100,"glowOled":50},
       "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
     {
         Config g;
-        CHECK(loadConfig(g) && g.s.glowDark == 0 && g.s.glowOled == 0);
+        CHECK(loadConfig(g) && g.s.glowDark == 0 && g.s.glowOled == 25 && g.s.strengthOled == 20 && g.s.strengthDark == 100);
         g.s.glowDark = 100;
         CHECK(saveConfig(g));
         Config h;
-        CHECK(loadConfig(h) && h.s.glowDark == 100 && h.s.glowOled == 0);
+        CHECK(loadConfig(h) && h.s.glowDark == 100 && h.s.glowOled == 25);
     }
     writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"glowDark":70,"glowOled":20},
       "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
@@ -160,7 +160,25 @@ int main() {
     }
     {
         Config fresh;
-        CHECK(fresh.s.glowDark == 0 && fresh.s.glowOled == 0);
+        CHECK(fresh.s.glowDark == 0 && fresh.s.glowOled == 25 && fresh.s.strengthDark == 100 && fresh.s.strengthOled == 20);
+    }
+    // 2.1: OLED starts at Glow 25% and Glass strength 20%. Untouched old starting values move once; own values stay,
+    // and after a save the old values can be picked again
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"glowOled":0,"strengthOled":100,"glowV2":true},
+      "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
+    {
+        Config g;
+        CHECK(loadConfig(g) && g.s.glowOled == 25 && g.s.strengthOled == 20);
+        g.s.glowOled = 0, g.s.strengthOled = 100;
+        CHECK(saveConfig(g));
+        Config h;
+        CHECK(loadConfig(h) && h.s.glowOled == 0 && h.s.strengthOled == 100);
+    }
+    writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"settings":{"glowOled":60,"strengthOled":80,"glowV2":true},
+      "profiles":[{"id":1,"name":"Desktop","exes":[]}]})");
+    {
+        Config g;
+        CHECK(loadConfig(g) && g.s.glowOled == 60 && g.s.strengthOled == 80);
     }
     // a hand-edited macro step that isn't a pair of numbers is skipped, not a crash
     writeCfg(R"({"version":2,"nextId":120,"addedSkipper":true,"profiles":[{"id":1,"name":"Desktop","exes":[]}],"macros":[
