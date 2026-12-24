@@ -20,7 +20,7 @@
 |---|---|
 | ![Appearance settings in OLED](docs/screenshots/set-oled.png) | ![Appearance settings in Dark](docs/screenshots/set-dark.png) |
 
-*Screenshots of Plume 2.1.0 with a demo mouse, rendered under Wine with an open font in place of Segoe UI.*
+*Screenshots of the coming redesign with a demo mouse, rendered under Wine with an open font in place of Segoe UI.*
 
 ## ✨ What it looks like
 

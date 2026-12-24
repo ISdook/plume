@@ -329,7 +329,7 @@ static void tourPointer() {  // after drawFrame: a pointer, for the video
     if (!tour || !tr.cursor) return;
     ImDrawList* fg = ImGui::GetForegroundDrawList();
     ImVec2 p = tr.pos * s;
-    const ImVec2 pts[] = {{0, 0}, {0, 17}, {4.2f, 13.2f}, {6.9f, 19.2f}, {9.6f, 18}, {6.9f, 12.2f}, {12.4f, 12}};
+    const ImVec2 pts[] = {{0, 0}, {12.4f, 12}, {6.9f, 12.2f}, {9.6f, 18}, {6.9f, 19.2f}, {4.2f, 13.2f}, {0, 17}};  // clockwise
     ImVec2 q[7];
     for (int i = 0; i < 7; ++i) q[i] = p + pts[i] * s;
     fg->AddConcavePolyFilled(q, 7, IM_COL32(255, 255, 255, 255));
