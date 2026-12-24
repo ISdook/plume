@@ -7,12 +7,6 @@
   <a href="LICENSE">MIT</a>
 </p>
 
-```
-mouse / keyboard / wheel ──▶ Plume.exe (tray) ──▶ DPI · buttons · macros · lighting · G-keys · wheel range
-      ▲                        │
-      └── its own settings ◀───┘   game in focus ──▶ that game's profile ──▶ back to Desktop when you leave
-```
-
 > **Unofficial project.** Not affiliated with, endorsed by, or sponsored by Logitech. Logitech, G HUB, LIGHTSPEED and
 > PRO X SUPERLIGHT are trademarks of Logitech, used here only to say which devices Plume works with.
 
