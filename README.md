@@ -10,26 +10,44 @@
 > **Unofficial project.** Not affiliated with, endorsed by, or sponsored by Logitech. Logitech, G HUB, LIGHTSPEED and
 > PRO X SUPERLIGHT are trademarks of Logitech, used here only to say which devices Plume works with.
 
-![DPI & Speed page in Liquid Glass](docs/screenshots/dpi-glass.png)
+![DPI & Speed page in the Liquid Glass style](docs/screenshots/dpi-glass.png)
 
-| Devices (Liquid Glass) | Tray menu (Liquid Glass) |
+| Dark | OLED |
 |---|---|
-| <img src="docs/screenshots/devices-glass.png" alt="Devices page in Liquid Glass" width="620"> | <img src="docs/screenshots/tray-glass.png" alt="Tray menu in Liquid Glass" width="240"> |
+| ![Buttons page in the Dark style](docs/screenshots/buttons-dark.png) | ![Appearance settings in the OLED style](docs/screenshots/set-oled.png) |
 
-| Buttons (Dark) | Appearance (OLED) |
-|---|---|
-| ![Buttons page in the Dark style](docs/screenshots/buttons-dark.png) | ![Appearance settings in OLED](docs/screenshots/set-oled.png) |
+*Plume 2.2.0 with a demo mouse and a made-up wallpaper, rendered under Wine with an open font in place of Segoe UI.*
 
-*Screenshots of Plume 2.2.0 with a demo mouse and a made-up wallpaper, rendered under Wine with an open font in place of Segoe UI.*
+## What Plume does
 
-## ✨ What it looks like
+- **Mice**: DPI stages, a sniper DPI, polling rate, lighting, and any button as a key, mouse button or macro
+- **Keyboards**: G-keys, M-keys, lighting effects, per-key colours and report rate
+- **Racing wheels**: rotation range, centering spring, force strength, rev lights and a live test
+- **Game profiles** that switch by themselves when you open a game
+- **Macros**: auto-clicker, repeat a key, key combo, or record your own
+- **Small**: one file of about 2 MB that sits in the tray and only redraws when something changes
 
-- Three styles: **Dark**, pure black **OLED**, and **Liquid Glass**, with your own accent colour
-- **Liquid Glass** puts your desktop wallpaper behind clear glass that bends it, with **Glass strength** and **Glow** sliders
-- **Zoom** from 67% to 150%: Ctrl + plus / minus, or Ctrl + mouse wheel
-- **Settings inside the window**, with a side list and search (Ctrl+F)
+## New in 2.2.0
 
-## ⬇️ Download
+<img src="docs/screenshots/tray-glass.png" alt="Tray menu in the Liquid Glass style" width="230" align="right">
+
+**Three styles**, picked at the bottom of the side panel or in **Settings → Appearance**:
+
+- **Dark**: clean charcoal with thin edges
+- **OLED**: pure black
+- **Liquid Glass**: clear glass over your desktop wallpaper that bends what's behind it, with **Glass strength** and **Glow** sliders
+
+Every style shares the new layout:
+
+- A floating side panel and one column of cards
+- Menus and dialogs that grow out of the button you clicked
+- A new tray menu and on-screen popup that match your style
+
+Your accent colour and **Zoom** (67% to 150%, Ctrl + plus / minus) work in all three. The full list is in [What's new](CHANGELOG.md).
+
+<br clear="right">
+
+## Download
 
 **[Get the latest release →](../../releases/latest)**
 
@@ -38,75 +56,45 @@
 | `PlumeSetup-x.y.z.exe` | You want a normal install: pick the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
 | `Plume-x.y.z.exe` | You want the portable version: one file, run it from anywhere. |
 
-Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your download (`Get-FileHash` in PowerShell). The app isn't code-signed, so SmartScreen may say *"Windows protected your PC"*: click **More info → Run anyway**.
+Windows 10/11, 64-bit. Already have Plume? It updates itself, or use **Settings → Updates**.
 
-## Files
+The app isn't code-signed, so SmartScreen may say *"Windows protected your PC"*: click **More info → Run anyway**. Each release has a `SHA256SUMS.txt`, so you can check your download with `Get-FileHash` in PowerShell.
 
-| File | What it does |
-|---|---|
-| `src/hidpp.cpp` | Talks to devices over HID++ 2.0 (USB cable, LIGHTSPEED, Bolt or Unifying receiver). |
-| `src/device.cpp` | Finds the mouse, reads what it supports (DPI ranges, polling rates, extra buttons), applies settings, battery, reconnects after sleep. |
-| `src/keyboards.cpp` | Keyboards: G-keys, M-keys, MR, F-key mode, report rate, battery. |
-| `src/lighting.cpp` | Lighting effects, per-key colours and brightness for keyboards and RGB mice. |
-| `src/wheels.cpp` | Racing wheels: rotation range, centering spring, force strength, rev lights, buttons, live test. |
-| `src/devicedb.cpp`, `src/art.cpp` | Which picture each device gets, and Plume's own drawings of mice, keyboards and wheels. |
-| `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
-| `src/theme.cpp` | The three styles (Dark, OLED, Liquid Glass) and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
-| `src/backdrop.cpp` | The picture behind Liquid Glass: your wallpaper, softened and kept dark enough to read on. |
-| `src/liquidglass.cpp` | The DirectX 11 Liquid Glass pass: refraction, blur and light on the edges. |
-| `src/motion.h`, `src/icons.h` | Animation timings and the line icon set. |
-| `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
-| `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
-| `src/ui.cpp`, `src/ui_devices.inc` | The window (Dear ImGui + DirectX 11): your devices, then each device's pages. Only draws when something changes. |
-| `CHANGELOG.md` | Version history, built into the app's *What's new* window. |
-| `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
-| `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), on-screen DPI popup, start with Windows. |
-| `src/trayflyout.cpp` | The tray menu (right-click the tray icon), drawn with Direct2D. |
-| `installer.nsi` | The setup wizard (NSIS). |
-| `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release when the installer script, release notes or workflow change on `main`. |
-| `tests/` | Theme, motion, icon, settings, shader and updater tests, plus a stress build that drives the window. |
+## Setup
 
-## Setup (about 2 minutes)
+1. **Quit G HUB** from its tray icon, or uninstall it. Two apps controlling the same mouse fight over its settings.
+2. **Install Plume** with `PlumeSetup-x.y.z.exe` and keep **Start with Windows** ticked.
+3. **Pick a device.** Plume opens on **Your devices** with every Logitech mouse, keyboard and racing wheel it has seen. Click one, and its pages show in the side panel.
+4. **Set your DPI** on **DPI & Speed**: up to 5 stages (the DPI button cycles them), a sniper DPI and the polling rate. The limits come from your mouse, so a PRO X SUPERLIGHT 2 goes to 32,000 DPI and 8000 Hz, and the first SUPERLIGHT to 25,600 DPI and 1000 Hz.
+5. **Add your games**: **Game profiles → New profile → Add a running program** (start the game first) or **Browse**. Plume switches to that profile while the game is in focus, then back to **Desktop**.
 
-### 1. Quit G HUB
-Close G HUB from its tray icon (or uninstall it). Two apps controlling the same mouse will fight over its settings.
+**Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up / down / cycle or DPI shift.
 
-### 2. Install
-Run `PlumeSetup-x.y.z.exe` from [Releases](../../releases/latest), choose a folder, keep **Start with Windows** ticked, click **Install**.
+**Macros**: **New macro**, pick a kind, then set how it runs (once per press, while held, or on / off) and the key or mouse button that starts it. Each macro has its own switch.
 
-### 3. Pick a device
-Plume opens on **Your devices**: every Logitech mouse, keyboard and racing wheel it has seen, connected or not. Click one to set it up; its pages show in the sidebar.
+**Tray menu**: right-click the tray icon for battery, profiles, DPI stages, updates, Settings and Exit. The keyboard works too (arrows, Enter, Esc).
 
-### 3b. Set your DPI
-Open Plume → **DPI & Speed**. Up to 5 DPI stages (the DPI button on the mouse cycles them), a sniper DPI, and the polling rate.
-Plume reads the limits from your mouse, so a PRO X SUPERLIGHT 2 shows up to 32,000 DPI and 8000 Hz while a SUPERLIGHT v1 shows 25,600 DPI and 1000 Hz.
+### Skipping dialogue in gacha games
 
-### 4. Add your games
-**Game profiles → New profile → Add running program** (start the game first) or **Browse for .exe**.
-When the game is in focus Plume switches to its profile, and the DPI & Speed page follows along. Leave the game and it goes back to **Desktop**.
+Plume comes with a **Skip dialogues (gacha)** macro for story quests with no Skip button. Point at the dialogue box and press **F8** to click 10 times a second; press **F8** again to stop. It also stops when you switch windows. Change the key or speed on the Macros page, or switch it off there.
 
-**Tray menu**: right-click the tray icon for a quick menu: battery, profiles, DPI stages, the two tray switches, updates, Open Plume, Settings and Exit. It works with the keyboard too (arrows, Enter, Esc).
-
-### 5. Buttons and macros
-**Buttons**: click a button on the mouse picture and choose a key, mouse button, macro, DPI up/down/cycle or DPI shift.
-**Macros**: every macro has an **On / Off** switch. **New macro** → pick *Auto-clicker*, *Spam a key*, *Key combo* or *Record your own*, then follow the three numbered steps: what it does, how it runs (once / while held / on-off), and the keyboard key or mouse button that starts it.
-
-**Skipping dialogue in gacha games**: Plume has a built-in **Skip dialogues (gacha)** macro for story quests and events with no Skip button. In the game, point at the dialogue box and press **F8** to start clicking (10 per second); press **F8** again to stop. It stops by itself if you switch windows. Change the key or speed on the Macros page, or switch it **Off** there if you don't want it (it can't be deleted). **HoYoverse games (Genshin Impact, Honkai: Star Rail, Zenless Zone Zero) run as administrator, so Plume must too**: use *Restart as administrator* on the macro, or turn on *Start with administrator rights*.
+**Genshin Impact, Honkai: Star Rail and Zenless Zone Zero run as administrator, so Plume must too**: use **Restart as administrator** on the macro, or turn on **Start with administrator rights** in Settings → Advanced.
 
 ## Settings
 
-Open **Settings** in the sidebar, the tray menu, or with Ctrl + comma. Look and colour are under **Appearance**.
+Open **Settings** from the side panel, the tray menu, or with Ctrl + comma. Ctrl + F searches them.
 
 | Setting | What it does | Default |
 |---|---|---|
 | Start with Windows | Starts quietly in the tray when you sign in | on |
-| Start with administrator rights | Needed for remaps and macros inside games that run as admin | off |
-| Automatic game profiles | Switch profiles when a linked game is in focus | on |
-| On-screen popup | Shows the new DPI or profile for a moment (hidden in exclusive fullscreen) | on |
-| Battery % in the tray icon | The tray icon shows the battery level instead of the logo | on |
+| Start minimized | Opening Plume yourself also goes straight to the tray | off |
 | Keep running in the tray | Closing the window keeps your settings working | on |
-| Update automatically | Checks this repo's Releases every 6 hours and installs new versions while you're not in a game | on |
+| Battery level in the tray icon | The tray icon shows the battery level instead of the feather | on |
+| Automatic game profiles | Switches profiles when a linked game is in focus | on |
+| On-screen popup | Shows the new DPI or profile for a moment (hidden in exclusive fullscreen) | on |
 | Hand control back to the mouse on exit | When Plume closes, the mouse goes back to its onboard profile | on |
+| Update automatically | Checks this repo's Releases every 6 hours and installs new versions while you're not in a game | on |
+| Start with administrator rights | Needed for remaps and macros inside games that run as admin | off |
 
 ## Supported devices
 
@@ -148,7 +136,17 @@ Every wheel gets a live test (steering, pedals, buttons) and its buttons can pre
 
 Plume draws its own pictures of each device family; they are not Logitech product photos.
 
-Tested in an emulator so far. If something doesn't work with your device, please [open an issue](../../issues) with its name (Settings page shows the HID++ features it found).
+Tested in an emulator so far. If something doesn't work with your device, please [open an issue](../../issues) with its name (**Settings → Devices & profiles** shows the HID++ features it found).
+
+## FAQ
+
+**Does it need Logitech drivers?** No, Windows' own HID driver is enough. The exception is force feedback *in games* on a racing wheel, which needs Logitech's wheel driver.
+
+**Will anti-cheat ban me?** Plume doesn't touch games. Some anti-cheats (Valorant's, for example) don't allow macros, so don't use macros there.
+
+**How do updates work?** Plume asks GitHub for the latest Release, downloads it, checks it against `SHA256SUMS.txt`, then replaces itself (or runs the installer silently if it lives in Program Files).
+
+**Where are my settings?** In `%APPDATA%\Plume\config.json`. **Settings → Backup & data → Open folder** takes you there.
 
 ## Build from source
 
@@ -162,12 +160,34 @@ makensis installer.nsi     # -> build/PlumeSetup-x.y.z.exe
 To publish a new version: bump the version in `installer.nsi`, `updater.nsi`, `src/app.h` and `res/plume.rc`, add it to `CHANGELOG.md`
 and `.github/RELEASE_NOTES.md`, and push to `main`. GitHub Actions builds both exe files, creates the `vX.Y.Z` tag and publishes the Release.
 
-## FAQ
+<details>
+<summary><b>What each source file does</b></summary>
 
-**Does it need Logitech drivers?** No. Windows' built-in HID driver is all it needs (force feedback *in games* on a racing wheel is the exception: that's Logitech's wheel driver).<br>
-**Will anti-cheat ban me?** Plume doesn't touch games. Some anti-cheats (e.g. Valorant) don't allow macros, so don't use macros there.<br>
-**How do updates work?** Plume asks GitHub for the latest Release, downloads it, checks it against the release's `SHA256SUMS.txt`, then replaces itself (or runs the installer silently if it lives in Program Files). Settings → Updates has the **Update** button; the tray menu has one too.<br>
-**Where are my settings?** `%APPDATA%\Plume\config.json`. Settings → *Open settings folder*.
+| File | What it does |
+|---|---|
+| `src/hidpp.cpp` | Talks to devices over HID++ 2.0 (USB cable, LIGHTSPEED, Bolt or Unifying receiver). |
+| `src/device.cpp` | Finds the mouse, reads what it supports (DPI ranges, polling rates, extra buttons), applies settings, battery, reconnects after sleep. |
+| `src/keyboards.cpp` | Keyboards: G-keys, M-keys, MR, F-key mode, report rate, battery. |
+| `src/lighting.cpp` | Lighting effects, per-key colours and brightness for keyboards and RGB mice. |
+| `src/wheels.cpp` | Racing wheels: rotation range, centering spring, force strength, rev lights, buttons, live test. |
+| `src/devicedb.cpp`, `src/art.cpp` | Which picture each device gets, and Plume's own drawings of mice, keyboards and wheels. |
+| `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
+| `src/theme.cpp` | The three styles (Dark, OLED, Liquid Glass) and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
+| `src/backdrop.cpp` | The picture behind Liquid Glass: your wallpaper, softened and kept dark enough to read on. |
+| `src/liquidglass.cpp` | The DirectX 11 Liquid Glass pass: refraction, blur and light on the edges. |
+| `src/motion.h`, `src/icons.h` | Animation timings and the line icon set. |
+| `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |
+| `src/actions.cpp` | Macro engine: plays keys and clicks with ~0.1 ms timing. |
+| `src/ui.cpp`, `src/ui_devices.inc` | The window (Dear ImGui + DirectX 11): your devices, then each device's pages. Only draws when something changes. |
+| `CHANGELOG.md` | Version history, built into the app's *What's new* window. |
+| `src/updater.cpp` | Checks GitHub Releases, downloads and verifies the new version, installs it. |
+| `src/app.cpp`, `src/trayicon.cpp` | Tray icon (can show battery %), on-screen DPI popup, start with Windows. |
+| `src/trayflyout.cpp` | The tray menu (right-click the tray icon), drawn with Direct2D. |
+| `installer.nsi` | The setup wizard (NSIS). |
+| `.github/workflows/release.yml` | Builds Plume on GitHub and publishes a Release when the installer script, release notes or workflow change on `main`. |
+| `tests/` | Theme, motion, icon, settings, shader and updater tests, plus a stress build that drives the window. |
+
+</details>
 
 ## Thanks
 
