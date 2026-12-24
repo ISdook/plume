@@ -1,10 +1,13 @@
-// The tray menu: a dark flyout in Plume's style, drawn with Direct2D into a per-pixel-alpha window
-// (rounded corners and a soft shadow on Windows 10 and 11). Everything runs on the tray thread.
-// The drawing resources only exist while it is open.
+// The tray menu and the small on-screen popup ("Game · 1600 DPI"), in the main window's Liquid Glass look and motion.
+// Both are per-pixel-alpha windows: Direct2D paints the pane and its text into a bitmap, then softglass.h lays the
+// glass over it (the edge light, the hover lens, the sliding drops), bending what is under it. Everything runs on the
+// tray thread; the drawing resources only exist while one of them is on screen.
 #include "app.h"
 #include "updater.h"
 #include "theme.h"
 #include "icons.h"
+#include "motion.h"
+#include "softglass.h"
 #include <d2d1.h>
 #include <wincodec.h>
 #include <dwrite.h>
@@ -19,40 +22,28 @@ using namespace app;
 
 namespace {
 
-// palette: the main window's theme (theme.h), loaded every time the flyout is laid out
-uint32_t BG, PANEL, HOVER, PRESS, LINE, EDGE, TEXT, TEXT_SOFT, MUTED, DIM, CHIP, GREEN, AMBER, RED, TOGGLE_OFF;
-uint32_t ACCENT,   // accent fill
-    ACCENT_HI,     // accent fill, hovered
-    ACCENT_DOWN,   // accent fill, pressed
-    ACCENT_TX,     // accent as text / icons / focus outline
-    ON_ACCENT,     // text on an accent fill
-    EXIT_HOT, EXIT_DOWN;
+theme::Palette T;       // the main window's theme, loaded for every frame
+bool g_liquid = false;  // Glass style: Liquid (glass drops), or Frosted / Solid (plain translucent shapes)
+bool g_oled = false, g_solid = false;
 const uint32_t WHITE = 0xFFFFFF;
 void loadPalette() {
-    theme::Palette t = theme::current();
-    // OLED: the flyout floats over the desktop, so it is smoked glass rather than a black slab
-    BG = t.mode == theme::Oled ? t.popup : t.bg, PANEL = t.card, HOVER = t.frameHover, PRESS = t.accentSubtle;
-    LINE = t.divider, EDGE = t.border, TEXT = t.text, TEXT_SOFT = t.textSoft, MUTED = t.muted, DIM = t.dim, CHIP = t.frame;
-    GREEN = t.green, AMBER = t.amber, RED = t.red, TOGGLE_OFF = t.toggleOff;
-    ACCENT = t.accent, ACCENT_HI = t.accentHover, ACCENT_DOWN = t.accentActive, ACCENT_TX = t.accentText, ON_ACCENT = t.onAccent;
-    EXIT_HOT = t.dangerBg, EXIT_DOWN = t.dangerHover;
+    T = theme::current();
+    g_liquid = T.glass == theme::Liquid, g_oled = T.mode == theme::Oled, g_solid = T.glass == theme::Solid;
 }
-// the same stroke icons as the main window (icons.h), drawn with Direct2D
-const icons::Id IC_DESKTOP = icons::Monitor, IC_GAME = icons::Gamepad, IC_CHECK = icons::Check, IC_MORE = icons::More,
-                IC_AUTO = icons::Auto, IC_BATTERY = icons::Battery, IC_DOWNLOAD = icons::Download, IC_SYNC = icons::Refresh,
-                IC_OPEN = icons::External, IC_POWER = icons::Power, IC_BOLT = icons::Bolt, IC_GEAR = icons::Gear;
 
 enum Kind { K_NONE, K_HEADER, K_PROFILE, K_MORE, K_STAGE, K_AUTO, K_BATT, K_UPDATE, K_CHECK, K_OPEN, K_SETTINGS, K_EXIT };
 struct Item {
     Kind kind;
     int arg;
-    D2D1_RECT_F r;
+    D2D1_RECT_F r;  // px, from the panel's top left
+    float rad;      // of the hover lens, DIPs
 };
 
 struct Snap {
     struct P {
         int id;
         std::wstring name;
+        bool operator==(const P& o) const { return id == o.id && name == o.name; }
     };
     std::vector<P> profiles;
     int activeId = 1;
@@ -64,52 +55,80 @@ struct Snap {
     int battery = -1;
     bool charging = false;
     updater::Status up;
+    bool operator==(const Snap& o) const {
+        return profiles == o.profiles && activeId == o.activeId && stages == o.stages && stage == o.stage && dpi == o.dpi &&
+               autoSwitch == o.autoSwitch && trayBattery == o.trayBattery && devState == o.devState && devName == o.devName &&
+               via == o.via && battery == o.battery && charging == o.charging && up.state == o.up.state &&
+               up.latest == o.up.latest && up.progress == o.up.progress;
+    }
 };
 
 const int MAX_PROFILES = 6;
-const float W = 336, MARGIN = 20, PAD = 12;  // panel width, shadow margin and inner padding (DIPs)
+const float W = 304, PAD = 7;  // panel width and inner padding (DIPs)
+const float MARGIN = 36;       // room around it for the shadow and for a drop that overshoots
 
-HWND g_wnd = nullptr;
+HWND g_wnd = nullptr, g_popWnd = nullptr;
 ID2D1Factory* g_d2d = nullptr;
 IDWriteFactory* g_dw = nullptr;
 ID2D1DCRenderTarget* g_rt = nullptr;
 ID2D1SolidColorBrush* g_br = nullptr;
 ID2D1StrokeStyle* g_round = nullptr;  // round caps and joins for icon strokes
-std::map<int, IDWriteTextFormat*> g_fmt;  // size*10 + weight flag
+std::map<int, IDWriteTextFormat*> g_fmt;  // by size, weight and DPI
 IDWriteInlineObject* g_ellipsis = nullptr;
 std::wstring g_textFont = L"Segoe UI";
-HDC g_mem = nullptr;
-HBITMAP g_dib = nullptr, g_oldBmp = nullptr;
-int g_dibW = 0, g_dibH = 0;
 ID2D1Bitmap* g_feather = nullptr;  // the header's feather (see feather())
 int g_featherPx = 0, g_featherFailedPx = 0;
 
-float s = 1;                // DPI scale
+float s = 1;                // DPI scale of what is being painted
+float g_menuS = 1;          // the menu's
 POINT g_panelPos{};         // top-left of the panel on screen (pixels)
-int g_dir = 1;              // taskbar side the panel slides away from: 0 top, 1 bottom, 2 left, 3 right
+D2D1_POINT_2F g_seed{};     // where the menu's drop swells from and drains back to (DIPs in the panel): by the tray icon
 float g_height = 400;       // panel height (DIPs)
 std::vector<Item> g_items;
 int g_hot = -1, g_pressed = -1, g_focus = -1;
 bool g_kbd = false, g_tracking = false;
-float g_appear = 0, g_tAuto = 0, g_tBatt = 0;
-ULONGLONG g_openedAt = 0, g_lastFrame = 0, g_closedAt = 0;
+bool g_shown = false, g_closing = false;
+float g_mouseX = 0, g_pressX = 0;  // px in the panel
+bool g_dragStage = false;
+ULONGLONG g_openedAt = 0, g_closedAt = 0;
 int g_pendStage = -1;
 ULONGLONG g_pendUntil = 0;
 Snap g_snap;
 
-enum { TIMER_REFRESH = 1, TIMER_ANIM = 2 };
+enum { TIMER_REFRESH = 1, TIMER_ANIM = 2, TIMER_HOLD = 3 };
 
 template <class T> void release(T*& p) {
     if (p) p->Release();
     p = nullptr;
 }
 
+// ---------------------------------------------------------------- motion: the same springs as the main window
+struct Stage {  // the menu's springs, or the popup's
+    motion::Springs sp;
+    uint64_t frame = 0;
+    ULONGLONG last = 0;
+    float dt = 0.016f;
+    bool moving = false;
+    // f: how fast (rad/s), z: damping, under 1 overshoots a little
+    float get(uint32_t id, float to, float f, float z, const float* from = nullptr) {
+        return sp.get(id, to, theme::motionEnabled() ? f : 0.f, z, dt, frame, &moving, from);
+    }
+};
+Stage g_menuSt, g_popSt;
+Stage* g_st = &g_menuSt;
+enum Spr { S_X = 1, S_Y, S_W, S_H, S_A, S_T, S_HOT, S_TICK, S_ON, S_HELD, S_PRESS, S_LX, S_LY, S_LW, S_LH, S_LA, S_LP };
+uint32_t sid(Spr what, int kind = 0, int arg = 0) { return (uint32_t)what << 24 | (uint32_t)kind << 16 | (uint32_t)(arg & 0xFFFF); }
+float sat(float v) { return std::clamp(v, 0.f, 1.f); }
+float mixf(float a, float b, float t) { return a + (b - a) * t; }
+
+// ---------------------------------------------------------------- drawing resources
+float g_fade = 1;  // how far the content has faded in
 D2D1_COLOR_F col(uint32_t c, float a = 1) {
     return D2D1::ColorF(((c >> 16) & 255) / 255.f, ((c >> 8) & 255) / 255.f, (c & 255) / 255.f, a);
 }
+D2D1_COLOR_F ink(uint32_t c, float a = 1) { return col(c, a * g_fade); }
 D2D1_RECT_F rc(float x, float y, float w, float h) { return D2D1::RectF(x * s, y * s, (x + w) * s, (y + h) * s); }
 bool inside(const D2D1_RECT_F& r, float x, float y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; }
-float ease(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
 
 bool hasFamily(const wchar_t* name) {
     IDWriteFontCollection* fc = nullptr;
@@ -138,7 +157,7 @@ bool initFactories() {
 
 // weight: 0 regular, 1 semibold
 IDWriteTextFormat* fmt(float size, int weight) {
-    int key = (int)std::lround(size * 10) * 4 + weight;
+    int key = ((int)std::lround(size * 10) * 4 + weight) * 1024 + (int)std::lround(s * 96);
     auto it = g_fmt.find(key);
     if (it != g_fmt.end()) return it->second;
     IDWriteTextFormat* f = nullptr;
@@ -179,6 +198,45 @@ IDWriteTextFormat* fmt(float size, int weight) {
     return f;
 }
 
+struct Dib {  // a 32-bit top-down bitmap with premultiplied alpha
+    HDC dc = nullptr;
+    HBITMAP bmp = nullptr, old = nullptr;
+    uint32_t* bits = nullptr;
+    int w = 0, h = 0;
+    void free() {
+        if (dc) {
+            SelectObject(dc, old);
+            DeleteObject(bmp);
+            DeleteDC(dc);
+        }
+        *this = {};
+    }
+    bool ensure(int nw, int nh) {
+        if (dc && nw == w && nh == h) return true;
+        free();
+        BITMAPINFO bi{};
+        bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
+        bi.bmiHeader.biWidth = nw;
+        bi.bmiHeader.biHeight = -nh;
+        bi.bmiHeader.biPlanes = 1;
+        bi.bmiHeader.biBitCount = 32;
+        HDC screen = GetDC(nullptr);
+        dc = CreateCompatibleDC(screen);
+        ReleaseDC(nullptr, screen);
+        bmp = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, (void**)&bits, nullptr, 0);
+        if (!dc || !bmp) {
+            if (bmp) DeleteObject(bmp);
+            if (dc) DeleteDC(dc);
+            *this = {};
+            return false;
+        }
+        old = (HBITMAP)SelectObject(dc, bmp);
+        w = nw, h = nh;
+        return true;
+    }
+};
+Dib g_menuDib, g_popDib;
+
 void releaseDrawing() {
     for (auto& kv : g_fmt)
         if (kv.second) kv.second->Release();
@@ -188,14 +246,6 @@ void releaseDrawing() {
     g_featherPx = g_featherFailedPx = 0;
     release(g_br);
     release(g_rt);
-    if (g_mem) {
-        SelectObject(g_mem, g_oldBmp);
-        DeleteObject(g_dib);
-        DeleteDC(g_mem);
-    }
-    g_mem = nullptr;
-    g_dib = nullptr;
-    g_dibW = g_dibH = 0;
 }
 
 bool ensureTarget() {
@@ -206,32 +256,6 @@ bool ensureTarget() {
     g_rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);  // ClearType needs an opaque target
     g_rt->CreateSolidColorBrush(col(WHITE), &g_br);
     return g_br != nullptr;
-}
-
-bool ensureDib(int w, int h) {
-    if (g_mem && w == g_dibW && h == g_dibH) return true;
-    if (g_mem) {
-        SelectObject(g_mem, g_oldBmp);
-        DeleteObject(g_dib);
-        DeleteDC(g_mem);
-        g_mem = nullptr;
-    }
-    BITMAPINFO bi{};
-    bi.bmiHeader.biSize = sizeof(bi.bmiHeader);
-    bi.bmiHeader.biWidth = w;
-    bi.bmiHeader.biHeight = -h;
-    bi.bmiHeader.biPlanes = 1;
-    bi.bmiHeader.biBitCount = 32;
-    void* bits = nullptr;
-    HDC screen = GetDC(nullptr);
-    g_mem = CreateCompatibleDC(screen);
-    ReleaseDC(nullptr, screen);
-    g_dib = CreateDIBSection(g_mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!g_mem || !g_dib) return false;
-    g_oldBmp = (HBITMAP)SelectObject(g_mem, g_dib);
-    g_dibW = w;
-    g_dibH = h;
-    return true;
 }
 
 Snap takeSnap() {
@@ -267,14 +291,15 @@ Snap takeSnap() {
 
 // ---------------------------------------------------------------- drawing helpers
 void fill(const D2D1_RECT_F& r, float rad, uint32_t c, float a = 1) {
-    g_br->SetColor(col(c, a));
+    g_br->SetColor(ink(c, a));
     g_rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br);
 }
 void stroke(const D2D1_RECT_F& r, float rad, uint32_t c, float a = 1, float w = 1) {
-    g_br->SetColor(col(c, a));
+    g_br->SetColor(ink(c, a));
     g_rt->DrawRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br, w * s);
 }
 D2D1_RECT_F inset(const D2D1_RECT_F& r, float px) { return D2D1::RectF(r.left + px, r.top + px, r.right - px, r.bottom - px); }
+D2D1_RECT_F grown(const D2D1_RECT_F& r, float dx, float dy) { return D2D1::RectF(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy); }
 
 // Gradients (all in pixels). Direct2D paints them with gradient brushes. g_softGrad is only set by the demo build's
 // pictures (tests run under Wine, whose Direct2D ignores a gradient's transparency): the same gradients are then
@@ -341,75 +366,81 @@ void gradFill(const D2D1_RECT_F& r, float radPx, bool radial, D2D1_POINT_2F p0, 
             g_rt->FillRectangle(D2D1::RectF(x, y, std::min(x + c, r.right), std::min(y + c, r.bottom)), g_br);
         }
 }
-// Strokes the rounded rectangle r with a linear gradient from p0 to p1 (the stroke is centred on r's edge).
-void gradStroke(const D2D1_RECT_F& r, float radPx, D2D1_POINT_2F p0, D2D1_POINT_2F p1, const Stop* st, int n, float width) {
-    if (!g_softGrad) {
-        ID2D1GradientStopCollection* sc = stops(st, n);
-        ID2D1LinearGradientBrush* b = nullptr;
-        if (sc && SUCCEEDED(g_rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(p0, p1), sc, &b)))
-            g_rt->DrawRoundedRectangle(D2D1::RoundedRect(r, radPx, radPx), b, width);
-        release(b);
-        release(sc);
+
+// ---- glass: shapes are queued while Direct2D draws, and laid over the finished picture in that order
+std::vector<softglass::Shape> g_glass;
+std::vector<uint32_t> g_glassTmp;
+float g_glassX = 0, g_glassY = 0;  // the content's offset in the bitmap (px)
+float g_riseY = 0;                 // and how far below its place the current row still is
+softglass::Shape edgeLight(const D2D1_RECT_F& r, float rad) {
+    softglass::Shape g;
+    g.x0 = r.left + g_glassX, g.y0 = r.top + g_glassY + g_riseY, g.x1 = r.right + g_glassX, g.y1 = r.bottom + g_glassY + g_riseY, g.radius = rad * s;
+    // as lgShape() in ui.cpp; at Glass strength 0 a faint line stays, as the outline
+    g.top = 0.24f + T.lgSpecTop * 1.3f, g.bottom = 0.15f + T.lgSpecBottom * 1.7f, g.rim = 0.07f + T.lgRim * 0.15f;
+    g.line = 1.1f * std::max(1.f, s), g.alpha = g_fade;
+    return g;
+}
+// A clear drop of glass over what is already drawn (glassDrop() in ui.cpp): the hover lens and the sliding part of
+// the switches and the DPI stages. `fill` is how white it is, `zoom` magnifies, `bend` is how strongly the edge bends.
+struct Drop {
+    float fill = 0.15f, zoom = 1.f, bend = 1.f, alpha = 1.f;
+};
+void drop(const D2D1_RECT_F& r, float rad, const Drop& d) {
+    if (d.alpha <= 0.01f || r.right - r.left < 1 || r.bottom - r.top < 1) return;
+    float hh = (r.bottom - r.top) / 2;
+    rad = std::min({rad, hh / s, (r.right - r.left) / 2 / s});
+    if (!g_liquid) {
+        fill(r, rad, WHITE, sat(d.fill > 0.5f ? d.fill : std::max(d.fill, 0.12f)) * d.alpha);
+        if (d.fill < 0.9f) stroke(inset(r, 0.5f), rad, T.hairline, T.popupHairlineAlpha / 255.f * d.alpha);
         return;
     }
-    float dx = p1.x - p0.x, dy = p1.y - p0.y, l2 = std::max(1e-3f, dx * dx + dy * dy);
-    auto dot = [&](float x, float y) {
-        D2D1_COLOR_F k = sample(st, n, ((x - p0.x) * dx + (y - p0.y) * dy) / l2);
-        if (k.a < 0.002f) return;
-        g_br->SetColor(k);
-        g_rt->FillRectangle(D2D1::RectF(x - width / 2, y - width / 2, x + width / 2, y + width / 2), g_br);
-    };
-    float rad = std::min(radPx, std::min(r.right - r.left, r.bottom - r.top) / 2), step = std::max(0.5f, width);
-    for (float x = r.left + rad; x < r.right - rad; x += step) dot(x, r.top), dot(x, r.bottom);
-    for (float y = r.top + rad; y < r.bottom - rad; y += step) dot(r.left, y), dot(r.right, y);
-    const float pi = 3.14159265f;
-    float da = step / std::max(1.f, rad);
-    struct C {
-        float x, y, a0;
-    } cs[4] = {{r.left + rad, r.top + rad, pi}, {r.right - rad, r.top + rad, 1.5f * pi}, {r.right - rad, r.bottom - rad, 0},
-               {r.left + rad, r.bottom - rad, 0.5f * pi}};
-    for (const C& k : cs)
-        for (float a = 0; a < pi / 2; a += da) dot(k.x + std::cos(k.a0 + a) * rad, k.y + std::sin(k.a0 + a) * rad);
+    softglass::Shape g = edgeLight(r, rad);
+    g.bezel = std::min(hh * 0.55f, 12 * s);
+    g.refract = g.bezel * 1.25f * d.bend * (0.45f + 0.55f * std::min(1.f, T.lgStrength));
+    // a wide drop magnifies less, so what is near its ends isn't pushed out of it
+    g.zoom = std::min(d.zoom, 1 + 10 * s / (r.right - r.left)), g.fill = sat(d.fill), g.line = 0.95f * std::max(1.f, s), g.alpha = d.alpha * g_fade;
+    float k = mixf(1.f, 0.35f, g.fill) * mixf(0.55f, 1.f, sat(d.bend));
+    g.top *= k, g.bottom *= k, g.rim *= k;
+    g.shadow = 0.16f * sat(d.fill + d.bend * 0.5f), g.shadowR = 3 * s;
+    g_glass.push_back(g);
 }
-// A straight line with a gradient along it.
-void gradLine(D2D1_POINT_2F a, D2D1_POINT_2F b, const Stop* st, int n, float width) {
-    if (!g_softGrad) {
-        ID2D1GradientStopCollection* sc = stops(st, n);
-        ID2D1LinearGradientBrush* br = nullptr;
-        if (sc && SUCCEEDED(g_rt->CreateLinearGradientBrush(D2D1::LinearGradientBrushProperties(a, b), sc, &br))) g_rt->DrawLine(a, b, br, width);
-        release(br);
-        release(sc);
-        return;
+// The pane a menu or popup is drawn on (r in the bitmap's px): its shadow, smoke, Glow and edge.
+void pane(const D2D1_RECT_F& r, float rad) {
+    // Dark lets a little of the desktop through (Windows can't blur behind this kind of window); OLED is pure black
+    g_br->SetColor(ink(g_oled ? 0x000000 : g_solid ? T.popup : theme::mix(T.bg, T.popup, 0.5f), g_oled || g_solid ? 1.f : 0.95f));
+    g_rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br);
+    float w = r.right - r.left, h = r.bottom - r.top;
+    if (g_liquid && T.ambientAlpha > 0) {
+        float a = T.ambientAlpha / 255.f;
+        if (!g_oled) {  // Glow: the main window's light behind the glass, from the top left and the bottom right
+            const Stop p1[3] = {{0.f, T.ambient, a * 0.7f}, {0.55f, T.ambient, a * 0.28f}, {1.f, T.ambient, 0}};
+            gradFill(r, rad * s, true, D2D1::Point2F(r.left + w * 0.18f, r.top + h * 0.1f), {}, w * 0.95f, w * 0.85f, p1, 3);
+            const Stop p2[2] = {{0.f, T.ambient, a * 0.4f}, {1.f, T.ambient, 0}};
+            gradFill(r, rad * s, true, D2D1::Point2F(r.right - w * 0.1f, r.bottom - h * 0.08f), {}, w * 0.8f, w * 0.7f, p2, 2);
+        } else {  // OLED: no lit areas, only a thin halo just inside the edge
+            stroke(inset(r, 2.f * s), rad - 2, T.ambient, a * 0.8f, 1.5f);
+            stroke(inset(r, 3.5f * s), rad - 3.5f, T.ambient, a * 0.35f, 1.5f);
+        }
     }
-    float len = std::hypot(b.x - a.x, b.y - a.y);
-    for (float d = 0; d <= len; d += 1) {
-        float t = len > 0 ? d / len : 0;
-        D2D1_COLOR_F k = sample(st, n, t);
-        if (k.a < 0.002f) continue;
-        g_br->SetColor(k);
-        float x = a.x + (b.x - a.x) * t, y = a.y + (b.y - a.y) * t;
-        g_rt->FillRectangle(D2D1::RectF(x - 0.5f, y - width / 2, x + 0.5f, y + width / 2), g_br);
-    }
+    if (!g_liquid) stroke(inset(r, 0.5f), rad, T.hairline, T.popupHairlineAlpha / 255.f);
+    softglass::Shape g = edgeLight(r, rad);
+    if (!g_liquid) g.top = g.bottom = g.rim = 0;
+    else g.lift = 0.045f * (0.4f + 0.6f * T.lgStrength), g.bezel = 26 * s;
+    g.shadow = 0.42f, g.shadowR = 8 * s;
+    g_glass.push_back(g);
 }
-// Liquid Glass rim on a rounded rectangle (px): light from the upper left catching the top-left bevel at `top`,
-// fading through the sides to the softer bottom-right bounce at `bottom` (white alphas 0..1).
-void glassRim(const D2D1_RECT_F& r, float radPx, float top, float bottom, float width = 1) {
-    if (top <= 0 && bottom <= 0) return;
-    const Stop st[4] = {{0.f, WHITE, top}, {0.42f, WHITE, 0}, {0.62f, WHITE, 0}, {1.f, WHITE, bottom}};
-    float in = width * 0.5f;
-    gradStroke(inset(r, in), std::max(0.f, radPx - in), D2D1::Point2F(r.left, r.top), D2D1::Point2F(r.right, r.bottom), st, 4, width);
+void layGlass(const Dib& d) {
+    GdiFlush();
+    for (const softglass::Shape& g : g_glass) softglass::draw({d.bits, d.w, d.h}, g, g_glassTmp);
+    g_glass.clear();
 }
-bool g_liquid = false;  // the main window's glass style is Liquid Glass (set with the palette)
-bool g_oled = false, g_solid = false;
-float g_specTop = 0, g_specBottom = 0;
-int g_hairA = 28, g_hoverA = 12;
 
 void text(const std::wstring& t, float size, int weight, const D2D1_RECT_F& r, uint32_t c,
           DWRITE_TEXT_ALIGNMENT al = DWRITE_TEXT_ALIGNMENT_LEADING, float a = 1) {
     IDWriteTextFormat* f = fmt(size, weight);
     if (!f) return;
     f->SetTextAlignment(al);
-    g_br->SetColor(col(c, a));
+    g_br->SetColor(ink(c, a));
     g_rt->DrawText(t.c_str(), (UINT32)t.size(), f, r, g_br, D2D1_DRAW_TEXT_OPTIONS_CLIP);
 }
 float textWidth(const std::wstring& t, float size, int weight) {
@@ -426,7 +457,7 @@ void icon(icons::Id id, float size, float cx, float cy, uint32_t c, float a = 1)
     float k = size / 24.f * s, ox = (cx - size / 2) * s, oy = (cy - size / 2) * s;
     float w = std::max(1.25f * s, icons::kStroke * k);
     auto P = [&](float x, float y) { return D2D1::Point2F(ox + x * k, oy + y * k); };
-    g_br->SetColor(col(c, a));
+    g_br->SetColor(ink(c, a));
     for (const icons::Prim& p : icons::shape(id)) {
         switch (p.t) {
             case icons::Prim::Line:
@@ -506,33 +537,6 @@ ID2D1Bitmap* feather(int px) {
     g_featherPx = px, g_featherFailedPx = 0;
     return g_feather;
 }
-
-void line(float x0, float y, float x1) {
-    g_br->SetColor(col(LINE));
-    g_rt->DrawLine(D2D1::Point2F(x0 * s, (y + 0.5f) * s), D2D1::Point2F(x1 * s, (y + 0.5f) * s), g_br, 1 * s);
-}
-// a section heading over a card, as in Settings: small capitals on the left, an optional note on the right
-void sectionLabel(float y, const std::wstring& left, const std::wstring& right) {
-    text(left, 11.5f, 1, rc(PAD + 8, y, 150, 18), DIM);
-    if (!right.empty()) text(right, 12.5f, 0, rc(W - PAD - 8 - 170, y, 170, 18), DIM, DWRITE_TEXT_ALIGNMENT_TRAILING);
-}
-// a card that groups rows (r in pixels): faint glass with a hairline, as Settings' cards; OLED stays black
-void card(const D2D1_RECT_F& r) {
-    float rad = 14;
-    if (!g_oled) fill(r, rad, WHITE, g_solid ? 0.05f : 0.035f);
-    stroke(inset(r, 0.5f), rad, WHITE, g_hairA / 255.f * 0.8f, 1);
-    if (g_liquid) glassRim(inset(r, 1), rad * s - 1, g_specTop * 0.55f, g_specBottom * 0.5f, std::max(1.f, s));
-}
-void toggleSwitch(float x, float y, float t) {  // 40 x 22, t = 0 off .. 1 on (Settings' switch, a little smaller)
-    D2D1_COLOR_F off = col(TOGGLE_OFF), on = col(ACCENT);
-    D2D1_COLOR_F m{off.r + (on.r - off.r) * t, off.g + (on.g - off.g) * t, off.b + (on.b - off.b) * t, 1};
-    g_br->SetColor(m);
-    g_rt->FillRoundedRectangle(D2D1::RoundedRect(rc(x, y, 40, 22), 11 * s, 11 * s), g_br);
-    if (g_liquid) glassRim(rc(x, y, 40, 22), 11 * s, g_specTop * 0.6f, g_specBottom * 0.5f, std::max(1.f, s));
-    g_br->SetColor(col(theme::mix(0xE8EAEE, ON_ACCENT == WHITE ? WHITE : 0xF4F5F7, t)));
-    float cx = x + 11 + t * 18;
-    g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx * s, (y + 11) * s), 8 * s, 8 * s), g_br);
-}
 void battery(float x, float y, int pct, uint32_t c) {  // 20 x 10 body + nub
     stroke(rc(x, y, 18, 10), 2.5f, c, 0.9f, 1.3f);
     fill(rc(x + 18.5f, y + 3, 2, 4), 1, c, 0.9f);
@@ -540,403 +544,422 @@ void battery(float x, float y, int pct, uint32_t c) {  // 20 x 10 body + nub
     if (w > 0.5f) fill(rc(x + 2, y + 2, w, 6), 1.2f, c);
 }
 
-// ---------------------------------------------------------------- layout + paint (one pass)
-// The same look as the main window's Settings: rows grouped on glass cards with hairlines, small-capital headings,
-// pill buttons and switches, the steel-blue (or chosen) accent, and the app's own feather in the header.
-// With draw=false it only computes g_items and the panel height.
+// ---------------------------------------------------------------- the menu: layout + paint (one pass)
+// A single pane, as every menu in the main window: rows with a tick in front of the chosen one, small grey notes, thin
+// lines between groups, a segmented control for the DPI stages, switches and pill buttons. With draw=false it only
+// computes g_items and the panel height.
 void build(const Snap& n, bool draw) {
-    loadPalette();
     g_items.clear();
-    auto add = [&](Kind k, int arg, D2D1_RECT_F r) {
-        g_items.push_back({k, arg, r});
+    float y = PAD;
+    int order = 0;  // rows rise into place one after the other as the menu opens
+    auto add = [&](Kind k, int arg, D2D1_RECT_F r, float rad) {
+        g_items.push_back({k, arg, r, rad});
         return (int)g_items.size() - 1;
     };
-    // a row's hover / press / focus pill; `base` drawn when it is neither (the active profile, say)
-    auto rowBg = [&](int idx, float rad, uint32_t base = 0, float baseA = 0) {
-        if (!draw) return;
-        const Item& it = g_items[idx];
-        bool hot = idx == g_hot, pressed = idx == g_pressed && hot;
-        if (pressed) fill(it.r, rad, WHITE, (g_hoverA + 10) / 255.f);
-        else if (hot) fill(it.r, rad, WHITE, g_hoverA / 255.f);
-        else if (baseA > 0) fill(it.r, rad, base, baseA);
-        if (g_liquid && (hot || pressed)) glassRim(it.r, rad * s, g_specTop * 0.9f, g_specBottom * 0.8f, std::max(1.f, s));
-        if (g_kbd && idx == g_focus) stroke(it.r, rad, ACCENT_TX, 1, 1.5f);
+    auto rise = [&] {
+        g_riseY = draw ? std::round((1 - g_fade) * (6 + order * 3.5f) * s) : 0.f;
+        if (draw) g_rt->SetTransform(D2D1::Matrix3x2F::Translation(g_glassX, g_glassY + g_riseY));
+        ++order;
     };
-    const float cx0 = PAD, cw = W - 2 * PAD;  // cards' left edge and width
-    float y = PAD;
+    auto hotness = [&](int i) {  // 0..1: how lit a row is, from the pointer or the keyboard
+        const Item& it = g_items[i];
+        return sat(g_st->get(sid(S_HOT, it.kind, it.arg), i == g_hot || (g_kbd && i == g_focus) ? 1.f : 0.f, 20.f, 0.7f));
+    };
+    auto note = [&](const wchar_t* left, const std::wstring& right) {
+        rise();
+        if (draw) {
+            text(left, 12, 0, rc(PAD + 11, y, 150, 22), T.muted);
+            if (!right.empty()) text(right, 12, 0, rc(W - PAD - 11 - 170, y, 170, 22), T.muted, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        y += 24;
+    };
+    auto line = [&] {
+        if (draw) {
+            g_br->SetColor(ink(WHITE, 0.16f));
+            float ly = std::round((y + 5) * s), lh = std::max(1.f, std::floor(s));
+            g_rt->FillRectangle(D2D1::RectF((PAD + 9) * s, ly, (W - PAD - 9) * s, ly + lh), g_br);
+        }
+        y += 11;
+    };
+    // one row of a menu: label from x = 32 (room for the tick) or from the left edge, a grey hint on the right
+    auto row = [&](Kind k, int arg, const std::wstring& label, bool ticked, bool indent, const std::wstring& hint, uint32_t hintC, float h) {
+        rise();
+        int i = add(k, arg, rc(PAD, y, W - 2 * PAD, h), 12);
+        if (draw) {
+            float hv = k == K_NONE ? 0.f : hotness(i);
+            float ck = g_st->get(sid(S_TICK, k, arg), ticked ? 1.f : 0.f, 18.f, 0.55f);
+            if (ck > 0.02f) icon(icons::Check, 15 * std::min(ck, 1.2f), PAD + 17, y + h / 2, T.text, sat(ck));
+            float hw = hint.empty() ? 0 : textWidth(hint, 12.5f, 0) + 8;
+            float x = PAD + (indent ? 32 : 11) + hv * 2;
+            text(label, 14, ticked ? 1 : 0, rc(x, y, W - PAD - 11 - hw - x, h), theme::mix(T.textSoft, T.text, std::max(hv, sat(ck))));
+            if (hw > 0) text(hint, 12.5f, 0, rc(W - PAD - 11 - hw, y, hw, h), hintC, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        }
+        y += h;
+        return i;
+    };
 
     // header: the feather, name, mouse, battery
     {
-        int i = add(K_HEADER, 0, rc(cx0, y, cw, 56));
-        rowBg(i, 12);
+        rise();
+        int i = add(K_HEADER, 0, rc(PAD, y, W - 2 * PAD, 52), 13);
         if (draw) {
-            int fp = (int)std::lround(30 * s);
+            hotness(i);
+            int fp = (int)std::lround(28 * s);
             if (ID2D1Bitmap* fb = feather(fp)) {
-                float fx = std::round((cx0 + 12) * s), fy = std::round((y + 28) * s - fp / 2.f);
-                g_rt->DrawBitmap(fb, D2D1::RectF(fx, fy, fx + fp, fy + fp), 1.f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                float fx = std::round((PAD + 9) * s), fy = std::round((y + 26) * s - fp / 2.f);
+                g_rt->DrawBitmap(fb, D2D1::RectF(fx, fy, fx + fp, fy + fp), g_fade, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
             } else {
-                icon(icons::Mark, 26, cx0 + 27, y + 28, TEXT);
+                icon(icons::Mark, 24, PAD + 23, y + 26, T.text);
             }
-            std::wstring sub;
-            uint32_t subC = MUTED;
-            if (n.devState == DeviceStatus::Connected) {
-                sub = n.devName.empty() ? L"Logitech mouse" : n.devName;
-            } else if (n.devState == DeviceStatus::Waiting) {
-                sub = L"Waiting for the mouse", subC = AMBER;
-            } else {
-                sub = L"No mouse connected", subC = DIM;
-            }
-            float right = W - PAD - 12;
+            std::wstring sub = n.devName.empty() ? L"Logitech mouse" : n.devName;
+            uint32_t subC = T.muted;
+            if (n.devState == DeviceStatus::Waiting) sub = L"Waiting for the mouse", subC = T.amber;
+            else if (n.devState != DeviceStatus::Connected) sub = L"No mouse connected";
+            float right = W - PAD - 11;
             if (n.devState == DeviceStatus::Connected && n.battery >= 0) {
                 // colour only when it means something: low battery or charging
-                uint32_t bc = n.charging ? GREEN : n.battery <= 15 ? RED : n.battery <= 35 ? AMBER : TEXT_SOFT;
+                uint32_t bc = n.charging ? T.green : n.battery <= 15 ? T.red : n.battery <= 35 ? T.amber : T.textSoft;
                 std::wstring pct = std::to_wstring(n.battery) + L"%";
-                float tw = textWidth(pct, 13, 0);
-                float pw = tw + 26 + (n.charging ? 14 : 0);
-                float px = right - pw, py = y + 16;
+                float tw = textWidth(pct, 13, 0), pw = tw + 26 + (n.charging ? 14 : 0);
+                float px = right - pw, py = y + 14, tx = px + 26;
                 battery(px, py + 7, n.battery, bc);
-                float tx = px + 26;
-                if (n.charging) {
-                    icon(IC_BOLT, 12, tx + 5, py + 12, bc);
-                    tx += 14;
-                }
+                if (n.charging) icon(icons::Bolt, 12, tx + 5, py + 12, bc), tx += 14;
                 text(pct, 13, 0, rc(tx, py, tw + 4, 24), bc);
                 right = px - 10;
             }
-            text(L"Plume", 16, 1, rc(cx0 + 54, y + 8, right - cx0 - 54, 22), TEXT);
-            text(sub, 13, 0, rc(cx0 + 54, y + 29, right - cx0 - 54, 19), subC);
+            text(L"Plume", 15.5f, 1, rc(PAD + 47, y + 6, right - PAD - 47, 21), T.text);
+            text(sub, 12.5f, 0, rc(PAD + 47, y + 26, right - PAD - 47, 18), subC);
         }
-        y += 56 + 10;
+        y += 52;
     }
+    line();
 
-    // profiles: one card, a row each
-    if (draw) sectionLabel(y, L"PROFILE", n.autoSwitch ? L"Follows your games" : L"");
-    y += 22;
-    int shown = (int)n.profiles.size() > MAX_PROFILES ? MAX_PROFILES - 1 : (int)n.profiles.size();
-    // keep the active profile visible when the list is cut
-    std::vector<int> order;
-    for (int i = 0; i < (int)n.profiles.size(); ++i) order.push_back(i);
-    if (shown < (int)n.profiles.size()) {
-        for (int i = shown; i < (int)n.profiles.size(); ++i)
-            if (n.profiles[i].id == n.activeId) std::swap(order[shown - 1], order[i]);
-    }
+    // profiles
+    note(L"Profile", n.autoSwitch ? L"Follows your games" : L"");
     {
-        const float rh = 40;
-        int rows = shown + (shown < (int)n.profiles.size() ? 1 : 0);
-        if (draw && rows > 0) card(rc(cx0, y, cw, rows * rh));
+        int count = (int)n.profiles.size(), shown = count > MAX_PROFILES ? MAX_PROFILES - 1 : count;
+        std::vector<int> pick;
+        for (int i = 0; i < count; ++i) pick.push_back(i);
+        for (int i = shown; i < count && shown > 0; ++i)  // keep the active profile visible when the list is cut
+            if (n.profiles[i].id == n.activeId) std::swap(pick[shown - 1], pick[i]);
         for (int k = 0; k < shown; ++k) {
-            int pi = order[k];
-            const auto& p = n.profiles[pi];
-            bool act = p.id == n.activeId;
-            float ry = y + k * rh;
-            if (draw && k > 0) line(cx0 + 14, ry, cx0 + cw - 14);
-            int i = add(K_PROFILE, pi, rc(cx0 + 4, ry + 4, cw - 8, rh - 8));
-            rowBg(i, 10, WHITE, act ? 0.06f : 0);
-            if (draw) {
-                icon(p.id == 1 ? IC_DESKTOP : IC_GAME, 16, cx0 + 24, ry + rh / 2, act ? TEXT : MUTED);
-                text(p.name, 14, act ? 1 : 0, rc(cx0 + 44, ry, cw - 44 - 40, rh), act ? TEXT : TEXT_SOFT);
-                if (act) icon(IC_CHECK, 14, cx0 + cw - 22, ry + rh / 2, ACCENT_TX);
-            }
+            const auto& p = n.profiles[pick[k]];
+            row(K_PROFILE, pick[k], p.name, p.id == n.activeId, true, L"", 0, 33);
         }
-        if (shown < (int)n.profiles.size()) {
-            float ry = y + shown * rh;
-            if (draw && shown > 0) line(cx0 + 14, ry, cx0 + cw - 14);
-            int i = add(K_MORE, 0, rc(cx0 + 4, ry + 4, cw - 8, rh - 8));
-            rowBg(i, 10);
-            if (draw) {
-                icon(IC_MORE, 16, cx0 + 24, ry + rh / 2, MUTED);
-                text(L"All " + std::to_wstring(n.profiles.size()) + L" profiles", 13, 0, rc(cx0 + 44, ry, cw - 88, rh), MUTED);
-            }
-        }
-        y += rows * rh + 14;
+        if (shown < count) row(K_MORE, 0, L"All profiles", false, true, std::to_wstring(count), T.muted, 33);
     }
+    line();
 
-    // DPI stages: a pill track with one pill per stage, the active one filled with the accent
+    // DPI stages: a pill track with a drop of glass over the current one, which can be dragged along it
     if (!n.stages.empty()) {
-        if (draw) sectionLabel(y, L"DPI", n.dpi ? std::to_wstring(n.dpi) : L"");
-        y += 22;
-        int cnt = (int)n.stages.size();
-        int perRow = std::min(cnt, 5);
-        int rowsN = (cnt + perRow - 1) / perRow;
-        const float in = 4, ph = 32, gap = 4;
-        float trackH = rowsN * ph + (rowsN - 1) * gap + 2 * in;
+        note(L"DPI", n.dpi ? std::to_wstring(n.dpi) : L"");
+        rise();
+        int cnt = (int)n.stages.size(), per = std::min(cnt, 5), rows = (cnt + per - 1) / per;
+        const float in = 3, ph = 28;
+        float x0 = PAD + 4, tw = W - 2 * x0, th = rows * ph + 2 * in, iw = (tw - 2 * in) / per;
+        if (draw) fill(rc(x0, y, tw, th), rows == 1 ? th / 2 : 17, T.tint, T.fieldAlpha / 255.f);
+        int first = (int)g_items.size();
+        for (int k = 0; k < cnt; ++k) add(K_STAGE, k, rc(x0 + in + iw * (k % per), y + in + ph * (k / per), iw, ph), ph / 2);
         if (draw) {
-            D2D1_RECT_F tr = rc(cx0, y, cw, trackH);
-            float tRad = rowsN == 1 ? trackH / 2 : 14;
-            if (!g_oled) fill(tr, tRad, WHITE, g_solid ? 0.05f : 0.035f);
-            stroke(inset(tr, 0.5f), tRad, WHITE, g_hairA / 255.f * 0.8f, 1);
-            if (g_liquid) glassRim(inset(tr, 1), tRad * s - 1, g_specTop * 0.55f, g_specBottom * 0.5f, std::max(1.f, s));
-        }
-        float pw = (cw - 2 * in - gap * (perRow - 1)) / perRow;
-        for (int k = 0; k < cnt; ++k) {
-            int r = k / perRow, c = k % perRow;
-            int i = add(K_STAGE, k, rc(cx0 + in + c * (pw + gap), y + in + r * (ph + gap), pw, ph));
-            if (draw) {
-                bool sel = k == n.stage, hot = i == g_hot, pressed = i == g_pressed && hot;
-                const D2D1_RECT_F& rr = g_items[i].r;
-                if (sel) {
-                    fill(rr, ph / 2, pressed ? ACCENT_DOWN : hot ? ACCENT_HI : ACCENT);
-                    if (g_liquid) glassRim(rr, ph / 2 * s, g_specTop, g_specBottom * 0.8f, std::max(1.f, s));
-                } else if (hot) {
-                    fill(rr, ph / 2, WHITE, (pressed ? g_hoverA + 10 : g_hoverA) / 255.f);
-                }
-                if (g_kbd && i == g_focus) stroke(rr, ph / 2, sel ? ON_ACCENT : ACCENT_TX, 1, 1.5f);
-                D2D1_RECT_F tr = rr;
-                tr.left /= s, tr.top /= s, tr.right /= s, tr.bottom /= s;
-                text(std::to_wstring(n.stages[k]), 14, sel ? 1 : 0, rc(tr.left, tr.top, tr.right - tr.left, tr.bottom - tr.top),
-                     sel ? ON_ACCENT : TEXT_SOFT, DWRITE_TEXT_ALIGNMENT_CENTER);
+            bool has = n.stage >= 0 && n.stage < cnt, held = g_pressed >= first && g_pressed < first + cnt;
+            int cur = has ? n.stage : 0;
+            bool drag = g_dragStage && held && rows == 1;
+            float tx = drag ? std::clamp((g_mouseX / s - x0 - in) / iw - 0.5f, 0.f, per - 1.f) : (float)(cur % per);
+            float l = g_st->get(sid(S_HELD, K_STAGE), held && (drag || g_pressed == first + cur) ? 1.f : 0.f, 20.f, 0.6f);
+            float px = g_st->get(sid(S_X, K_STAGE), tx, drag ? 34.f : 19.f, 0.66f);
+            float py = g_st->get(sid(S_Y, K_STAGE), (float)(cur / per), 19.f, 0.66f);
+            float pa = g_st->get(sid(S_A, K_STAGE), has ? 1.f : 0.f, 22.f, 1.f);
+            float st = motion::stretch(g_st->sp.vel(sid(S_X, K_STAGE)) * iw, 0.028f, 30.f), go = sat(st / 12 + l), g = go * 4;
+            Drop d;
+            d.fill = mixf(0.17f, 0.04f, go), d.zoom = 1 + 0.1f * go, d.bend = 0.35f + 0.65f * go, d.alpha = sat(pa);
+            D2D1_RECT_F dr = grown(rc(x0 + in + px * iw, y + in + py * ph, iw, ph), (st + g) / 2 * s, (g - st * 0.12f) * s);
+            if (!g_liquid) drop(dr, 99, d);
+            for (int k = 0; k < cnt; ++k) {
+                float hv = hotness(first + k);
+                float on = sat(1 - std::hypot(px - k % per, py - k / per) / 0.6f) * sat(pa);
+                text(std::to_wstring(n.stages[k]), 13.5f, 1, rc(x0 + in + iw * (k % per), y + in + ph * (k / per), iw, ph),
+                     theme::mix(T.muted, T.text, std::max(on, 0.5f * hv)), DWRITE_TEXT_ALIGNMENT_CENTER);
+                if (g_kbd && g_focus == first + k) stroke(inset(g_items[first + k].r, s), ph / 2 - 1, T.accentText, 1, 1.5f);
             }
+            if (g_liquid) drop(dr, 99, d);
         }
-        y += trackH + 14;
+        y += th + 5;
+        line();
     }
 
-    // switches and updates: one card
-    {
-        const float rh = 44;
-        float top = y;
-        if (draw) card(rc(cx0, top, cw, rh * 3));
-        auto toggleRow = [&](Kind k, icons::Id ic, const wchar_t* label, float t) {
-            if (draw && y > top) line(cx0 + 14, y, cx0 + cw - 14);
-            int i = add(k, 0, rc(cx0 + 4, y + 4, cw - 8, rh - 8));
-            rowBg(i, 10);
-            if (draw) {
-                icon(ic, 16, cx0 + 24, y + rh / 2, MUTED);
-                text(label, 14, 0, rc(cx0 + 44, y, cw - 44 - 64, rh), TEXT);
-                toggleSwitch(cx0 + cw - 14 - 40, y + (rh - 22) / 2, t);
-            }
-            y += rh;
-        };
-        toggleRow(K_AUTO, IC_AUTO, L"Automatic game profiles", g_tAuto);
-        toggleRow(K_BATT, IC_BATTERY, L"Battery level in tray icon", g_tBatt);
+    // switches
+    auto toggleRow = [&](Kind k, const wchar_t* label, bool on) {
+        const float h = 36, tw = 38, th = 22;
+        int i = row(k, 0, label, false, false, L"", 0, h);
+        if (!draw) return;
+        float t = g_st->get(sid(S_ON, k), on ? 1.f : 0.f, 22.f, 0.62f), c = sat(t);
+        float l = g_st->get(sid(S_HELD, k), i == g_pressed && i == g_hot ? 1.f : 0.f, 20.f, 0.6f);
+        float x = W - PAD - 9 - tw, ty = y - h + (h - th) / 2;
+        fill(rc(x, ty, tw, th), th / 2, T.tint, 0.17f);
+        if (c > 0) fill(rc(x, ty, tw, th), th / 2, T.accent, 0.94f * c);
+        if (T.accentEdge && c > 0) stroke(rc(x, ty, tw, th), th / 2, T.accentBorder, c);
+        float st = motion::stretch(g_st->sp.vel(sid(S_ON, k)), 0.9f, 8.f);
+        float kh = th - 6 + l * 9 - st * 0.3f, kw = th - 1 + l * 14 + st;
+        float kx = x + 3 + (th - 1) / 2 + t * (tw - th - 5), ky = ty + th / 2;
+        Drop d;
+        d.fill = g_liquid ? 1 - sat(l) * 0.94f : 1.f, d.zoom = 1 + l * 0.12f, d.bend = sat(l);
+        drop(rc(kx - kw / 2, ky - kh / 2, kw, kh), 99, d);
+    };
+    toggleRow(K_AUTO, L"Automatic game profiles", n.autoSwitch);
+    toggleRow(K_BATT, L"Battery level in tray icon", n.trayBattery);
 
+    // updates
+    {
         using updater::State;
         const auto& u = n.up;
-        bool busy = u.state == State::Checking || u.state == State::Downloading || u.state == State::Installing;
-        Kind k = u.state == State::Available ? K_UPDATE : busy ? K_NONE : K_CHECK;
-        if (draw) line(cx0 + 14, y, cx0 + cw - 14);
-        int i = add(k, 0, rc(cx0 + 4, y + 4, cw - 8, rh - 8));
-        if (k != K_NONE) rowBg(i, 10, WHITE, k == K_UPDATE ? 0.06f : 0);
-        if (draw) {
-            if (u.state == State::Available) {
-                icon(IC_DOWNLOAD, 16, cx0 + 24, y + rh / 2, ACCENT_TX);
-                text(L"Update to Plume " + toWide(u.latest), 14, 1, rc(cx0 + 44, y, cw - 44 - 36, rh), TEXT);
-                g_br->SetColor(col(ACCENT));
-                g_rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F((cx0 + cw - 22) * s, (y + rh / 2) * s), 4 * s, 4 * s), g_br);
-            } else if (busy) {
-                icon(u.state == State::Checking ? IC_SYNC : IC_DOWNLOAD, 16, cx0 + 24, y + rh / 2, MUTED);
-                std::wstring t = u.state == State::Checking ? L"Checking for updates"
-                                 : u.state == State::Installing ? L"Installing the update"
-                                                                : L"Downloading the update";
-                text(t, 14, 0, rc(cx0 + 44, y, cw - 44 - 56, rh), MUTED);
-                if (u.state == State::Downloading) {
-                    text(std::to_wstring(u.progress) + L"%", 13, 1, rc(cx0 + cw - 74, y, 60, rh), ACCENT_TX, DWRITE_TEXT_ALIGNMENT_TRAILING);
-                    fill(rc(cx0 + 44, y + rh - 9, cw - 44 - 14, 3), 1.5f, TOGGLE_OFF);
-                    fill(rc(cx0 + 44, y + rh - 9, (cw - 44 - 14) * std::max(0, std::min(100, u.progress)) / 100.f, 3), 1.5f, ACCENT);
-                }
-            } else {
-                icon(IC_SYNC, 16, cx0 + 24, y + rh / 2, MUTED);
-                text(L"Check for updates", 14, 0, rc(cx0 + 44, y, cw - 44 - 100, rh), TEXT);
-                if (u.state == State::UpToDate)
-                    text(L"Up to date", 12.5f, 0, rc(cx0 + cw - 114, y, 100, rh), GREEN, DWRITE_TEXT_ALIGNMENT_TRAILING);
-                else if (u.state == State::Error)
-                    text(L"Couldn't check", 12.5f, 0, rc(cx0 + cw - 124, y, 110, rh), RED, DWRITE_TEXT_ALIGNMENT_TRAILING, 0.9f);
+        const float h = 33;
+        if (u.state == State::Available) {
+            row(K_UPDATE, 0, L"Update to Plume " + toWide(u.latest), false, false, L"", 0, h);
+            if (draw) fill(rc(W - PAD - 22, y - h / 2 - 4, 8, 8), 4, T.accent);
+        } else if (u.state == State::Downloading) {
+            row(K_NONE, 0, L"Downloading the update", false, false, std::to_wstring(u.progress) + L"%", T.accentText, h);
+            if (draw) {
+                float bw = W - 2 * PAD - 22;
+                fill(rc(PAD + 11, y - 4, bw, 3), 1.5f, T.tint, 0.17f);
+                fill(rc(PAD + 11, y - 4, bw * std::clamp(u.progress, 0, 100) / 100.f, 3), 1.5f, T.accent);
             }
+        } else if (u.state == State::Checking || u.state == State::Installing) {
+            row(K_NONE, 0, u.state == State::Checking ? L"Checking for updates\u2026" : L"Installing the update\u2026", false, false, L"", 0, h);
+        } else {
+            bool ok = u.state == State::UpToDate, bad = u.state == State::Error;
+            row(K_CHECK, 0, L"Check for updates", false, false, ok ? L"Up to date" : bad ? L"Couldn't check" : L"", ok ? T.green : T.red, h);
         }
-        y += rh + 14;
     }
+    line();
 
     // footer pills: Open Plume (the accent), Settings (the main window's Settings page) and Exit
     {
-        const float bh = 40;
-        float exitW = 92, gap = 8, setW = bh, openW = cw - exitW - setW - gap * 2;
-        auto glassPill = [&](int idx, uint32_t hotC, float hotA, uint32_t downC, float downA) {
-            const Item& it = g_items[idx];
-            bool hot = idx == g_hot, pressed = idx == g_pressed && hot;
-            if (pressed) fill(it.r, bh / 2, downC, downA);
-            else if (hot) fill(it.r, bh / 2, hotC, hotA);
-            else fill(it.r, bh / 2, WHITE, g_oled ? 0.06f : 0.05f);
-            stroke(inset(it.r, 0.5f), bh / 2, WHITE, g_hairA / 255.f, 1);
-            if (g_liquid) glassRim(inset(it.r, 1), bh / 2 * s - 1, g_specTop * (hot ? 0.9f : 0.7f), g_specBottom * 0.7f, std::max(1.f, s));
-            if (g_kbd && idx == g_focus) stroke(it.r, bh / 2, ACCENT_TX, 1, 1.5f);
+        rise();
+        const float h = 34, gap = 6, x0 = PAD + 4, exitW = 70, setW = h, openW = W - 2 * x0 - exitW - setW - 2 * gap;
+        auto pill = [&](Kind k, float x, float w, uint32_t c, float a) {
+            int i = add(k, 0, rc(x, y, w, h), h / 2);
+            if (!draw) return 0.f;
+            float hv = hotness(i), p = g_st->get(sid(S_PRESS, k), i == g_pressed && i == g_hot ? 1.f : 0.f, 30.f, 0.4f);
+            D2D1_RECT_F r = grown(rc(x, y, w, h), -w * 0.02f * p * s, -h * 0.04f * p * s);
+            fill(r, h / 2, c, a + 0.05f * hv);
+            if (g_liquid) {
+                softglass::Shape g = edgeLight(r, h / 2);
+                g.top *= 0.55f, g.bottom *= 0.55f, g.rim *= 0.55f;
+                g_glass.push_back(g);
+            }
+            return hv;
         };
-        int i = add(K_OPEN, 0, rc(cx0, y, openW, bh));
-        if (draw) {
-            bool hot = i == g_hot;
-            fill(g_items[i].r, bh / 2, i == g_pressed && hot ? ACCENT_DOWN : hot ? ACCENT_HI : ACCENT);
-            if (g_liquid) glassRim(inset(g_items[i].r, 1), bh / 2 * s - 1, g_specTop, g_specBottom * 0.8f, std::max(1.f, s));
-            if (g_kbd && i == g_focus) stroke(g_items[i].r, bh / 2, ON_ACCENT, 1, 1.5f);
-            float tw = textWidth(L"Open Plume", 14, 1) + 22;
-            float x0 = cx0 + (openW - tw) / 2;
-            icon(IC_OPEN, 14, x0 + 7, y + bh / 2, ON_ACCENT), x0 += 22;
-            text(L"Open Plume", 14, 1, rc(x0, y, openW, bh), ON_ACCENT);
-        }
-        int g = add(K_SETTINGS, 0, rc(cx0 + openW + gap, y, setW, bh));
-        if (draw) {
-            bool hot = g == g_hot;
-            glassPill(g, WHITE, (g_hoverA + 8) / 255.f, WHITE, (g_hoverA + 18) / 255.f);
-            icon(IC_GEAR, 16, cx0 + openW + gap + setW / 2, y + bh / 2, hot ? TEXT : TEXT_SOFT);
-        }
-        float ex = cx0 + openW + gap + setW + gap;
-        int e = add(K_EXIT, 0, rc(ex, y, exitW, bh));
-        if (draw) {
-            bool hot = e == g_hot;
-            glassPill(e, EXIT_HOT, 1, EXIT_DOWN, 1);
-            float tw = textWidth(L"Exit", 14, 0) + 22;
-            float x0 = ex + (exitW - tw) / 2;
-            uint32_t c = hot ? RED : TEXT;
-            icon(IC_POWER, 14, x0 + 7, y + bh / 2, c), x0 += 22;
-            text(L"Exit", 14, 0, rc(x0, y, exitW, bh), c);
-        }
-        y += bh + PAD;
+        float hv = pill(K_OPEN, x0, openW, T.accent, 0.94f);
+        if (draw) text(L"Open Plume", 14, 1, rc(x0, y, openW, h), T.onAccent, DWRITE_TEXT_ALIGNMENT_CENTER);
+        hv = pill(K_SETTINGS, x0 + openW + gap, setW, WHITE, 0.13f);
+        if (draw) icon(icons::Gear, 16, x0 + openW + gap + setW / 2, y + h / 2, theme::mix(T.textSoft, T.text, hv));
+        hv = pill(K_EXIT, x0 + openW + setW + 2 * gap, exitW, WHITE, 0.13f);
+        if (draw) text(L"Exit", 14, 0, rc(x0 + openW + setW + 2 * gap, y, exitW, h), theme::mix(T.text, T.red, hv), DWRITE_TEXT_ALIGNMENT_CENTER);
+        y += h + 4 + PAD;
     }
     g_height = y;
-}
-// ---------------------------------------------------------------- window
-POINT framePos() {  // window top-left including the shadow margin and the slide-in offset
-    float off = (1 - ease(g_appear)) * 10 * s;
-    float dx = g_dir == 2 ? -off : g_dir == 3 ? off : 0, dy = g_dir == 0 ? -off : g_dir == 1 ? off : 0;
-    return {g_panelPos.x - (LONG)std::lround(MARGIN * s) + (LONG)dx, g_panelPos.y - (LONG)std::lround(MARGIN * s) + (LONG)dy};
+    g_riseY = 0;
 }
 
-// Paints the panel (shadow margin included) into the DIB g_mem; false if Direct2D can't draw
-bool paint(int& w, int& h) {
-    if (!ensureTarget()) return false;
-    build(g_snap, false);
-    float m = MARGIN * s;
-    w = (int)std::ceil(W * s + 2 * m), h = (int)std::ceil(g_height * s + 2 * m);
-    if (!ensureDib(w, h)) return false;
-    RECT r{0, 0, w, h};
-    if (FAILED(g_rt->BindDC(g_mem, &r))) return false;
-    g_rt->BeginDraw();
-    g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
-    theme::Palette tp = theme::current();
-    g_liquid = tp.glass == theme::Liquid, g_oled = tp.mode == theme::Oled, g_solid = tp.glass == theme::Solid;
-    g_specTop = tp.lgSpecTop, g_specBottom = tp.lgSpecBottom;
-    g_hairA = tp.hairlineAlpha, g_hoverA = std::max(12, tp.hoverAlpha + 4);
-    const float rad = 18 * s;
-    D2D1_RECT_F panel = D2D1::RectF(m, m, m + W * s, m + g_height * s);
-    // soft shadow: stacked rounded rects fading outwards
-    for (int i = 10; i >= 1; --i) {
-        float k = i / 10.f, grow = k * (MARGIN - 4) * s;
-        D2D1_RECT_F sr = D2D1::RectF(panel.left - grow, panel.top - grow + 4 * s, panel.right + grow, panel.bottom + grow + 4 * s);
-        g_br->SetColor(D2D1::ColorF(0, 0, 0, 0.035f * (1 - k) + 0.006f));
-        g_rt->FillRoundedRectangle(D2D1::RoundedRect(sr, rad + grow, rad + grow), g_br);
-    }
-    // The panel. OLED: pure black (its pixels stay off), with only a hairline and faint rims. Dark: smoked glass over
-    // the desktop (this is a per-pixel alpha layered window), opaque in Solid or when Windows' transparency is off.
-    g_br->SetColor(col(g_oled ? 0x000000 : BG, g_oled || g_solid ? 1.f : 0.94f));
-    g_rt->FillRoundedRectangle(D2D1::RoundedRect(panel, rad, rad), g_br);
-    float pw = panel.right - panel.left, ph = panel.bottom - panel.top;
-    if (g_liquid && tp.ambientAlpha > 0 && !g_oled) {
-        // Glow: the main window's coloured light behind the glass (its strength follows the Glow slider; 0 = none),
-        // a pool from the top left and a softer one at the bottom right
-        float a = tp.ambientAlpha / 255.f;
-        const Stop p1[3] = {{0.f, tp.ambient, a * 0.75f}, {0.55f, tp.ambient, a * 0.3f}, {1.f, tp.ambient, 0}};
-        gradFill(panel, rad, true, D2D1::Point2F(panel.left + pw * 0.18f, panel.top + ph * 0.1f), {}, pw * 0.95f, pw * 0.85f, p1, 3);
-        const Stop p2[3] = {{0.f, theme::mix(tp.ambient, 0x7FB4FF, 0.25f), a * 0.5f}, {0.6f, tp.ambient, a * 0.15f}, {1.f, tp.ambient, 0}};
-        gradFill(panel, rad, true, D2D1::Point2F(panel.right - pw * 0.1f, panel.bottom - ph * 0.08f), {}, pw * 0.8f, pw * 0.7f, p2, 3);
-    }
-    if (g_liquid && tp.ambientAlpha > 0 && g_oled) {
-        // OLED Glow: no lit areas, only a thin faint halo just inside the panel's edge (as the main window's panels)
-        float a = tp.ambientAlpha / 255.f;
-        g_br->SetColor(col(tp.ambient, a));
-        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(inset(panel, 1.5f * s), rad - 1.5f * s, rad - 1.5f * s), g_br, 1.5f * s);
-        g_br->SetColor(col(tp.ambient, a * 0.45f));
-        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(inset(panel, 3.f * s), rad - 3 * s, rad - 3 * s), g_br, 1.5f * s);
-    }
-    if (tp.sheenAlpha > 0 && !g_oled) {  // faint vertical sheen at the top of the glass
-        const Stop st[2] = {{0.f, tp.specular, tp.sheenAlpha / 255.f}, {1.f, tp.specular, 0}};
-        gradFill(panel, rad, false, D2D1::Point2F(0, panel.top), D2D1::Point2F(0, panel.top + std::min(ph, 220 * s) * 0.55f), 0, 0, st, 2);
-    }
-    g_br->SetColor(col(tp.hairline, tp.popupHairlineAlpha / 255.f * (g_oled ? 0.8f : 1.f)));
-    g_rt->DrawRoundedRectangle(D2D1::RoundedRect(inset(panel, 0.5f), rad - 0.5f, rad - 0.5f), g_br, 1);
-    if (g_liquid) {
-        // Liquid Glass edge (its strength follows the Glass strength slider): a Fresnel rim just inside the hairline,
-        // the top-left specular bevel with its softer bottom-right bounce, and on Dark an accent-tinted reflection
-        D2D1_RECT_F in1 = inset(panel, 1);
-        g_br->SetColor(col(WHITE, tp.lgRim * (g_oled ? 0.3f : 0.5f)));
-        g_rt->DrawRoundedRectangle(D2D1::RoundedRect(in1, rad - 1, rad - 1), g_br, 1.5f * s);
-        glassRim(in1, rad - 1, tp.lgSpecTop * (g_oled ? 0.7f : 1.f), tp.lgSpecBottom * (g_oled ? 0.6f : 1.f), std::max(1.f, s));
-        if (!g_oled) {
-            g_br->SetColor(col(tp.accentText, tp.lgAccentRim * 0.45f));
-            g_rt->DrawRoundedRectangle(D2D1::RoundedRect(inset(panel, 3 * s), rad - 3 * s, rad - 3 * s), g_br, 1.f);
+// The hover lens: one drop of glass that appears on the row under the pointer, flows to the next one, stretches with
+// its speed and squashes on a press.
+void lens() {
+    int i = g_kbd ? g_focus : g_hot;
+    bool on = !g_closing && i >= 0 && i < (int)g_items.size() && g_items[i].kind != K_NONE && g_items[i].kind != K_STAGE;
+    float a = g_st->sp.value(sid(S_LA), 0);
+    static D2D1_RECT_F to{};
+    static float rad = 12;
+    if (on) {
+        to = g_items[i].r, rad = g_items[i].rad;
+        if (a < 0.03f) {  // it shows up in place, a little smaller
+            float cx = (to.left + to.right) / 2 / s, cy = (to.top + to.bottom) / 2 / s;
+            g_st->sp.snap(sid(S_LX), cx, g_st->frame), g_st->sp.snap(sid(S_LY), cy, g_st->frame);
+            g_st->sp.snap(sid(S_LW), (to.right - to.left) / s * 0.94f, g_st->frame), g_st->sp.snap(sid(S_LH), (to.bottom - to.top) / s * 0.8f, g_st->frame);
         }
-    } else if (tp.specularAlpha > 0) {  // Frosted: light catching the top edge, brightest in the middle
-        const Stop st[3] = {{0.f, tp.specular, 0}, {0.5f, tp.specular, tp.specularAlpha / 255.f}, {1.f, tp.specular, 0}};
-        gradLine(D2D1::Point2F(panel.left + rad * 0.6f, panel.top + 1.f), D2D1::Point2F(panel.right - rad * 0.6f, panel.top + 1.f), st, 3, 1);
     }
-    g_rt->SetTransform(D2D1::Matrix3x2F::Translation(m, m));
-    build(g_snap, true);
+    bool down = on && g_pressed == i && g_hot == i;
+    float p = g_st->get(sid(S_LP), down ? 1.f : 0.f, 30.f, 0.45f);
+    float x = g_st->get(sid(S_LX), (to.left + to.right) / 2 / s, 24.f, 0.74f), y = g_st->get(sid(S_LY), (to.top + to.bottom) / 2 / s, 24.f, 0.74f);
+    float w = g_st->get(sid(S_LW), (to.right - to.left) / s, 22.f, 0.62f), h = g_st->get(sid(S_LH), (to.bottom - to.top) / s, 22.f, 0.62f);
+    a = g_st->get(sid(S_LA), on ? 1.f : 0.f, on ? 22.f : 16.f, 1.f);
+    if (a <= 0.01f) return;
+    float sx = motion::stretch(g_st->sp.vel(sid(S_LX)), 0.022f, 26.f), sy = motion::stretch(g_st->sp.vel(sid(S_LY)), 0.022f, 16.f);
+    w = (w + sx - sy * 0.5f) * (1 - 0.045f * p), h = (h + sy - sx * 0.2f) * (1 - 0.11f * p);
+    Drop d;
+    d.fill = 0.045f + 0.05f * p, d.zoom = 1.03f + 0.08f * p, d.bend = 0.42f, d.alpha = sat(a);
+    D2D1_RECT_F r = rc(x - w / 2, y - h / 2, w, h);
+    drop(r, rad, d);
+    if (g_kbd && on) stroke(r, rad, T.accentText, 1, 1.5f);
+}
+
+// Paints one frame of the menu into g_menuDib; `alpha` is how visible the whole window is. False if Direct2D can't draw.
+bool paintMenu(float& alpha) {
+    if (!ensureTarget()) return false;
+    s = g_menuS, g_st = &g_menuSt, g_fade = 1, g_glassX = g_glassY = 0;
+    loadPalette();
+    build(g_snap, false);
+    float m = std::round(MARGIN * s);
+    if (!g_menuDib.ensure((int)std::ceil(W * s + 2 * m), (int)std::ceil(g_height * s + 2 * m))) return false;
+    RECT r{0, 0, g_menuDib.w, g_menuDib.h};
+    if (FAILED(g_rt->BindDC(g_menuDib.dc, &r))) return false;
+    // the pane swells out of a drop by the tray icon, and drains back into it
+    const float seedD = 26, zero = 0;
+    float sx = g_seed.x - seedD / 2, sy = g_seed.y - seedD / 2, f = g_closing ? 26.f : 19.f, z = g_closing ? 1.f : 0.72f;
+    float x = g_st->get(sid(S_X), g_closing ? sx : 0.f, f, z, &sx), y = g_st->get(sid(S_Y), g_closing ? sy : 0.f, f * 0.96f, z, &sy);
+    float w = g_st->get(sid(S_W), g_closing ? seedD : W, f, z, &seedD), h = g_st->get(sid(S_H), g_closing ? seedD : g_height, f * 0.9f, z, &seedD);
+    alpha = sat(g_st->get(sid(S_A), g_closing ? 0.f : 1.f, g_closing ? 15.f : 34.f, 1.f, &zero));
+    float ta = sat(g_st->get(sid(S_T), g_closing ? 0.f : 1.f, g_closing ? 40.f : 13.f, 1.f, &zero));
+    w = std::max(w, 8.f), h = std::max(h, 8.f);
+    D2D1_RECT_F pr = D2D1::RectF(m + x * s, m + y * s, m + (x + w) * s, m + (y + h) * s);
+
+    g_rt->BeginDraw();
     g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+    g_glass.clear();
+    pane(pr, std::min({18.f, w / 2, h / 2}));
+    if (ta > 0.01f) {
+        g_fade = ta;
+        g_rt->PushAxisAlignedClip(inset(pr, 1), D2D1_ANTIALIAS_MODE_ALIASED);
+        g_glassX = std::round(m + x * s), g_glassY = std::round(m + y * s);
+        if (!g_liquid) g_rt->SetTransform(D2D1::Matrix3x2F::Translation(g_glassX, g_glassY)), lens();
+        build(g_snap, true);
+        g_rt->SetTransform(D2D1::Matrix3x2F::Translation(g_glassX, g_glassY));
+        if (g_liquid) lens();
+        for (size_t i = 1; i < g_glass.size(); ++i)  // all but the pane itself stay inside it while it grows
+            g_glass[i].cx0 = pr.left, g_glass[i].cy0 = pr.top, g_glass[i].cx1 = pr.right, g_glass[i].cy1 = pr.bottom;
+        g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+        g_rt->PopAxisAlignedClip();
+        g_fade = 1;
+    }
     if (g_rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) {
         releaseDrawing();
         return false;
     }
+    layGlass(g_menuDib);
     return true;
 }
-void render() {
-    if (!g_wnd) return;
-    int w = 0, h = 0;
-    if (!paint(w, h)) return;
-    POINT pos = framePos(), zero{0, 0};
-    SIZE sz{w, h};
-    BLENDFUNCTION bf{AC_SRC_OVER, 0, (BYTE)std::lround(255 * ease(g_appear)), AC_SRC_ALPHA};
+
+// ---------------------------------------------------------------- the popup: a glass pill that swells up near the bottom of the screen
+std::wstring g_popText;
+float g_popS = 1;
+bool g_popShown = false, g_popLeaving = false;
+const float kPopH = 40, kPopMaxW = 560;
+bool paintPopup(float& alpha) {
+    if (!ensureTarget()) return false;
+    s = g_popS, g_st = &g_popSt, g_fade = 1, g_glassX = g_glassY = 0;
+    loadPalette();
+    float m = std::round(MARGIN * s);
+    if (!g_popDib.ensure((int)std::ceil(kPopMaxW * s + 2 * m), (int)std::ceil(kPopH * s + 2 * m))) return false;
+    RECT r{0, 0, g_popDib.w, g_popDib.h};
+    if (FAILED(g_rt->BindDC(g_popDib.dc, &r))) return false;
+    const float seed = 26, zero = 0, low = 16;
+    float tw = std::min(textWidth(g_popText, 15.5f, 1) + 1, kPopMaxW - 44), full = std::max(tw + 44, 120.f);
+    float w = g_st->get(sid(S_W), g_popLeaving ? full * 0.8f : full, 15.f, 0.68f, &seed);
+    float h = g_st->get(sid(S_H), kPopH, 17.f, 0.6f, &seed);
+    float dy = g_st->get(sid(S_Y), g_popLeaving ? low : 0.f, 15.f, 0.68f, &low);
+    alpha = sat(g_st->get(sid(S_A), g_popLeaving ? 0.f : 1.f, g_popLeaving ? 15.f : 24.f, 1.f, &zero));
+    float ta = sat(g_st->get(sid(S_T), g_popLeaving ? 0.f : 1.f, 15.f, 1.f, &zero));
+    float cx = g_popDib.w / 2.f, cy = m + (kPopH / 2 + dy) * s;
+    D2D1_RECT_F pr = D2D1::RectF(cx - w / 2 * s, cy - h / 2 * s, cx + w / 2 * s, cy + h / 2 * s);
+    g_rt->BeginDraw();
+    g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
+    g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
+    g_glass.clear();
+    pane(pr, std::min(w, h) / 2);
+    g_fade = ta;
+    g_rt->PushAxisAlignedClip(inset(pr, 6 * s), D2D1_ANTIALIAS_MODE_ALIASED);
+    text(g_popText, 15.5f, 1, D2D1::RectF(cx - tw / 2 * s - 2, pr.top, cx + tw / 2 * s + 2, pr.bottom), T.text, DWRITE_TEXT_ALIGNMENT_CENTER);
+    g_rt->PopAxisAlignedClip();
+    g_fade = 1;
+    if (g_rt->EndDraw() == (HRESULT)D2DERR_RECREATE_TARGET) {
+        releaseDrawing();
+        return false;
+    }
+    layGlass(g_popDib);
+    return true;
+}
+
+// ---------------------------------------------------------------- windows
+void present(HWND w, const Dib& d, POINT pos, float alpha) {
+    POINT zero{0, 0};
+    SIZE sz{d.w, d.h};
+    BLENDFUNCTION bf{AC_SRC_OVER, 0, (BYTE)std::lround(255 * alpha), AC_SRC_ALPHA};
     HDC screen = GetDC(nullptr);
-    UpdateLayeredWindow(g_wnd, screen, &pos, &sz, g_mem, &zero, 0, &bf, ULW_ALPHA);
+    UpdateLayeredWindow(w, screen, &pos, &sz, d.dc, &zero, 0, &bf, ULW_ALPHA);
     ReleaseDC(nullptr, screen);
 }
-
-bool animating() {
-    return g_appear < 1 || std::fabs(g_tAuto - (g_snap.autoSwitch ? 1.f : 0.f)) > 0.001f ||
-           std::fabs(g_tBatt - (g_snap.trayBattery ? 1.f : 0.f)) > 0.001f;
+void beginFrame(Stage& st, float dt) {
+    ++st.frame, st.dt = dt, st.moving = false;
+    st.sp.gc(st.frame, 240);
 }
-void startAnim() {
-    g_lastFrame = GetTickCount64();
-    SetTimer(g_wnd, TIMER_ANIM, 10, nullptr);
-}
-void stepAnim() {
-    ULONGLONG now = GetTickCount64();
-    float dt = std::min(0.05f, (now - g_lastFrame) / 1000.f);
-    g_lastFrame = now;
-    auto approach = [&](float& v, float target, float speed) {
-        if (v < target) v = std::min(target, v + dt * speed);
-        else v = std::max(target, v - dt * speed);
-    };
-    approach(g_appear, 1, 1 / 0.16f);
-    approach(g_tAuto, g_snap.autoSwitch ? 1.f : 0.f, 1 / 0.14f);
-    approach(g_tBatt, g_snap.trayBattery ? 1.f : 0.f, 1 / 0.14f);
-    render();
-    if (!animating()) KillTimer(g_wnd, TIMER_ANIM);
+// the time since the last frame while something moves; after a pause it counts as one ordinary step
+float frameTime(Stage& st) {
+    ULONGLONG now = GetTickCount64(), d = now - st.last;
+    st.last = now;
+    return st.moving ? std::clamp<ULONGLONG>(d, 1, 34) / 1000.f : 0.016f;
 }
 
-void destroy(bool byDeactivate) {
-    if (!g_wnd) return;
+void destroyNow() {
+    g_shown = g_closing = false;
     HWND w = g_wnd;
     g_wnd = nullptr;
-    if (GetCapture() == w) ReleaseCapture();
-    DestroyWindow(w);
-    releaseDrawing();
+    if (w) {
+        if (GetCapture() == w) ReleaseCapture();
+        DestroyWindow(w);
+    }
+    g_menuDib.free();
+    g_menuSt.sp.clear();
+    if (!g_popShown) releaseDrawing();
+}
+// one frame, and a timer for the next one while something still moves
+void menuFrame() {
+    if (!g_wnd) return;
+    beginFrame(g_menuSt, frameTime(g_menuSt));
+    float alpha = 0;
+    if (!paintMenu(alpha)) {
+        if (g_closing) destroyNow();
+        return;
+    }
+    if (g_closing && alpha <= 0.03f) {
+        destroyNow();
+        return;
+    }
+    int m = (int)std::lround(MARGIN * g_menuS);
+    present(g_wnd, g_menuDib, {g_panelPos.x - m, g_panelPos.y - m}, alpha);
+    if (g_menuSt.moving) SetTimer(g_wnd, TIMER_ANIM, 10, nullptr);
+    else KillTimer(g_wnd, TIMER_ANIM);
+}
+void destroy(bool byDeactivate) {
+    if (!g_shown || g_closing) return;
     g_closedAt = byDeactivate ? GetTickCount64() : 0;
+    g_hot = g_pressed = -1, g_kbd = false;
+    if (!theme::motionEnabled()) {
+        destroyNow();
+        return;
+    }
+    g_closing = true;
+    if (!g_wnd) return;
+    KillTimer(g_wnd, TIMER_REFRESH);
+    if (GetCapture() == g_wnd) ReleaseCapture();
+    // while it drains away, clicks go to what is under it
+    SetWindowLongPtrW(g_wnd, GWL_EXSTYLE, GetWindowLongPtrW(g_wnd, GWL_EXSTYLE) | WS_EX_TRANSPARENT);
+    menuFrame();
 }
 
 void activate(int idx) {
     if (idx < 0 || idx >= (int)g_items.size()) return;
     Item it = g_items[idx];
+    auto leave = [](int cmd) {
+        bool real = g_wnd != nullptr;
+        destroy(false);
+        if (real) tray::command(cmd);
+    };
     switch (it.kind) {
         case K_HEADER:
         case K_OPEN:
-        case K_MORE:
-            destroy(false);
-            tray::command(1);
-            return;
-        case K_SETTINGS:
-            destroy(false);
-            tray::command(7);
-            return;
-        case K_EXIT:
-            destroy(false);
-            tray::command(9);
-            return;
+        case K_MORE: leave(1); return;
+        case K_SETTINGS: leave(7); return;
+        case K_EXIT: leave(9); return;
         case K_PROFILE: tray::command(1000 + it.arg, true); break;
         case K_STAGE:
             g_pendStage = it.arg;
@@ -950,19 +973,47 @@ void activate(int idx) {
         default: return;
     }
     g_snap = takeSnap();  // (the updater changes its state on its own thread; the refresh timer picks that up)
-    render();
-    if (animating()) startAnim();
 }
 
-int hitTest(int x, int y) {
-    float px = x - MARGIN * s, py = y - MARGIN * s;
+int hitTest(float px, float py) {
+    if (g_closing) return -1;
     for (int i = 0; i < (int)g_items.size(); ++i)
         if (g_items[i].kind != K_NONE && inside(g_items[i].r, px, py)) return i;
     return -1;
 }
-bool inPanel(int x, int y) {
-    float px = x - MARGIN * s, py = y - MARGIN * s;
-    return px >= 0 && py >= 0 && px < W * s && py < g_height * s;
+// pointer input, in px from the panel's top left
+bool pointerMove(float x, float y) {  // true: something changed
+    g_mouseX = x;
+    bool stage = g_pressed >= 0 && g_pressed < (int)g_items.size() && g_items[g_pressed].kind == K_STAGE;
+    if (stage && !g_dragStage && std::fabs(x - g_pressX) > 4 * g_menuS) g_dragStage = true;
+    int hot = hitTest(x, y);
+    if (hot == g_hot && !g_kbd) return g_dragStage;
+    g_hot = hot;
+    g_kbd = false;
+    if (hot >= 0) g_focus = hot;
+    return true;
+}
+void pointerDown(float x, float y) {
+    pointerMove(x, y);
+    g_pressed = hitTest(x, y), g_pressX = x, g_dragStage = false;
+}
+void pointerUp(float x, float y) {
+    int p = g_pressed, hit = hitTest(x, y);
+    bool drag = g_dragStage;
+    g_pressed = -1, g_dragStage = false;
+    if (drag && p >= 0) {  // the DPI drop was dragged: the stage it was let go over
+        for (int i = 0; i < (int)g_items.size(); ++i) {
+            const Item& it = g_items[i];
+            if (it.kind != K_STAGE) continue;
+            bool last = i + 1 >= (int)g_items.size() || g_items[i + 1].kind != K_STAGE;
+            if (x < it.r.right || last) {
+                if (it.arg != g_snap.stage) activate(i);
+                break;
+            }
+        }
+    } else if (p >= 0 && hit == p) {
+        activate(p);
+    }
 }
 
 void moveFocus(int dir) {
@@ -980,51 +1031,41 @@ void moveFocus(int dir) {
 
 LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (h != g_wnd && msg != WM_NCCREATE && msg != WM_CREATE) return DefWindowProcW(h, msg, wp, lp);
+    float mx = (short)LOWORD(lp) - std::round(MARGIN * g_menuS), my = (short)HIWORD(lp) - std::round(MARGIN * g_menuS);
+    if (g_closing && msg != WM_TIMER) return msg == WM_MOUSEACTIVATE ? MA_NOACTIVATE : DefWindowProcW(h, msg, wp, lp);
     switch (msg) {
-        case WM_MOUSEMOVE: {
+        case WM_MOUSEMOVE:
             if (!g_tracking) {
                 TRACKMOUSEEVENT tme{sizeof(tme), TME_LEAVE, h, 0};
                 TrackMouseEvent(&tme);
                 g_tracking = true;
             }
-            int hot = hitTest((short)LOWORD(lp), (short)HIWORD(lp));
-            if (hot != g_hot || g_kbd) {
-                g_hot = hot;
-                g_kbd = false;
-                if (hot >= 0) g_focus = hot;
-                render();
-            }
+            if (pointerMove(mx, my)) menuFrame();
             return 0;
-        }
         case WM_MOUSELEAVE:
             g_tracking = false;
             if (g_hot != -1) {
                 g_hot = -1;
-                render();
+                menuFrame();
             }
             return 0;
         case WM_LBUTTONDOWN:
-        case WM_RBUTTONDOWN: {
-            int x = (short)LOWORD(lp), y = (short)HIWORD(lp);
-            if (!inPanel(x, y)) {  // the shadow counts as outside (it can overlap the tray icon: don't reopen)
+        case WM_RBUTTONDOWN:
+            // the shadow counts as outside (it can overlap the tray icon: don't reopen)
+            if (mx < 0 || my < 0 || mx >= W * g_menuS || my >= g_height * g_menuS) {
                 destroy(true);
                 return 0;
             }
-            g_pressed = hitTest(x, y);
+            pointerDown(mx, my);
             SetCapture(h);
-            render();
+            menuFrame();
             return 0;
-        }
         case WM_LBUTTONUP:
-        case WM_RBUTTONUP: {
+        case WM_RBUTTONUP:
             if (GetCapture() == h) ReleaseCapture();
-            int hit = hitTest((short)LOWORD(lp), (short)HIWORD(lp));
-            int p = g_pressed;
-            g_pressed = -1;
-            if (p >= 0 && hit == p) activate(p);
-            else render();
+            pointerUp(mx, my);
+            menuFrame();
             return 0;
-        }
         case WM_KEYDOWN:
             switch (wp) {
                 case VK_ESCAPE: destroy(false); return 0;
@@ -1034,42 +1075,38 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
                     break;
                 case VK_UP: moveFocus(-1); break;
                 case VK_LEFT:
-                case VK_RIGHT: {
-                    int d = wp == VK_RIGHT ? 1 : -1;
-                    if (g_focus >= 0 && g_focus < (int)g_items.size() && g_items[g_focus].kind == K_STAGE) {
-                        int n = g_focus + d;
-                        if (n >= 0 && n < (int)g_items.size() && g_items[n].kind == K_STAGE) g_focus = n;
-                    } else if (g_focus >= 0 && g_focus < (int)g_items.size() &&
-                               (g_items[g_focus].kind == K_OPEN || g_items[g_focus].kind == K_SETTINGS ||
-                                g_items[g_focus].kind == K_EXIT)) {  // the footer row: Open, Settings, Exit
-                        int n = g_focus + d;
-                        if (n >= 0 && n < (int)g_items.size() && (g_items[n].kind == K_OPEN || g_items[n].kind == K_SETTINGS ||
-                                                                 g_items[n].kind == K_EXIT))
-                            g_focus = n;
-                    }
+                case VK_RIGHT: {  // along the DPI stages, or the buttons at the bottom
+                    int n = g_focus + (wp == VK_RIGHT ? 1 : -1), c = (int)g_items.size();
+                    auto group = [](Kind k) { return k == K_STAGE ? 1 : k == K_OPEN || k == K_SETTINGS || k == K_EXIT ? 2 : 0; };
+                    if (g_focus >= 0 && g_focus < c && n >= 0 && n < c && group(g_items[g_focus].kind) &&
+                        group(g_items[g_focus].kind) == group(g_items[n].kind))
+                        g_focus = n;
                     break;
                 }
                 case VK_RETURN:
                 case VK_SPACE:
                     if (g_focus >= 0) activate(g_focus);
+                    menuFrame();
                     return 0;
                 default: return 0;
             }
             g_kbd = true;
             g_hot = -1;
-            render();
+            menuFrame();
             return 0;
         case WM_TIMER:
-            if (wp == TIMER_ANIM) stepAnim();
-            else if (wp == TIMER_REFRESH) {
+            if (wp == TIMER_ANIM) menuFrame();
+            else if (wp == TIMER_REFRESH && !g_closing) {
                 // lost the foreground without a deactivate message (e.g. Windows refused to give it to us): close
                 if (GetForegroundWindow() != h && GetTickCount64() - g_openedAt > 600) {
                     destroy(true);
                     return 0;
                 }
-                g_snap = takeSnap();
-                render();
-                if (animating()) startAnim();
+                Snap n = takeSnap();
+                if (!(n == g_snap)) {  // nothing new: nothing to draw
+                    g_snap = std::move(n);
+                    menuFrame();
+                }
             }
             return 0;
         case WM_ACTIVATE:
@@ -1081,6 +1118,55 @@ LRESULT CALLBACK proc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             return TRUE;
     }
     return DefWindowProcW(h, msg, wp, lp);
+}
+
+void popupHide() {
+    g_popShown = g_popLeaving = false;
+    if (g_popWnd) {
+        KillTimer(g_popWnd, TIMER_ANIM);
+        KillTimer(g_popWnd, TIMER_HOLD);
+        ShowWindow(g_popWnd, SW_HIDE);
+    }
+    g_popDib.free();
+    g_popSt.sp.clear();
+    if (!g_shown) releaseDrawing();
+}
+POINT g_popPos{};
+void popupFrame() {
+    if (!g_popShown) return;
+    beginFrame(g_popSt, frameTime(g_popSt));
+    float alpha = 0;
+    if (!paintPopup(alpha) || (g_popLeaving && alpha <= 0.03f)) {
+        popupHide();
+        return;
+    }
+    present(g_popWnd, g_popDib, g_popPos, alpha);
+    if (g_popSt.moving) SetTimer(g_popWnd, TIMER_ANIM, 10, nullptr);
+    else KillTimer(g_popWnd, TIMER_ANIM);
+}
+LRESULT CALLBACK popProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
+    if (msg == WM_TIMER) {
+        if (wp == TIMER_HOLD) {
+            KillTimer(h, TIMER_HOLD);
+            g_popLeaving = true;
+            if (!theme::motionEnabled()) {
+                popupHide();
+                return 0;
+            }
+        }
+        popupFrame();
+        return 0;
+    }
+    return DefWindowProcW(h, msg, wp, lp);
+}
+// a new text while one is still up: the same drop takes it, with a small push
+void popupText(const std::wstring& t) {
+    g_popText = t;
+    if (g_popShown) {
+        g_popSt.sp.kick(sid(S_H), 90);
+        if (!g_popLeaving) g_popSt.sp.snap(sid(S_T), 0.35f, g_popSt.frame);
+    }
+    g_popShown = true, g_popLeaving = false;
 }
 
 UINT monitorDpi(HMONITOR mon) {
@@ -1097,10 +1183,28 @@ UINT monitorDpi(HMONITOR mon) {
     return x ? x : 96;
 }
 
+bool registerClass(const wchar_t* name, WNDPROC p) {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = p;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = name;
+    wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
+    return RegisterClassW(&wc) || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+}
+void resetMenu(float scale) {
+    g_menuS = s = scale;
+    g_hot = g_pressed = g_focus = -1;
+    g_kbd = g_tracking = g_closing = g_dragStage = false;
+    g_menuSt.sp.clear();
+    g_snap = takeSnap();
+    loadPalette();
+    build(g_snap, false);  // measure (needs the factories only)
+}
+
 }  // namespace
 
 bool toggle(POINT anchor) {
-    if (g_wnd) {
+    if (g_shown && !g_closing) {
         destroy(false);
         return true;
     }
@@ -1108,67 +1212,44 @@ bool toggle(POINT anchor) {
         g_closedAt = 0;
         return true;
     }
+    destroyNow();
     if (!initFactories()) return false;
-    static bool registered = false;
-    HINSTANCE inst = GetModuleHandleW(nullptr);
-    if (!registered) {
-        WNDCLASSW wc{};
-        wc.lpfnWndProc = proc;
-        wc.hInstance = inst;
-        wc.lpszClassName = L"PlumeTrayFlyout";
-        wc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-        if (!RegisterClassW(&wc)) return false;
-        registered = true;
-    }
+    static bool registered = registerClass(L"PlumeTrayFlyout", proc);
+    if (!registered) return false;
     HMONITOR mon = MonitorFromPoint(anchor, MONITOR_DEFAULTTONEAREST);
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
-    s = monitorDpi(mon) / 96.f;
-
-    g_hot = g_pressed = g_focus = -1;
-    g_kbd = g_tracking = false;
-    g_appear = 0;
-    g_snap = takeSnap();
-    g_tAuto = g_snap.autoSwitch ? 1.f : 0.f;
-    g_tBatt = g_snap.trayBattery ? 1.f : 0.f;
-    for (auto& kv : g_fmt)
-        if (kv.second) kv.second->Release();
-    g_fmt.clear();
-    release(g_ellipsis);
-    // measure (text sizes need the factories only)
     g_d2d->ReloadSystemMetrics();
-    build(g_snap, false);
+    resetMenu(monitorDpi(mon) / 96.f);
 
-    // place it next to the taskbar, like Windows' own flyouts
+    // place it next to the taskbar, like Windows' own flyouts. side: where the taskbar is: 0 top, 1 bottom, 2 left, 3 right
     RECT wk = mi.rcWork, mn = mi.rcMonitor;
     int pw = (int)std::lround(W * s), ph = (int)std::lround(g_height * s), gap = (int)std::lround(12 * s);
-    int x = anchor.x - pw / 2, y;
-    if (anchor.y >= wk.bottom || (wk.bottom < mn.bottom && anchor.y > wk.bottom - 4)) g_dir = 1;
-    else if (anchor.y < wk.top || (wk.top > mn.top && anchor.y < wk.top + 4)) g_dir = 0;
-    else if (anchor.x < wk.left) g_dir = 2;
-    else if (anchor.x >= wk.right) g_dir = 3;
-    else g_dir = anchor.y > (wk.top + wk.bottom) / 2 ? 1 : 0;  // auto-hide taskbar: open towards the middle
-    if (g_dir == 1) y = std::min((int)anchor.y, (int)wk.bottom) - ph - gap;
-    else if (g_dir == 0) y = std::max((int)anchor.y, (int)wk.top) + gap;
+    int x = anchor.x - pw / 2, y, side;
+    if (anchor.y >= wk.bottom || (wk.bottom < mn.bottom && anchor.y > wk.bottom - 4)) side = 1;
+    else if (anchor.y < wk.top || (wk.top > mn.top && anchor.y < wk.top + 4)) side = 0;
+    else if (anchor.x < wk.left) side = 2;
+    else if (anchor.x >= wk.right) side = 3;
+    else side = anchor.y > (wk.top + wk.bottom) / 2 ? 1 : 0;  // auto-hide taskbar: open towards the middle
+    if (side == 1) y = std::min((int)anchor.y, (int)wk.bottom) - ph - gap;
+    else if (side == 0) y = std::max((int)anchor.y, (int)wk.top) + gap;
     else {
         y = anchor.y - ph + gap * 2;
-        x = g_dir == 2 ? wk.left + gap : wk.right - pw - gap;
+        x = side == 2 ? wk.left + gap : wk.right - pw - gap;
     }
     x = std::max((int)wk.left + gap, std::min(x, (int)wk.right - pw - gap));
     y = std::max((int)wk.top + gap, std::min(y, (int)wk.bottom - ph - gap));
     g_panelPos = {x, y};
+    g_seed = {std::clamp((anchor.x - x) / s, 15.f, W - 15), std::clamp((anchor.y - y) / s, 15.f, g_height - 15)};
 
-    POINT fp = framePos();
     int m = (int)std::lround(MARGIN * s);
-    g_wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"PlumeTrayFlyout", L"Plume", WS_POPUP, fp.x, fp.y,
-                            pw + 2 * m, ph + 2 * m, trayHwnd, nullptr, inst, nullptr);
+    g_wnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_TOPMOST, L"PlumeTrayFlyout", L"Plume", WS_POPUP, x - m, y - m,
+                            pw + 2 * m, ph + 2 * m, trayHwnd, nullptr, GetModuleHandleW(nullptr), nullptr);
     if (!g_wnd) return false;
-    render();
+    g_shown = true;
+    menuFrame();
     if (!g_rt) {  // Direct2D didn't work here: let the caller show the classic menu
-        HWND w = g_wnd;
-        g_wnd = nullptr;
-        DestroyWindow(w);
-        releaseDrawing();
+        destroyNow();
         return false;
     }
     ShowWindow(g_wnd, SW_SHOW);
@@ -1176,47 +1257,94 @@ bool toggle(POINT anchor) {
     SetFocus(g_wnd);
     g_openedAt = GetTickCount64();
     SetTimer(g_wnd, TIMER_REFRESH, 500, nullptr);
-    startAnim();
     return true;
 }
 
 void refresh() {
-    if (!g_wnd) return;
+    if (!g_wnd || g_closing) return;
     g_snap = takeSnap();
-    render();
-    if (animating()) startAnim();
+    menuFrame();
 }
 
-void close() { destroy(false); }
+void close() {
+    if (g_wnd) destroyNow();
+    popupHide();
+    if (g_popWnd) DestroyWindow(g_popWnd);
+    g_popWnd = nullptr;
+}
+
+void popup(const std::wstring& t) {
+    if (!initFactories()) return;
+    if (!g_popWnd) {
+        if (!registerClass(L"PlumeOsdWnd", popProc)) return;
+        g_popWnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, L"PlumeOsdWnd",
+                                   L"Plume", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+        if (!g_popWnd) return;
+    }
+    POINT pt;
+    GetCursorPos(&pt);
+    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFO mi{sizeof(mi)};
+    GetMonitorInfoW(mon, &mi);
+    g_popS = monitorDpi(mon) / 96.f;
+    popupText(t);
+    popupFrame();
+    if (!g_popShown) return;
+    g_popPos = {(mi.rcWork.left + mi.rcWork.right - g_popDib.w) / 2,
+                mi.rcWork.bottom - (LONG)std::lround((kPopH + 84) * g_popS) - (LONG)std::round(MARGIN * g_popS)};
+    present(g_popWnd, g_popDib, g_popPos, g_popSt.sp.value(sid(S_A), 1));
+    SetWindowPos(g_popWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    SetTimer(g_popWnd, TIMER_HOLD, 1400, nullptr);
+}
 
 #ifdef PLUME_STRESS
-// Demo build only: the panel as it opens (fully shown), painted off screen and written as a top-down 32-bit BMP
-// with premultiplied alpha, so the tray menu can be checked where no tray exists (Wine).
-bool shot(const wchar_t* path, int hot) {
-    if (!initFactories()) return false;
-    s = 1;
-    g_appear = 1;
+// Demo build only: the menu and the popup without windows, stepped by hand, so their looks and animations can be
+// rendered where no tray exists (Wine). Pointer positions are in px from the bitmap's top left.
+void demoMenu(bool open, float scale) {
     g_softGrad = true;  // Wine's Direct2D ignores gradients' transparency
+    if (!open) {
+        destroy(false);
+        return;
+    }
+    if (!initFactories()) return;
+    resetMenu(scale);
+    g_shown = true;
+    g_seed = {W * 0.72f, g_height - 15};
+}
+void demoPopup(const std::wstring& t, float scale) {
+    g_softGrad = true;
+    if (!initFactories()) return;
+    g_popS = scale;
+    if (t.empty()) g_popLeaving = true;
+    else popupText(t);
+}
+DemoImage demoMenuFrame(float dt, float x, float y, int button) {  // button: 1 pressed now, -1 let go now, 0 neither
+    if (!g_shown) return {};
+    float m = std::round(MARGIN * g_menuS);
     g_snap = takeSnap();
-    g_tAuto = g_snap.autoSwitch ? 1.f : 0.f;
-    g_tBatt = g_snap.trayBattery ? 1.f : 0.f;
-    g_hot = hot, g_pressed = -1, g_focus = -1, g_kbd = false;
-    int w = 0, h = 0;
-    if (!paint(w, h)) return false;
-    BITMAP bm{};
-    GetObject(g_dib, sizeof bm, &bm);
-    if (!bm.bmBits) return false;
-    BITMAPFILEHEADER fh{};
-    BITMAPINFOHEADER ih{};
-    ih.biSize = sizeof ih, ih.biWidth = w, ih.biHeight = -h, ih.biPlanes = 1, ih.biBitCount = 32;
-    fh.bfType = 0x4D42, fh.bfOffBits = sizeof fh + sizeof ih, fh.bfSize = fh.bfOffBits + (DWORD)w * h * 4;
-    FILE* f = _wfopen(path, L"wb");
-    if (!f) return false;
-    fwrite(&fh, sizeof fh, 1, f);
-    fwrite(&ih, sizeof ih, 1, f);
-    fwrite(bm.bmBits, 4, (size_t)w * h, f);
-    fclose(f);
-    return true;
+    g_snap.up.state = updater::State::UpToDate;  // whatever GitHub says to this machine
+    if (!g_closing) {
+        pointerMove(x - m, y - m);
+        if (button > 0) pointerDown(x - m, y - m);
+        if (button < 0) pointerUp(x - m, y - m);
+    }
+    beginFrame(g_menuSt, dt);
+    float alpha = 0;
+    if (!paintMenu(alpha) || (g_closing && alpha <= 0.03f)) {
+        destroyNow();
+        return {};
+    }
+    return {g_menuDib.bits, g_menuDib.w, g_menuDib.h, alpha};
+}
+DemoImage demoPopupFrame(float dt) {
+    if (!g_popShown) return {};
+    beginFrame(g_popSt, dt);
+    float alpha = 0;
+    if (!paintPopup(alpha) || (g_popLeaving && alpha <= 0.03f)) {
+        popupHide();
+        return {};
+    }
+    return {g_popDib.bits, g_popDib.w, g_popDib.h, alpha};
 }
 #endif
 

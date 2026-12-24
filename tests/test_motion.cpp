@@ -78,6 +78,35 @@ int main() {
     tw.gc(1050, 120);
     CHECK(tw.has(7) && tw.lastSeen(7) == 1000, "gc keeps recent");
 
+    // springs: settle on the target, overshoot only when under-damped, keep their value when retargeted, survive a
+    // slow frame, and stretch() stays in bounds
+    {
+        Springs sp;
+        float zero = 0.f, top = 0.f;
+        bool going = false;
+        for (int i = 0; i < 240; ++i) {
+            going = false;
+            top = std::max(top, sp.get(1, 1.f, 19.f, 0.66f, 1 / 60.f, 1 + i, &going, &zero));
+        }
+        CHECK(top > 1.01f && top < 1.2f, "under-damped overshoots a little (%.3f)", top);
+        CHECK(!going && sp.get(1, 1.f, 19.f, 0.66f, 1 / 60.f, 300) == 1.f && sp.vel(1) == 0.f, "spring settles");
+        float top2 = 0.f;
+        for (int i = 0; i < 240; ++i) top2 = std::max(top2, sp.get(2, 1.f, 26.f, 1.f, 1 / 60.f, 1 + i, nullptr, &zero));
+        CHECK(top2 <= 1.001f, "critically damped never overshoots (%.4f)", top2);
+        sp.snap(3, 0.f, 1);
+        for (int i = 0; i < 6; ++i) sp.get(3, 100.f, 19.f, 0.66f, 1 / 60.f, 2 + i);
+        float mid = sp.value(3, 0), v = sp.vel(3), next = sp.get(3, 0.f, 19.f, 0.66f, 0.001f, 9);
+        CHECK(mid > 5.f && v > 0.f && std::fabs(next - mid) < v * 0.0011f + 1.f, "a new target starts from what is on screen");
+        for (int i = 0; i < 400; ++i) {
+            float x = sp.get(4, (float)(i / 3 % 2) * 500.f, 34.f, 0.4f, 0.5f, 10 + i);
+            CHECK(std::isfinite(x) && x > -500.f && x < 1000.f, "stable on slow frames (%.1f)", x);
+        }
+        CHECK(sp.get(5, 7.f, 0.f, 1.f, 1 / 60.f, 1, nullptr, &zero) == 7.f, "f 0 snaps (reduced motion)");
+        sp.gc(2000, 120);
+        CHECK(sp.size() == 0, "springs gc");
+        CHECK(stretch(-5000.f, 0.028f, 30.f) == 30.f && stretch(0.f, 0.028f, 30.f) == 0.f, "stretch clamps");
+    }
+
     if (fails) { printf("%d FAILED\n", fails); return 1; }
     printf("motion tests: ALL PASSED\n");
     return 0;

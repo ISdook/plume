@@ -1,7 +1,6 @@
 #include "app.h"
 #include "updater.h"
 #include "theme.h"
-#include "motion.h"
 #include <shellapi.h>
 #include <dbt.h>
 #include <thread>
@@ -428,12 +427,6 @@ using namespace app;
 
 static NOTIFYICONDATAW g_nid{};
 static UINT g_taskbarCreated = 0;
-static HWND g_osd = nullptr;
-static std::wstring g_osdText;
-static int g_osdAlpha = 0;
-// the popup fades in and out over the "fast" motion token (16 ms steps); instant with reduced motion
-static const int kOsdAlpha = 240, kOsdStep = (int)(kOsdAlpha * 0.016f / motion::kFast + 0.5f);
-static HFONT g_osdFont = nullptr;
 static HICON g_icon = nullptr;
 static HICON g_battIcon = nullptr;
 static int g_battKey = -2;  // what the current battery icon shows (pct, charging, theme)
@@ -599,150 +592,17 @@ static void showMenu(HWND h, WPARAM anchor) {
     if (!flyout::toggle(pt)) classicMenu(h, pt);
 }
 
-// ---- OSD: a small rounded popup near the bottom of the screen ----
-static LRESULT CALLBACK osdProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    switch (msg) {
-        case WM_PAINT: {
-            PAINTSTRUCT ps;
-            HDC dc = BeginPaint(h, &ps);
-            RECT rc;
-            GetClientRect(h, &rc);
-            theme::Palette tp = theme::current();
-            auto ref = [](uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c & 255); };
-            // A glass panel: flat popup fill, a 1px hairline and a lit top edge (GDI has no alpha, so each is blended
-            // over the fill here; the whole window fades as one layer)
-            uint32_t fillC = tp.mode == theme::Oled ? 0x000000 : tp.popup;  // OLED: pure black, as the tray menu
-            HBRUSH bg = CreateSolidBrush(ref(fillC));
-            FillRect(dc, &rc, bg);
-            DeleteObject(bg);
-            int s = rc.bottom;  // height
-            uint32_t edgeC = theme::over(tp.hairline, tp.hairlineAlpha + 10, fillC);
-            HPEN pen = CreatePen(PS_SOLID, 1, ref(edgeC));
-            HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-            RoundRect(dc, 0, 0, rc.right, rc.bottom, s / 2, s / 2);
-            SelectObject(dc, ob);
-            SelectObject(dc, op);
-            DeleteObject(pen);
-            bool liquidGlass = tp.glass == theme::Liquid;
-            if (liquidGlass) {  // Liquid Glass: a Fresnel rim just inside the edge
-                HPEN rp = CreatePen(PS_SOLID, 1, ref(theme::over(0xFFFFFF, (int)(tp.lgRim * 0.6f * 255), fillC)));
-                HGDIOBJ o3 = SelectObject(dc, rp), ob3 = SelectObject(dc, GetStockObject(NULL_BRUSH));
-                RoundRect(dc, 1, 1, rc.right - 1, rc.bottom - 1, s / 2 - 2, s / 2 - 2);
-                SelectObject(dc, ob3);
-                SelectObject(dc, o3);
-                DeleteObject(rp);
-            }
-            if (tp.specularAlpha > 0) {  // the lit top edge (Liquid Glass: the brighter specular bevel)
-                int a = liquidGlass ? (int)(tp.lgSpecTop * 255) : tp.specularAlpha;
-                HPEN sp = CreatePen(PS_SOLID, 1, ref(theme::over(tp.specular, a, fillC)));
-                HGDIOBJ o2 = SelectObject(dc, sp);
-                MoveToEx(dc, s / 2, 1, nullptr);
-                LineTo(dc, rc.right - s / 2, 1);
-                SelectObject(dc, o2);
-                DeleteObject(sp);
-            }
-            if (liquidGlass) {  // and the softer bounce of light along the bottom
-                HPEN bp = CreatePen(PS_SOLID, 1, ref(theme::over(0xFFFFFF, (int)(tp.lgSpecBottom * 255), fillC)));
-                HGDIOBJ o4 = SelectObject(dc, bp);
-                MoveToEx(dc, s / 2, rc.bottom - 2, nullptr);
-                LineTo(dc, rc.right - s / 2, rc.bottom - 2);
-                SelectObject(dc, o4);
-                DeleteObject(bp);
-            }
-            RECT bar = {s / 4, s / 3, s / 4 + std::max(2, s / 24), s - s / 3};
-            HBRUSH ac = CreateSolidBrush(ref(tp.accent));
-            FillRect(dc, &bar, ac);
-            DeleteObject(ac);
-            SetBkMode(dc, TRANSPARENT);
-            SetTextColor(dc, ref(tp.text));
-            HGDIOBJ old = SelectObject(dc, g_osdFont);
-            RECT tr = rc;
-            tr.left += s / 4 + std::max(2, s / 24) + s / 4;
-            tr.right -= s / 4;
-            {  // DT_VCENTER centres the whole text cell; move it so the capitals and figures sit in the middle
-                OUTLINETEXTMETRICW om{};
-                om.otmSize = sizeof om;
-                if (GetOutlineTextMetricsW(dc, sizeof om, &om) && om.otmsCapEmHeight) {
-                    int d = (int)std::lround((om.otmTextMetrics.tmAscent - om.otmTextMetrics.tmDescent - (int)om.otmsCapEmHeight) / 2.0);
-                    OffsetRect(&tr, 0, -d);
-                }
-            }
-            DrawTextW(dc, g_osdText.c_str(), -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-            SelectObject(dc, old);
-            EndPaint(h, &ps);
-            return 0;
-        }
-        case WM_TIMER:
-            if (wp == 3) {  // fading in
-                g_osdAlpha = std::min(kOsdAlpha, g_osdAlpha + kOsdStep);
-                SetLayeredWindowAttributes(h, 0, (BYTE)g_osdAlpha, LWA_ALPHA);
-                if (g_osdAlpha >= kOsdAlpha) KillTimer(h, 3);
-            } else if (wp == 1) {  // start fading out
-                KillTimer(h, 1);
-                KillTimer(h, 3);
-                if (!theme::motionEnabled()) g_osdAlpha = 0;
-                SetTimer(h, 2, 16, nullptr);
-            } else if (wp == 2) {
-                g_osdAlpha -= kOsdStep;
-                if (g_osdAlpha <= 0) {
-                    KillTimer(h, 2);
-                    ShowWindow(h, SW_HIDE);
-                } else {
-                    SetLayeredWindowAttributes(h, 0, (BYTE)g_osdAlpha, LWA_ALPHA);
-                }
-            }
-            return 0;
-    }
-    return DefWindowProcW(h, msg, wp, lp);
-}
-
+// ---- the small popup near the bottom of the screen (drawn in trayflyout.cpp)
 static void showOsd(const std::wstring& text) {
     // don't draw over fullscreen games (could knock them out of exclusive fullscreen)
     QUERY_USER_NOTIFICATION_STATE qs;
     if (SUCCEEDED(SHQueryUserNotificationState(&qs)) && (qs == QUNS_RUNNING_D3D_FULL_SCREEN ||
                                                          qs == QUNS_PRESENTATION_MODE))
         return;
-    g_osdText = text;
-    POINT pt;
-    GetCursorPos(&pt);
-    HMONITOR mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
-    MONITORINFO mi{sizeof(mi)};
-    GetMonitorInfoW(mon, &mi);
-    UINT dpi = 96;
-    typedef HRESULT(WINAPI * GetDpiForMonitor_t)(HMONITOR, int, UINT*, UINT*);
-    static auto pGetDpi = (GetDpiForMonitor_t)GetProcAddress(LoadLibraryW(L"shcore.dll"), "GetDpiForMonitor");
-    UINT dx = 96, dy = 96;
-    if (pGetDpi && SUCCEEDED(pGetDpi(mon, 0, &dx, &dy))) dpi = dx;
-    float sc = dpi / 96.0f;
-    int w = (int)(250 * sc), hgt = (int)(52 * sc);
-    if (g_osdFont) DeleteObject(g_osdFont);
-    g_osdFont = CreateFontW(-(int)(20 * sc), 0, 0, 0, FW_SEMIBOLD, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0,
-                            L"Segoe UI Semibold");
-    // fit width to text
-    HDC dc = GetDC(nullptr);
-    HGDIOBJ old = SelectObject(dc, g_osdFont);
-    SIZE ts{};
-    GetTextExtentPoint32W(dc, text.c_str(), (int)text.size(), &ts);
-    SelectObject(dc, old);
-    ReleaseDC(nullptr, dc);
-    w = std::max(w, (int)(ts.cx + hgt / 4 + std::max(2, hgt / 24) + hgt / 4 + hgt / 3 + 4));
-    w = std::min(w, (int)(mi.rcWork.right - mi.rcWork.left - 40));
-    int x = (mi.rcWork.left + mi.rcWork.right - w) / 2;
-    int y = mi.rcWork.bottom - hgt - (int)(90 * sc);
-    SetWindowPos(g_osd, HWND_TOPMOST, x, y, w, hgt, SWP_NOACTIVATE);
-    HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, hgt + 1, hgt / 2, hgt / 2);
-    SetWindowRgn(g_osd, rgn, TRUE);
-    // fade in from what's showing now, so a quick second press doesn't flash (it's still up: carry on from there)
-    bool shown = IsWindowVisible(g_osd);
-    KillTimer(g_osd, 2);
-    if (!theme::motionEnabled()) g_osdAlpha = kOsdAlpha;
-    else if (!shown) g_osdAlpha = 0;
-    SetLayeredWindowAttributes(g_osd, 0, (BYTE)g_osdAlpha, LWA_ALPHA);
-    if (g_osdAlpha < kOsdAlpha) SetTimer(g_osd, 3, 16, nullptr);
-    ShowWindow(g_osd, SW_SHOWNOACTIVATE);
-    InvalidateRect(g_osd, nullptr, TRUE);
-    UpdateWindow(g_osd);
-    SetTimer(g_osd, 1, 1100, nullptr);
+#ifdef PLUME_STRESS
+    if (getenv("PLUME_TOUR")) return;  // the tour paints the popup itself, on another thread
+#endif
+    flyout::popup(text);
 }
 
 static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
@@ -808,7 +668,6 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_APP + 30:  // internal: main thread finished cleanup
             Shell_NotifyIconW(NIM_DELETE, &g_nid);
             flyout::close();
-            if (g_osd) DestroyWindow(g_osd);
             DestroyWindow(h);
             return 0;
         case WM_DESTROY: PostQuitMessage(0); return 0;
@@ -829,15 +688,6 @@ void runThread() {
     RegisterClassW(&wc);
     // hidden top-level window (message-only windows don't receive device-change broadcasts)
     trayHwnd = CreateWindowExW(WS_EX_TOOLWINDOW, wc.lpszClassName, L"Plume", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, inst, nullptr);
-
-    WNDCLASSW oc{};
-    oc.lpfnWndProc = osdProc;
-    oc.hInstance = inst;
-    oc.lpszClassName = L"PlumeOsdWnd";
-    oc.hCursor = LoadCursor(nullptr, IDC_ARROW);
-    RegisterClassW(&oc);
-    g_osd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE,
-                            oc.lpszClassName, L"", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, inst, nullptr);
 
     addIcon(trayHwnd);
     updateTip();

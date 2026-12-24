@@ -21,5 +21,5 @@ done
 wait
 $CXX -o build/stress/Plume-stress.exe $OBJS build/obj/res.o -static -mwindows -municode \
   -ld3d11 -ld3dcompiler_47 -ldxgi -ldwmapi -lhid -lsetupapi -lwinmm -lcomdlg32 -lshell32 -lole32 -luuid -lgdi32 -luser32 \
-  -ladvapi32 -limm32 -lwinhttp -lbcrypt -ld2d1 -ldwrite -lwindowscodecs -lpsapi
+  -ladvapi32 -limm32 -lwinhttp -lbcrypt -ld2d1 -ldwrite -lwindowscodecs -lpsapi -loleaut32
 ls -la build/stress/Plume-stress.exe

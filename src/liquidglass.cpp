@@ -41,14 +41,15 @@ struct alignas(16) Consts {
     float accent[4];   // rgb strength
     float box[4];      // copied region (px): x0 y0 x1 y1, samples are clamped inside it
     float misc[4];     // fade clarity dispersion glow
-    float extra[4];    // rimTint 0 0 0
+    float extra[4];    // rimTint line lift zoom
+    float shade[4];    // shadow, its reach, 0 0
 };
 static_assert(sizeof(Consts) % 16 == 0, "constant buffer size");
 
 const char* kSrc = R"HLSL(
 cbuffer C : register(b0) {
     float4 rect; float4 screen; float4 shape; float4 tint; float4 light;
-    float4 pointer; float4 accent; float4 box; float4 misc; float4 extra;
+    float4 pointer; float4 accent; float4 box; float4 misc; float4 extra; float4 shade;
 };
 Texture2D backdrop : register(t0);
 SamplerState samp : register(s0);
@@ -56,7 +57,7 @@ struct V2P { float4 pos : SV_POSITION; float2 px : TEXCOORD0; };
 
 V2P vsMain(uint id : SV_VertexID) {
     float2 c = float2(id & 1, id >> 1);
-    float grow = misc.w > 1.5 ? shape.y + 1.0 : 1.0;  // a halo reaches beyond the rectangle
+    float grow = misc.w > 1.5 ? shape.y + 1.0 : 1.0 + (shade.x > 0.0 ? shade.y * 3.5 : 0.0);  // halos and shadows reach out
     float2 p = lerp(rect.xy - grow, rect.zw + grow, c);
     V2P o;
     o.px = p;
@@ -101,71 +102,65 @@ float4 psMain(V2P i) : SV_TARGET {
     }
     float d = sdRound(p);
     float cov = saturate(0.5 - d);
-    if (cov <= 0.0) discard;
+    // the shadow it throws on what is behind it, a little below
+    float sh = 0.0;
+    if (shade.x > 0.0) sh = shade.x * exp(-max(sdRound(p - float2(0, shade.y * 0.46)), 0.0) / shade.y) * (1.0 - cov);
+    if (cov <= 0.0) {
+        float n0 = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+        float a0 = sh * misc.x + (n0 - 0.5) / 255.0;
+        if (a0 <= 0.002) discard;
+        return float4(0, 0, 0, saturate(a0));
+    }
     // outward normal of the rounded rectangle (gradient of the distance field)
-    float2 n = float2(sdRound(p + float2(0.5, 0)) - sdRound(p - float2(0.5, 0)),
-                      sdRound(p + float2(0, 0.5)) - sdRound(p - float2(0, 0.5)));
-    float nl = length(n);
-    n = nl > 1e-4 ? n / nl : float2(0, -1);
-    float depth = max(-d, 0.0);
+    float2 n = float2(sdRound(p + float2(0.7, 0)) - sdRound(p - float2(0.7, 0)),
+                      sdRound(p + float2(0, 0.7)) - sdRound(p - float2(0, 0.7)));
+    n /= max(length(n), 1e-4);
     float bezel = max(shape.y, 1.0);
-    float t = saturate(1.0 - depth / bezel);            // 1 at the edge, 0 inside the flat interior
-    float lens = 1.0 - sqrt(saturate(1.0 - t * t));     // circular bezel profile: steep only near the edge
-    float2 off = n * shape.w * lens;                     // the rim shows backdrop bent in from beyond the edge
+    float t = saturate(1.0 + d / bezel);                 // 1 at the edge, 0 inside the flat interior
+    float lens = 1.0 - sqrt(saturate(1.0 - t * t));      // circular profile: steep only near the edge
+    float2 c0 = (rect.xy + rect.zw) * 0.5;
+    float2 q = c0 + (p - c0) / max(extra.w, 0.5);         // a drop magnifies what is under it
+    float2 off = -n * shape.w * lens;                    // and its edge squeezes the inside outwards, like a lens
     float clarity = misc.y;
     float br = shape.z * (1.0 - clarity);
 
     // frosted interior: a 16-tap golden-angle disc, plus the centre
-    float3 acc = fetch(p + off);
+    float3 acc = fetch(q + off);
     float wsum = 1.0;
     if (br > 0.5) {
+        float turn = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))) * 6.2831853;  // no visible rings
         [unroll] for (int k = 1; k <= 16; ++k) {
             float fk = (float)k;
-            float a = fk * 2.39996323;
+            float a = fk * 2.39996323 + turn;
             float rr = br * sqrt(fk / 16.0);
             float w = 1.0 - 0.5 * (fk / 16.0);
-            acc += fetch(p + off + float2(cos(a), sin(a)) * rr) * w;
+            acc += fetch(q + off + float2(cos(a), sin(a)) * rr) * w;
             wsum += w;
         }
     }
     float3 col = acc / wsum;
-    // a touch of chromatic dispersion where the rim bends hardest
-    float disp = misc.z * lens;
-    if (disp > 0.001) {
-        float3 rs = fetch(p + off * 1.12), bs = fetch(p + off * 0.88);
-        col.r = lerp(col.r, rs.r, disp);
-        col.b = lerp(col.b, bs.b, disp);
-    }
     // vibrancy: saturate what shows through, then smoke it with the theme's tint
     float l = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(l + (col - l) * light.w, 0.0);
-    col = lerp(col, tint.rgb, tint.a * lerp(1.0, extra.x, t * t));  // clear rim, smoked interior
+    col = lerp(col, tint.rgb, tint.a * lerp(1.0, extra.x, t * t * t));  // the curved edge stays clearer
 
-    // light: comes from the upper left
-    float2 L = normalize(float2(-0.45, -0.89));
+    // light: one thin line hugging the edge, bright where it faces the upper left, softer on the far side
+    float2 L = normalize(float2(-0.55, -0.83));
     float facing = dot(n, L);
-    float edge = saturate(1.0 - depth / 1.6);            // the crisp 1-1.5px bevel line
-    float upper = saturate(facing);
-    float lower = saturate(-facing);
-    float3 white = float3(1, 1, 1);
-    // the crisp bevel line, plus a broad curved highlight that follows the rounded rim (strongest top-left)
-    col += white * light.x * (edge * pow(upper, 1.2) + 0.95 * pow(t, 2.2) * pow(upper, 1.3));
-    col += white * light.y * (edge * pow(lower, 1.2) + 0.70 * pow(t, 2.2) * pow(lower, 1.3));
-    col += white * light.z * pow(t, 2.6);                // Fresnel: grazing angles at the rim catch light
-    col += accent.rgb * accent.w * pow(t, 3.0);          // accent-tinted edge reflection
-    // the glass has thickness: a faint shade just inside the lit rim, so the rim reads as a raised lens
-    float inner = saturate(1.0 - abs(depth - bezel * 1.15) / (bezel * 0.5));
-    col *= 1.0 - 0.10 * inner * (1.0 - clarity * 0.6);
-    // a soft lift toward the top of the glass
-    float h = max(rect.w - rect.y, 1.0);
-    col += white * 0.025 * saturate(1.0 - (p.y - rect.y) / (h * 0.6)) * (1.0 - clarity * 0.5);
-    // pointer sheen: a soft specular bloom that follows the cursor over interactive glass
+    float wd = max(extra.y, 0.5);
+    float e = (d + wd) / wd;
+    float edge = exp(-e * e);
+    float up = saturate(facing), lo = saturate(-facing);
+    col += edge * (light.z + light.x * up * up + light.y * lo * lo * lo);
+    col += t * t * t * extra.z;
+    col += accent.rgb * accent.w * edge;                 // a trace of the accent in the edge (selected things)
+    // pointer sheen: a soft bloom that follows the cursor over interactive glass
     if (pointer.z > 0.0) {
         float2 dp = p - pointer.xy;
-        float g = exp(-dot(dp, dp) / max(2.0 * pointer.w * pointer.w, 1.0));
-        col += white * pointer.z * 0.14 * g;
+        col += pointer.z * 0.10 * exp(-dot(dp, dp) / max(2.0 * pointer.w * pointer.w, 1.0));
     }
-    return float4(saturate(col), cov * misc.x);
+    float al = cov + sh;
+    return float4(saturate(col) * (cov / max(al, 1e-4)), al * misc.x);
 }
 )HLSL";
 
@@ -334,7 +329,7 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     float cx0 = std::max(0.f, cmd->ClipRect.x), cy0 = std::max(0.f, cmd->ClipRect.y);
     float cx1 = std::min((float)g_w, cmd->ClipRect.z), cy1 = std::min((float)g_h, cmd->ClipRect.w);
     if (cx1 <= cx0 || cy1 <= cy0) return;
-    float reach = s.halo ? s.haloOut + 1 : 1;
+    float reach = s.halo ? s.haloOut + 1 : 1 + (s.shadow > 0 ? s.shadowR * 3.5f : 0);
     if (s.x1 + reach <= cx0 || s.x0 - reach >= cx1 || s.y1 + reach <= cy0 || s.y0 - reach >= cy1) return;  // scrolled out of view
 
     // copy the backdrop this shape can sample: its rectangle plus everything the rim and blur reach
@@ -361,9 +356,10 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     c.pointer[3] = std::max(18.f, std::min(s.x1 - s.x0, s.y1 - s.y0) * 0.9f);
     rgb(s.accent, c.accent), c.accent[3] = s.accentRim;
     c.box[0] = (float)box.left, c.box[1] = (float)box.top, c.box[2] = (float)box.right, c.box[3] = (float)box.bottom;
-    c.misc[0] = std::clamp(s.fade, 0.f, 1.f), c.misc[1] = std::clamp(s.clarity, 0.f, 1.f), c.misc[2] = 0.35f, c.misc[3] = s.halo ? 2.f : s.glow ? 1.f : 0.f;
+    c.misc[0] = std::clamp(s.fade, 0.f, 1.f), c.misc[1] = std::clamp(s.clarity, 0.f, 1.f), c.misc[2] = 0, c.misc[3] = s.halo ? 2.f : s.glow ? 1.f : 0.f;
     if (s.halo) c.shape[1] = s.haloOut, c.shape[2] = s.haloIn;
-    c.extra[0] = std::clamp(s.rimTint, 0.f, 1.f);
+    c.extra[0] = std::clamp(s.rimTint, 0.f, 1.f), c.extra[1] = s.line, c.extra[2] = s.lift, c.extra[3] = s.zoom;
+    c.shade[0] = s.glow || s.halo ? 0.f : s.shadow, c.shade[1] = std::max(1.f, s.shadowR);
     D3D11_MAPPED_SUBRESOURCE ms;
     if (FAILED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
     memcpy(ms.pData, &c, sizeof c);

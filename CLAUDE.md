@@ -7,14 +7,17 @@ Direct2D/DirectWrite for the tray menu. One static exe plus an NSIS installer. S
 ## Layout
 
 - `src/main.cpp`: entry point, single instance, config load.
-- `src/app.cpp`, `src/app.h`: tray icon, tray thread, commands, on-screen DPI popup (OSD, GDI), self-update glue.
+- `src/app.cpp`, `src/app.h`: tray icon, tray thread, commands, self-update glue.
 - `src/ui.cpp` + `src/ui_devices.inc`: the main window (ImGui). Settings is a section inside this window.
-- `src/trayflyout.cpp`: the tray menu (Direct2D, per-pixel-alpha layered window). It does not use ImGui, so a
-  restyle of the main window does not reach it; change it here too.
+- `src/trayflyout.cpp`: the tray menu and the on-screen DPI popup (Direct2D, per-pixel-alpha layered windows). They
+  do not use ImGui, so a restyle of the main window does not reach them; change them here too.
+- `src/softglass.h`: the same glass on the CPU, laid over the tray menu's and popup's finished bitmap (edge light,
+  bending drops). Keep it in step with the shader in `liquidglass.cpp`.
 - `src/theme.cpp`, `src/theme.h`: one Palette for every window (Dark and OLED, accent, Glass style
   Liquid/Frosted/Solid, Glow and Glass strength sliders). Light and System themes were removed on purpose.
 - `src/liquidglass.cpp`, `src/liquidglass.h`: the DX11 Liquid Glass pass (refraction, blur, rims) used by ui.cpp.
-- `src/motion.h`: animation timings (fast 140 ms, standard 220 ms, emphasis 320 ms) and tweens.
+- `src/motion.h`: springs (`Springs`: speed `f`, damping `z`) for everything that moves, plus tweens (fast 140 ms,
+  standard 220 ms, emphasis 320 ms) for plain fades. Sliding drops stretch with their spring's speed.
 - `src/icons.h`: the stroke icon set, baked into the ImGui fonts and drawn by Direct2D in the tray menu.
 - `src/config.cpp`, `src/config.h`: `%APPDATA%\Plume\config.json` (profiles, per-mouse settings saved by "hwid",
   macros, app settings). Defaults that change get a one-time move flag (see `accentV2`, `glowV2`).
@@ -27,6 +30,16 @@ Direct2D/DirectWrite for the tray menu. One static exe plus an NSIS installer. S
 - `res/`: icon (`plume.ico`), the feather alone (`plume_mark.png`, RCDATA 2, used by the sidebar and tray menu
   header), manifest, `.rc`, installer bitmaps. `tools/make_icon.py` regenerates icon assets.
 
+## The look (Round 3, from the owner's Liquid Glass template)
+
+- Floating side panel (it becomes the Settings list while Settings is open), one column of cards, window buttons in a
+  glass pill at the top right. Radii: panels 24, cards 22, menus 18, controls are pills.
+- One thin edge line per surface, bright where it faces the upper left. OLED stays pure black.
+- The parts that move are clear drops of glass that bend what is under them: `glassDrop()` in ui.cpp and `drop()` in
+  trayflyout.cpp. One hover lens per group of controls flows from item to item (`lensHover()`).
+- Menus, dialogs and tooltips swell out of the control that opened them and drain back into it (`overlayMotion()`,
+  `setOpener()`). Menu rows go through `menuItem()`, `menuNote()` and `menuLine()`.
+
 ## Build
 
 Linux (cross-compile): `sh build.sh` → `build/Plume.exe`. It clones Dear ImGui into `third_party/imgui` on the
@@ -36,7 +49,7 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 ## Tests
 
 - Native: `g++ -std=c++17 -Wall tests/test_theme.cpp src/theme.cpp -o build/test_theme && ./build/test_theme`,
-  and the same for `tests/test_motion.cpp` and `tests/test_icons.cpp` (no extra sources).
+  and the same for `tests/test_motion.cpp`, `tests/test_icons.cpp` and `tests/test_softglass.cpp` (no extra sources).
 - Windows (run on Windows or under Wine): `test_logic` (config, DPI parsing, device db), `test_liquidglass`
   (HLSL compiles), `test_shortcuts` (needs `Plume.exe` beside it), `test_updater` (run it from a writable folder). Build them with:
   ```sh
@@ -50,9 +63,12 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 - Stress build: `sh tests/build_stress.sh` → `build/stress/Plume-stress.exe`. Run it and it drives the window for
   ~4000 frames, idles 20 s and writes `stress.log` next to config.json (ImGui check failures, idle frames, CPU).
   Demo mode: `PLUME_DEMO=1` (a made-up connected mouse), `PLUME_PAGE=<page number>`, `PLUME_SETCAT=<settings
-  page>`, `PLUME_FLYOUT=<file.bmp>` paints the tray menu to a BMP (for checking it where there is no tray).
+  page>`.
+- Tour (pictures and films of the app): `PLUME_DEMO=1 PLUME_TOUR=<script>` plays a script of pointer moves, clicks and
+  page changes on a fixed clock and saves chosen frames, however slow the machine is. The commands are listed in
+  `src/stress.inc`; `stage on` shows the tray menu and the popup, which no tray is needed for.
 - Only Wine has been used so far, never a real Windows PC. Under Wine: run as a non-root user; Wine's Direct2D
-  ignores gradient transparency (the demo BMP paints gradients as solid cells), and Wine's DirectWrite spaces some
+  ignores gradient transparency (the demo paints the tray menu's gradients as solid cells), and Wine's DirectWrite spaces some
   semibold text oddly ("Open Plum e"); neither happens on Windows.
 
 ## Version and releases
@@ -80,7 +96,8 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 
 ## Still open
 
-- 2.1.0 is the current version (Rounds 1 and 2, OLED defaults Glow 25% / Glass strength 20%).
+- 2.1.0 is the released version (Rounds 1 and 2, OLED defaults Glow 25% / Glass strength 20%). Round 3 (the redesign
+  above) isn't released yet: it needs a version, a CHANGELOG section and release notes when the owner says so.
 - The tray menu has only been seen under Wine; check it on a real Windows PC (Segoe UI, DPI scaling, the feather).
 - README screenshots live in `docs/screenshots/`. They were rendered under Wine in demo mode with Selawik
   (Microsoft's open Segoe UI stand-in) renamed to "Segoe UI" in the Wine prefix.

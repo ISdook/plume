@@ -166,8 +166,18 @@ namespace flyout {
 bool toggle(POINT anchor);  // false if it couldn't be shown (then use the classic menu)
 void refresh();             // state changed: redraw if open
 void close();
+void popup(const std::wstring& text);  // the small message near the bottom of the screen ("1600 DPI")
 #ifdef PLUME_STRESS
-bool shot(const wchar_t* bmpPath, int hot = -1);  // stress/demo build only: paints the panel into a 32-bit BMP (premultiplied)
+// demo build only: both, painted into memory (premultiplied BGRA; no window)
+struct DemoImage {
+    const uint32_t* px = nullptr;
+    int w = 0, h = 0;
+    float alpha = 0;
+};
+void demoMenu(bool open, float scale);
+void demoPopup(const std::wstring& text, float scale);  // empty: let it leave
+DemoImage demoMenuFrame(float dt, float x, float y, int button);
+DemoImage demoPopupFrame(float dt);
 #endif
 }
 

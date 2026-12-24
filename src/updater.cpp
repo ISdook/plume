@@ -203,6 +203,12 @@ std::string expectedHash(const std::string& sums, const std::string& name) {
 // ---------- check ----------
 static void doCheck() {
     setState(State::Checking);
+#ifdef PLUME_STRESS
+    if (getenv("PLUME_DEMO")) {  // the demo pictures don't depend on GitHub
+        setState(State::UpToDate);
+        return;
+    }
+#endif
     std::string body, err;
     if (!httpGet(std::wstring(L"https://") + API_HOST + API_PATH, &body, INVALID_HANDLE_VALUE, true, &err)) {
         setState(State::Error, err);

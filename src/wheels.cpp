@@ -70,6 +70,14 @@ void setTesting(bool on) {
 }
 
 WheelLive live(const std::string& key) {
+#ifdef PLUME_STRESS
+    if (getenv("PLUME_DEMO")) {  // a made-up wheel in a corner: turned a little, throttle half down
+        WheelLive d;
+        d.ok = true, d.nAxes = 4, d.nButtons = 24, d.buttons = 1u << 4;
+        d.axes[0] = 40500, d.axes[1] = 27000, d.axes[2] = 65535, d.axes[3] = 65535;
+        return d;
+    }
+#endif
     std::lock_guard<std::mutex> lk(g_liveMx);
     auto it = g_live.find(key);
     return it == g_live.end() ? WheelLive{} : it->second;

@@ -191,9 +191,11 @@ static void pageHome(const DeviceStatus& d) {
     int cols = std::max(1, (int)((avail + gap) / (cw + gap)));
     cw = (avail - gap * (cols - 1)) / cols;
     static int ctxCard = -1;
+    bool openForget = false;
     for (int i = 0; i < (int)cards.size(); ++i) {
         const DevCard& c = cards[i];
         if (i % cols) ImGui::SameLine(0, gap);
+        else if (i) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + gap - ImGui::GetStyle().ItemSpacing.y);  // rows as far apart as columns
         ImGui::PushID(i);
         ImVec2 p = ImGui::GetCursorScreenPos();
         ImGui::InvisibleButton("##card", ImVec2(cw, ch));
@@ -201,24 +203,18 @@ static void pageHome(const DeviceStatus& d) {
         if (ImGui::IsItemClicked() && c.editable) openDevice(c);
         if (ImGui::IsItemClicked(ImGuiMouseButton_Right) && !c.connected) {
             ctxCard = i;
-            ImGui::OpenPopup("##forget");
+            setOpener(ImGui::GetIO().MousePos, ImGui::GetIO().MousePos);
+            openForget = true;
         }
         ImDrawList* dl = DL();
-        // a glass card that lifts on hover: brighter fill and hairline, no colour
+        // a glass card; the lens and a brighter edge light it on hover
         float hv = tw(ImGui::GetID("##hv"), hov ? 1.f : 0.f, fd(motion::kFast));
-        // concentric corners: the card's radius is the well's 8px plus the 12px it is inset by
-        const float cardR = (8 + 12) * s;
-        if (liquid()) {  // Liquid Glass card; it lifts with the pointer sheen instead of a brighter fill
-            glassPanel(dl, p, p + ImVec2(cw, ch), cardR, CARD, T.glassAlpha, true, T.hairline, (int)(T.hairlineAlpha + 14 * hv), 0.f, hv);
-        } else {
-            dl->AddRectFilled(p, p + ImVec2(cw, ch), C(lerpCol(CARD, CARD_HI, hv)), cardR);
-            dl->AddRect(p + ImVec2(0.5f, 0.5f), p + ImVec2(cw - 0.5f, ch - 0.5f), C(T.hairline, (int)(T.hairlineAlpha + 14 * hv)), cardR, 0, 1.f);
-            specularEdge(dl, p, p + ImVec2(cw, ch), cardR, T.specularAlpha);
-            bounceEdge(dl, p, p + ImVec2(cw, ch), cardR, T.bounceAlpha);
-        }
+        const float cardR = kCardR * s;
+        if (hov) lensHover(LN_BTN, p, p + ImVec2(cw, ch), cardR, ImGui::IsItemActive());
+        glassPanel(dl, p, p + ImVec2(cw, ch), cardR, CARD, T.glassAlpha, true, T.hairline, (int)(60 * hv));
         // picture, in a recessed well
         ImVec2 ip = p + ImVec2(12 * s, 12 * s), is(cw - 24 * s, 148 * s);
-        dl->AddRectFilled(ip, ip + is, C(WELL), 8 * s);
+        dl->AddRectFilled(ip, ip + is, C(WELL), cardR - 12 * s);  // concentric corners
         ImGui::PushFont(fSmall);
         float pad = c.kind == DevKind::Keyboard ? 10 * s : 16 * s;
         if (c.devType) lightDevPicture(dl, ip + is * 0.5f, is.y * 0.4f, lightTypeName(c.devType, c.key), c.connected);
@@ -255,10 +251,11 @@ static void pageHome(const DeviceStatus& d) {
         if (hov) ImGui::SetTooltip(c.connected ? "Click to customize" : "Not connected: you can still change its settings");
         ImGui::PopID();
     }
+    if (openForget) ImGui::OpenPopup("##forget");  // out here: inside the loop its ID would be the card's
     if (ImGui::BeginPopup("##forget")) {
         if (ctxCard >= 0 && ctxCard < (int)cards.size()) {
-            ImGui::TextDisabled("%s", cards[ctxCard].key.c_str());
-            if (ImGui::Selectable(I_DELETE "  Forget this device")) forgetDevice(cards[ctxCard]);
+            menuNote(cards[ctxCard].key.c_str());
+            if (menuItem(I_DELETE "  Forget this device")) forgetDevice(cards[ctxCard]);
         }
         ImGui::EndPopup();
     }
@@ -488,7 +485,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
             if (a == Act::DpiShift) continue;
             std::string l = a == Act::Default ? defaultText : actName(a);
             if (a == Act::DpiUp || a == Act::DpiDown || a == Act::DpiCycle) l += " (mouse)";
-            if (ImGui::Selectable(l.c_str(), b.act == a)) {
+            if (menuItem(l.c_str(), b.act == a)) {
                 b.act = a;
                 if (a == Act::Macro && b.macro < 0 && !app::cfg.macros.empty()) b.macro = app::cfg.macros[0].id;
                 if (a == Act::Key && !b.vk) b.vk = 'E';
@@ -532,7 +529,7 @@ static void simpleBindingEditor(Profile& p, std::map<int, Binding>& binds, int i
             ImGui::SetNextItemWidth(std::min(w, 320 * s));
             if (beginCombo("##macro", m ? m->name.c_str() : "Choose a macro")) {
                 for (auto& x : app::cfg.macros)
-                    if (ImGui::Selectable(x.name.c_str(), x.id == b.macro)) b.macro = x.id, g_dirty = true;
+                    if (menuItem(x.name.c_str(), x.id == b.macro)) b.macro = x.id, g_dirty = true;
                 ImGui::EndCombo();
             }
             ImGui::SameLine();
@@ -602,7 +599,7 @@ static void pageKbKeys() {
         ImGui::PushFont(fSemi);
         std::string nm = keyName(id);
         // a keycap outline: neutral, with an accent edge when it's the one being edited
-        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), C(T.tint, T.fieldAlpha), 8 * s);
+        DL()->AddRectFilled(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), C(T.tint, T.fieldAlpha), 10 * s);
         DL()->AddRect(rp + ImVec2(0, 4 * s), rp + ImVec2(36 * s, 40 * s), sel ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
         std::string sh = id == KEY_MR ? "MR" : nm;
         textCentred(DL(), rp + ImVec2(18 * s, 22 * s), C(sel ? TEXT : TEXT_SOFT), sh.c_str());  // in the middle of its keycap
