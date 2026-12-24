@@ -10,7 +10,7 @@ static FILE* g_stressLog = nullptr;
 
 namespace stress {
 static int frame = 0, phase = 0;  // 0 chaos, 1 idle, 2 done
-static const int kChaosFrames = 4000;
+static const int kChaosFrames = (getenv("PLUME_CHAOS") ? atoi(getenv("PLUME_CHAOS")) : 4000);
 static std::mt19937 rng(12345);
 static LARGE_INTEGER freq, last;
 static std::vector<double> ms;
@@ -408,14 +408,19 @@ static void frameStep() {
         if (frame % 1000 == 0) snapshot("chaos");
         if (frame >= kChaosFrames) {
             actions::stopAllMacros();
-            if (HWND f = FindWindowW(L"PlumeTrayFlyout", nullptr)) PostMessageW(f, WM_KEYDOWN, VK_ESCAPE, 0);
             g_page = P_HOME, g_setSearch.clear();
             zoomTo(100);
             phase = 1;
             // nothing redraws on its own while idle, so a helper thread wakes the window to start and end the count
             HWND hw = g_hwnd;
             std::thread([hw] {
-                Sleep(1500);  // let the last transitions finish first
+                // clicks on the tray icon can still be waiting, so close the tray menu until it stays closed, then let
+                // the last transitions finish
+                for (int i = 0, quiet = 0; i < 100 && quiet < 15; ++i, Sleep(100)) {
+                    HWND f = FindWindowW(L"PlumeTrayFlyout", nullptr);
+                    if (f) PostMessageW(f, WM_KEYDOWN, VK_ESCAPE, 0);
+                    quiet = f ? 0 : quiet + 1;
+                }
                 idleStage = 1;
                 PostMessageW(hw, WM_APP + 77, 0, 0);
                 Sleep(20000);

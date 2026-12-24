@@ -5062,9 +5062,18 @@ static int refineVk(int vk, LPARAM lp) {
     return vk;
 }
 
+#ifdef PLUME_STRESS
+namespace stress {
+static void noteMsg(UINT m);
+}
+#endif
 static bool g_msgSeen = false;  // a message reached the window (sent ones never pass through the loop's PeekMessage)
 static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
-    if (msg != 0x0118) g_msgSeen = true;  // (WM_SYSTIMER, the caret blink, changes nothing on screen)
+    // (WM_SYSTIMER, the caret blink, and WM_NCHITTEST, a question about a point, change nothing on screen)
+    if (msg != 0x0118 && msg != WM_NCHITTEST) g_msgSeen = true;
+#ifdef PLUME_STRESS
+    stress::noteMsg(msg);
+#endif
     // while recording a macro, keys go to the recorder only (so Space/Enter can't click buttons here)
     if (hooks::isRecording() && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP ||
                                  msg == WM_CHAR || msg == WM_SYSCHAR))
@@ -5329,9 +5338,6 @@ void run() {
             TranslateMessage(&msg);
             DispatchMessageW(&msg);
             if (msg.message != 0x0118) framesLeft = 3;  // (WM_SYSTIMER, the caret blink: nothing to draw)
-#ifdef PLUME_STRESS
-            stress::noteMsg(msg.message);
-#endif
         }
         if (g_msgSeen) {  // e.g. WM_SIZE, WM_DPICHANGED and WM_SETTINGCHANGE arrive as sent messages
             g_msgSeen = false;
