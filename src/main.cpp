@@ -1,5 +1,6 @@
 #include "app.h"
 #include "updater.h"
+#include "shortcuts.h"
 #include "theme.h"
 #include <shellapi.h>
 #include <thread>
@@ -99,6 +100,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     wheels::start();
     hooks::start();
     updater::start();
+    // Shortcuts keep the icon Windows cached when they were made: move ours to the current one. In the background
+    // (it asks the shell), and it changes nothing once done.
+    std::thread iconThread([] { shortcuts::refresh(app::exePath, shortcuts::folders()); });
     // first start of a new version (self-update, installer or manual): open Plume and show "What's new"
     bool justUpdated = args.find(L"--updated") != std::wstring::npos;
     {
@@ -138,6 +142,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
         SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
     }
 
+    iconThread.join();
     updater::stop();
     hooks::stop();
     actions::stop();

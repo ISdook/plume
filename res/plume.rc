@@ -1,5 +1,6 @@
 #include <windows.h>
 1 ICON "plume.ico"
+101 ICON "plume.ico"  // the same art under its own ID, for shortcuts (shortcuts.h: kIconId)
 2 RCDATA "plume_mark.png"  // the feather alone, for the sidebar (the app icon without its tile)
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "plume.manifest"
 VS_VERSION_INFO VERSIONINFO

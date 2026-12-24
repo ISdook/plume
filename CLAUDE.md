@@ -20,6 +20,8 @@ Direct2D/DirectWrite for the tray menu. One static exe plus an NSIS installer. S
   macros, app settings). Defaults that change get a one-time move flag (see `accentV2`, `glowV2`).
 - `src/hidpp.cpp`, `device.cpp`, `keyboards.cpp`, `lighting.cpp`, `wheels.cpp`, `devicedb.cpp`: devices.
 - `src/hooks.cpp`, `actions.cpp`: low-level hooks, macro recorder and playback, game detection.
+- `src/shortcuts.cpp`: after an update, moves existing shortcuts to the current icon. New icon art needs a new icon
+  resource ID (`kIconId` and `res/plume.rc`), or Windows keeps showing the cached old one.
 - `src/updater.cpp`: self-update from GitHub Releases (checks SHA256SUMS.txt).
 - `src/stress.inc`: stress and demo driver, compiled only into the stress build.
 - `res/`: icon (`plume.ico`), the feather alone (`plume_mark.png`, RCDATA 2, used by the sidebar and tray menu
@@ -36,7 +38,7 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 - Native: `g++ -std=c++17 -Wall tests/test_theme.cpp src/theme.cpp -o build/test_theme && ./build/test_theme`,
   and the same for `tests/test_motion.cpp` and `tests/test_icons.cpp` (no extra sources).
 - Windows (run on Windows or under Wine): `test_logic` (config, DPI parsing, device db), `test_liquidglass`
-  (HLSL compiles), `test_updater` (run it from a writable folder). Build them with:
+  (HLSL compiles), `test_shortcuts` (needs `Plume.exe` beside it), `test_updater` (run it from a writable folder). Build them with:
   ```sh
   W="x86_64-w64-mingw32-g++-posix -std=c++17 -O1 -DUNICODE -D_UNICODE -DNOMINMAX -D_WIN32_WINNT=0x0A00"
   $W tests/test_logic.cpp src/config.cpp src/devicedb.cpp src/lighting.cpp src/hidpp.cpp src/theme.cpp \

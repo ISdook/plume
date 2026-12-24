@@ -3,6 +3,7 @@
 - **Settings inside the window**: every setting is a page in Plume, with a side list, search (Ctrl+F) and a title bar that follows the theme
 - **Zoom** from 67% to 150% (Settings > Appearance, Ctrl + plus / minus, or Ctrl + mouse wheel)
 - **New feather icon**, and a **tray menu** redrawn to match the app
+- **Shortcuts get the new icon**: after updating, your Desktop, Start menu and taskbar shortcuts to Plume switch from the old icon to the new feather
 - **OLED**: now starts with Glass strength 20% and Glow 25%. If you had left them at the old starting values, you're moved once; your own values stay
 - **Fixes**: the zoom minus and plus sit in the middle of their buttons; numbers are centred in their boxes; after closing and reopening the window, the zoom pill or a highlighted setting no longer comes back and keeps redrawing; and more
 

@@ -97,6 +97,8 @@ Section "Start with Windows" SecAuto
 SectionEnd
 
 Function .onInstSuccess
+  ; icons may have changed: have Explorer reload them (SHCNE_ASSOCCHANGED). Plume moves older shortcuts itself.
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
   ; silent install = update started from inside Plume: start it again (as the normal user)
   IfSilent 0 +2
     Exec '"$WINDIR\explorer.exe" "$INSTDIR\Plume.exe"'
