@@ -1,8 +1,11 @@
-# 🪶 Plume · Logitech settings without G HUB
-
-A tiny Windows app for Logitech **mice, keyboards and racing wheels**: DPI, polling rate, buttons, macros, lighting,
-G-keys, wheel rotation and automatic game profiles. One 1.8 MB exe that sits in the tray, uses ~0% CPU, and talks to
-the devices directly. No G HUB, no extra drivers.
+<p align="center"><img src="res/plume_256.png" width="96" alt=""></p>
+<h1 align="center">Plume</h1>
+<p align="center">A light replacement for <b>Logitech G HUB</b>, for Logitech <b>mice, keyboards and racing wheels</b>.</p>
+<p align="center">
+  <a href="https://github.com/ISdook/plume/releases/latest"><b>Download for Windows</b></a> ·
+  <a href="CHANGELOG.md">What's new</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
 
 ```
 mouse / keyboard / wheel ──▶ Plume.exe (tray) ──▶ DPI · buttons · macros · lighting · G-keys · wheel range
