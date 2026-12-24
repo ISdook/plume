@@ -10,22 +10,22 @@
 > **Unofficial project.** Not affiliated with, endorsed by, or sponsored by Logitech. Logitech, G HUB, LIGHTSPEED and
 > PRO X SUPERLIGHT are trademarks of Logitech, used here only to say which devices Plume works with.
 
-![DPI & Speed page in the OLED theme](docs/screenshots/dpi-oled.png)
+![DPI & Speed page in Liquid Glass](docs/screenshots/dpi-glass.png)
 
-| Buttons (Dark) | Tray menu (OLED) |
+| Devices (Liquid Glass) | Tray menu (Liquid Glass) |
 |---|---|
-| <img src="docs/screenshots/buttons-dark.png" alt="Buttons page in the Dark theme" width="620"> | <img src="docs/screenshots/tray-oled.png" alt="Tray menu in the OLED theme" width="240"> |
+| <img src="docs/screenshots/devices-glass.png" alt="Devices page in Liquid Glass" width="620"> | <img src="docs/screenshots/tray-glass.png" alt="Tray menu in Liquid Glass" width="240"> |
 
-| Appearance (OLED) | Appearance (Dark) |
+| Buttons (Dark) | Appearance (OLED) |
 |---|---|
-| ![Appearance settings in OLED](docs/screenshots/set-oled.png) | ![Appearance settings in Dark](docs/screenshots/set-dark.png) |
+| ![Buttons page in the Dark style](docs/screenshots/buttons-dark.png) | ![Appearance settings in OLED](docs/screenshots/set-oled.png) |
 
-*Screenshots of the coming redesign with a demo mouse, rendered under Wine with an open font in place of Segoe UI.*
+*Screenshots of Plume 2.2.0 with a demo mouse and a made-up wallpaper, rendered under Wine with an open font in place of Segoe UI.*
 
 ## ✨ What it looks like
 
-- **Liquid Glass, Frosted or Solid** surfaces, in a **Dark** or pure black **OLED** theme, with your own accent colour
-- **Glass strength** and **Glow** sliders, kept separately for Dark and OLED (OLED starts at 20% and 25%)
+- Three styles: **Dark**, pure black **OLED**, and **Liquid Glass**, with your own accent colour
+- **Liquid Glass** puts your desktop wallpaper behind clear glass that bends it, with **Glass strength** and **Glow** sliders
 - **Zoom** from 67% to 150%: Ctrl + plus / minus, or Ctrl + mouse wheel
 - **Settings inside the window**, with a side list and search (Ctrl+F)
 
@@ -51,7 +51,8 @@ Windows 10/11, 64-bit. Each release includes `SHA256SUMS.txt` to verify your dow
 | `src/wheels.cpp` | Racing wheels: rotation range, centering spring, force strength, rev lights, buttons, live test. |
 | `src/devicedb.cpp`, `src/art.cpp` | Which picture each device gets, and Plume's own drawings of mice, keyboards and wheels. |
 | `src/config.cpp` | Profiles, per-mouse settings and macros, saved to `%APPDATA%\Plume\config.json`. |
-| `src/theme.cpp` | Themes (Dark and OLED), glass styles and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
+| `src/theme.cpp` | The three styles (Dark, OLED, Liquid Glass) and the accent colour: one palette shared by the window, tray menu and OSD; contrast-checked accent text. |
+| `src/backdrop.cpp` | The picture behind Liquid Glass: your wallpaper, softened and kept dark enough to read on. |
 | `src/liquidglass.cpp` | The DirectX 11 Liquid Glass pass: refraction, blur and light on the edges. |
 | `src/motion.h`, `src/icons.h` | Animation timings and the line icon set. |
 | `src/hooks.cpp` | Side/middle button hook, macro recorder, and game detection (which app is in focus). |

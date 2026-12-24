@@ -1,3 +1,12 @@
+## 2.2.0
+- **Three styles: Dark, OLED and Liquid Glass**. Pick one in Settings > Appearance or at the bottom of the side panel. Dark is clean charcoal, OLED is pure black, and neither has liquid glass on it any more
+- **Liquid Glass is its own style**: clear glass over your desktop wallpaper that bends what's behind it. Choose your wallpaper or soft colours from your accent, and set **Glass strength** and **Glow**
+- **New layout**: a floating side panel, one column of cards and round window buttons, the same in every style
+- **New menus and motion**: menus, dialogs and tooltips grow out of the button you clicked and shrink back into it, and switches, sliders and highlights glide
+- **New tray menu and on-screen popup** that match the style you picked
+- **Changed**: the Frosted and Solid options are gone. If you had Dark or OLED you stay on it, without the glass
+- **Fixes**: "Forget this device" opens again when you right-click a device that isn't connected; Plume redraws less while idle
+
 ## 2.1.0
 - **Liquid Glass**: cards, menus, the sidebar and controls now bend and blur what's behind them, with light on their edges. Pick Liquid Glass, Frosted or Solid, and set **Glass strength** and **Glow** for Dark and OLED separately
 - **Settings inside the window**: every setting is a page in Plume, with a side list, search (Ctrl+F) and a title bar that follows the theme

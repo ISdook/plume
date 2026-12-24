@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #ifdef _WIN32
 #include <windows.h>
@@ -78,9 +79,11 @@ static uint32_t readableOn(uint32_t c, uint32_t to, double ratio, std::initializ
 }
 
 // ---------------------------------------------------------------- palettes
-Palette build(int mode, uint32_t accent, int glass, int glow, int strength) {
-    if (mode != Oled) mode = Dark;
-    if (glass != Frosted && glass != Solid) glass = Liquid;
+int glassOf(int mode, bool transparencyOn) { return !transparencyOn ? Solid : mode == Clear ? Liquid : Frosted; }
+
+Palette build(int mode, uint32_t accent, bool transparency, int glow, int strength) {
+    if (mode != Oled && mode != Clear) mode = Dark;
+    const int glass = glassOf(mode, transparency);
     accent &= 0xFFFFFF;
     Palette p;
     p.mode = mode;
@@ -109,14 +112,6 @@ Palette build(int mode, uint32_t accent, int glass, int glow, int strength) {
         p.dangerBg = 0x1B0D0D; p.dangerHover = 0x2A1314; p.dangerText = 0xF0716F;
         p.artBody = 0xD4D7DE; p.artBodyOff = 0x6C707A; p.artDark = 0x1E1F23; p.artPad = 0x121316;
         p.bounceAlpha = 12;
-        // Liquid Glass on OLED: the canvas stays #000000, and floating glass is translucent smoked crystal
-        // (rgba(18, 20, 28, 0.56)) with a crisp white bevel, a Fresnel rim and an accent edge reflection, over a
-        // faint static accent glow, so it reads as glass hovering over black rather than grey slabs.
-        p.lgTint = 0x12141C; p.lgTintA = 0.55f; p.lgPopupTint = 0x101219; p.lgPopupTintA = 0.72f;
-        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.08f;
-        p.lgSpecTop = 0.32f; p.lgSpecBottom = 0.15f; p.lgRim = 0.20f; p.lgAccentRim = 0.26f;
-        p.lgBlur = 18; p.lgSaturate = 1.85f; p.lgRefract = 16; p.lgBezel = 18;
-        p.ambientAlpha = 80;  // restrained light behind the glass; capped by brightness below
     } else {
         // Dark: a neutral obsidian canvas (#0F1117 at the top of the window shading down to #0A0B0F), a recessed
         // navigation panel, elevated glass cards (~80%) with 8.6% white hairlines and a 10% specular top edge, and
@@ -140,47 +135,57 @@ Palette build(int mode, uint32_t accent, int glass, int glow, int strength) {
         p.dangerBg = 0x2A1617; p.dangerHover = 0x381C1E; p.dangerText = 0xF0716F;
         p.artBody = 0xD4D7DE; p.artBodyOff = 0x868B96; p.artDark = 0x2A2C32; p.artPad = 0x1C1E23;
         p.bounceAlpha = 10;
-        // Liquid Glass on Dark: smoked crystal panels (rgba(28, 32, 44, 0.52)) with a stronger colour boost, bright
-        // specular top bevels and the soft layered shadows the canvas already has.
-        p.lgTint = 0x1C202C; p.lgTintA = 0.50f; p.lgPopupTint = 0x1A1D27; p.lgPopupTintA = 0.66f;
-        p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.10f;
-        p.lgSpecTop = 0.32f; p.lgSpecBottom = 0.16f; p.lgRim = 0.18f; p.lgAccentRim = 0.22f;
-        p.lgBlur = 18; p.lgSaturate = 1.85f; p.lgRefract = 16; p.lgBezel = 18;
-        p.ambientAlpha = 120;  // coloured light behind the glass for it to bend; capped by brightness below
     }
 
-    // Solid: opaque surfaces with crisp, slightly stronger edges and no light effects (also what Windows'
-    // "Transparency effects: off" asks for). Frosted keeps the layered fills; only Liquid uses the GPU pass.
+    if (mode == Clear) {
+        // Liquid Glass: the canvas is the backdrop picture (backdrop.h; never brighter than backdrop::kMaxLum), and
+        // everything on it is clear glass with a little smoke. Text is brighter than in Dark, because what is behind
+        // it can be. While Windows' transparency effects are off there is no picture, only the deep blue below.
+        p.bg = p.bgTop = p.header = 0x0A0E18; p.sidebar = 0x0C101A; p.card = 0x131826; p.cardHi = 0x1A2030; p.popup = 0x141A28;
+        p.well = 0x0A0E16; p.border = 0x272D3C; p.divider = 0x232938;
+        p.scroll = 0x4A5164; p.scrollHover = 0x5B6377; p.scrollActive = 0x6B738A;
+        p.toggleOff = 0x434A5C; p.toggleOffHover = 0x50586B; p.badge = 0x232A3A; p.badgeLine = 0x3A4256;
+        p.glassAlpha = 116; p.sidebarAlpha = 130; p.popupAlpha = 240;  // only without the GPU pass
+        p.hairlineAlpha = 34; p.popupHairlineAlpha = 44;
+        p.navAlpha = 26; p.fieldAlpha = 20; p.fieldHoverAlpha = 28; p.fieldActiveAlpha = 36;
+        p.ctlAlpha = 24; p.ctlHoverAlpha = 34; p.ctlActiveAlpha = 44; p.ctlEdgeAlpha = 36; p.ctlText = 0xFFFFFF;
+        p.text = 0xFFFFFF; p.textSoft = 0xEEF1F7; p.textNav = 0xEAEEF5; p.muted = 0xD3D9E4; p.dim = 0xB6BECC; p.iconLine = 0xD3D9E4;
+        p.green = 0x6FDDA8; p.amber = 0xF3C672; p.red = 0xFF9A96; p.cyan = 0x86E1F3; p.dangerText = 0xFF9A96;
+        p.dangerBg = 0x3A1E24; p.dangerHover = 0x4B262D;
+        p.dimAlpha = 0.46f;
+        p.backdropA = 1;
+    }
+    p.lgTint = 0x8E9BB8; p.lgTintA = 0.13f; p.lgPopupTint = 0x1A2032; p.lgPopupTintA = 0.42f;
+    p.lgPillTint = 0xFFFFFF; p.lgPillTintA = 0.10f;
+    p.lgSpecTop = 0.32f; p.lgSpecBottom = 0.16f; p.lgRim = 0.18f; p.lgAccentRim = 0.22f;
+    p.lgBlur = 18; p.lgSaturate = 1.15f; p.lgRefract = 16; p.lgBezel = 18;
+
     // Glass strength scales the optics, never the smoke behind text
     {
-        float k = std::clamp(strength, 0, strengthMax(mode)) / 100.f;
+        float k = std::clamp(strength, 0, kStrengthMax) / 100.f;
         p.lgStrength = k;
         p.lgBlur *= k, p.lgRefract *= k;
         p.lgSaturate = 1.f + (p.lgSaturate - 1.f) * k;
         p.lgSpecTop = std::min(0.6f, p.lgSpecTop * k), p.lgSpecBottom = std::min(0.3f, p.lgSpecBottom * k);
         p.lgRim = std::min(0.35f, p.lgRim * k), p.lgAccentRim = std::min(0.4f, p.lgAccentRim * k);
     }
-    if (glass == Frosted) p.ambientAlpha = 0;  // Frosted is 2.0.0's look: no light behind the glass
+    // Solid: opaque surfaces with crisp, slightly stronger edges and no light effects (what Windows' "Transparency
+    // effects: off" asks for)
     if (glass == Solid) {
         p.glassAlpha = 255; p.sidebarAlpha = 255; p.popupAlpha = 255;
-        p.sheenAlpha = 0; p.specularAlpha = 0; p.bounceAlpha = 0; p.ambientAlpha = 0;
+        p.sheenAlpha = 0; p.specularAlpha = 0; p.bounceAlpha = 0; p.backdropA = 0;
         p.hairlineAlpha += 10; p.popupHairlineAlpha += 12;
     }
 
-    // The light behind the glass is the accent at ambientAlpha over the canvas. A bright accent (white, yellow) would
-    // turn that into a pale patch under text, so the strength is lowered until the glow stays a dark, coloured light.
-    {
-        // the Glow setting scales the brightness the light may reach (0 = no light at all)
-        if (glow < 0) glow = mode == Oled ? kDefaultGlowOled : kDefaultGlowDark;
-        glow = std::clamp(glow, 0, glowMax(mode));
-        // the brightness the light may add over the canvas at its brightest: 100% is the designed strength (on OLED
-        // that is the peak of the thin halo right at a panel's edge)
-        const double base = mode == Oled ? 0.020 : 0.050, lbg = luminance(p.bg);
-        const double cap = lbg + (base - lbg) * glow / 100.0;
-        if (glow == 0) p.ambientAlpha = 0;
-        else if (p.ambientAlpha > 0) p.ambientAlpha = 255;  // the brightness cap below decides how strong it gets
-        p.ambient = vivid(accent);
-        while (p.ambientAlpha > 0 && luminance(over(p.ambient, p.ambientAlpha, p.bg)) > cap) --p.ambientAlpha;
+    // Glow, the light behind the glass, is the accent at ambientAlpha over the canvas. A bright accent (white, yellow)
+    // would turn that into a pale patch under text, so it is lowered until text stays readable even where the glow
+    // falls on the brightest wallpaper.
+    p.ambient = vivid(accent);
+    p.ambientAlpha = 0;
+    if (glass == Liquid && glow > 0) {
+        glow = std::min(glow, kGlowMax);
+        const double cap = luminance(kBrightestBackdrop) + 0.024 * glow / 100.0;
+        for (p.ambientAlpha = 110 * glow / 100; p.ambientAlpha > 0 && luminance(over(p.ambient, p.ambientAlpha, kBrightestBackdrop)) > cap;) --p.ambientAlpha;
     }
 
     // accent tokens
@@ -200,12 +205,9 @@ Palette build(int mode, uint32_t accent, int glass, int glow, int strength) {
     if (accent == kDefaultAccent) p.accentHover = 0x869CBD, p.accentActive = 0x627796;  // the design's own shades
     // accent as text / icons / outlines: lightened until readable on every surface
     uint32_t glassCard = over(p.card, p.glassAlpha, p.bg), glassSide = over(p.sidebar, p.sidebarAlpha, p.bg);
-    // Liquid Glass surfaces: the smoked tint over the canvas, and over the brightest part of the accent glow
-    uint32_t glowC = over(p.ambient, p.ambientAlpha, p.bg);
-    uint32_t lgCard = over(p.lgTint, (int)std::lround(p.lgTintA * 255), p.bg);
-    uint32_t lgCardGlow = over(p.lgTint, (int)std::lround(p.lgTintA * 255), glowC);
-    uint32_t lgPopup = over(p.lgPopupTint, (int)std::lround(p.lgPopupTintA * 255), glassCard);
-    p.accentText = readableOn(accent, 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide, lgCard, lgCardGlow, lgPopup});
+    // Liquid Glass: the smoked glass over the brightest the backdrop picture can be
+    uint32_t bright = glass == Liquid ? over(p.lgTint, (int)std::lround(p.lgTintA * 255), kBrightestBackdrop) : p.bg;
+    p.accentText = readableOn(accent, 0xFFFFFF, 4.5, {p.bg, p.card, p.sidebar, glassCard, glassSide, bright});
     p.accentSubtle = mix(p.card, accent, 0.18f);
     p.accentBorder = mix(p.card, p.accentText, 0.55f);
     p.focus = p.accentText;
@@ -239,7 +241,7 @@ Palette blend(const Palette& a, const Palette& b, float t) {
 #undef PL_COL
 #undef PL_INT
     auto cf = [&](float x, float y) { return x + (y - x) * t; };
-    p.dimAlpha = cf(a.dimAlpha, b.dimAlpha);
+    p.dimAlpha = cf(a.dimAlpha, b.dimAlpha), p.backdropA = cf(a.backdropA, b.backdropA);
     p.lgTintA = cf(a.lgTintA, b.lgTintA), p.lgPopupTintA = cf(a.lgPopupTintA, b.lgPopupTintA), p.lgPillTintA = cf(a.lgPillTintA, b.lgPillTintA);
     p.lgSpecTop = cf(a.lgSpecTop, b.lgSpecTop), p.lgSpecBottom = cf(a.lgSpecBottom, b.lgSpecBottom), p.lgRim = cf(a.lgRim, b.lgRim);
     p.lgAccentRim = cf(a.lgAccentRim, b.lgAccentRim), p.lgBlur = cf(a.lgBlur, b.lgBlur), p.lgSaturate = cf(a.lgSaturate, b.lgSaturate);
@@ -249,13 +251,11 @@ Palette blend(const Palette& a, const Palette& b, float t) {
 
 // ---------------------------------------------------------------- shared state
 static std::mutex g_mx;
-static Palette g_cur = build(kDefaultMode, kDefaultAccent, kDefaultGlass);
+static Palette g_cur = build(kDefaultMode, kDefaultAccent);
 static int g_mode = kDefaultMode;
 static uint32_t g_accent = kDefaultAccent;
-static int g_glass = kDefaultGlass;   // the user's choice
 static bool g_transp = true;          // Windows' transparency effects, read by set() and refreshSystem()
-static int g_glowDark = kDefaultGlowDark, g_glowOled = kDefaultGlowOled;
-static int g_strDark = kDefaultStrength, g_strOled = kDefaultStrengthOled;
+static int g_glow = kDefaultGlow, g_strength = kDefaultStrength;
 static std::atomic<uint32_t> g_gen{1};
 
 bool motionEnabled() {
@@ -267,6 +267,9 @@ bool motionEnabled() {
 }
 
 bool transparencyEnabled() {
+#ifdef PLUME_STRESS
+    if (getenv("PLUME_SOLID")) return false;  // pictures of the solid surfaces
+#endif
 #ifdef _WIN32
     HIGHCONTRASTW hc{sizeof(hc)};
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON)) return false;
@@ -277,50 +280,32 @@ bool transparencyEnabled() {
 #endif
     return true;
 }
-int effectiveGlass(int choice, bool transparencyOn) {
-    if (!transparencyOn) return Solid;
-    return choice == Frosted || choice == Solid ? choice : Liquid;
-}
 
 static void rebuild() {
-    Palette p = build(g_mode, g_accent, effectiveGlass(g_glass, g_transp), g_mode == Oled ? g_glowOled : g_glowDark,
-                      g_mode == Oled ? g_strOled : g_strDark);
-    g_cur = p;
+    g_cur = build(g_mode, g_accent, g_transp, g_glow, g_strength);
     g_gen.fetch_add(1);
 }
 
 void set(int mode, uint32_t accent) {
     std::lock_guard<std::mutex> lk(g_mx);
-    g_mode = mode == Oled ? Oled : Dark;
+    g_mode = mode == Oled || mode == Clear ? mode : Dark;
     g_accent = accent & 0xFFFFFF;
     g_transp = transparencyEnabled();
     rebuild();
 }
-void set(int mode, uint32_t accent, int glass) {
+void setGlow(int percent) {
     std::lock_guard<std::mutex> lk(g_mx);
-    g_mode = mode == Oled ? Oled : Dark;
-    g_accent = accent & 0xFFFFFF;
-    g_glass = glass == Frosted || glass == Solid ? glass : Liquid;
-    g_transp = transparencyEnabled();
+    percent = std::clamp(percent, 0, kGlowMax);
+    if (percent == g_glow) return;
+    g_glow = percent;
     rebuild();
 }
-void setGlow(int dark, int oled) {
+void setStrength(int percent) {
     std::lock_guard<std::mutex> lk(g_mx);
-    dark = std::clamp(dark, 0, kGlowMax), oled = std::clamp(oled, 0, kGlowMaxOled);
-    if (dark == g_glowDark && oled == g_glowOled) return;
-    g_glowDark = dark, g_glowOled = oled;
+    percent = std::clamp(percent, 0, kStrengthMax);
+    if (percent == g_strength) return;
+    g_strength = percent;
     rebuild();
-}
-void setStrength(int dark, int oled) {
-    std::lock_guard<std::mutex> lk(g_mx);
-    dark = std::clamp(dark, 0, kStrengthMax), oled = std::clamp(oled, 0, kStrengthMaxOled);
-    if (dark == g_strDark && oled == g_strOled) return;
-    g_strDark = dark, g_strOled = oled;
-    rebuild();
-}
-int glassChoice() {
-    std::lock_guard<std::mutex> lk(g_mx);
-    return g_glass;
 }
 void refreshSystem() {
     bool on = transparencyEnabled();
@@ -337,13 +322,11 @@ uint32_t generation() { return g_gen.load(); }
 
 // ---------------------------------------------------------------- names
 const char* modeName(int m) {
-    return m == Oled ? "oled" : "dark";
+    return m == Oled ? "oled" : m == Clear ? "glass" : "dark";
 }
 int modeFromName(const std::string& s) {
-    return s == "oled" ? Oled : Dark;  // older configs may say "system" or "light": both open in Dark now
+    return s == "oled" ? Oled : s == "glass" ? Clear : Dark;  // older configs may say "system" or "light": both open in Dark now
 }
-const char* glassName(int g) { return g == Frosted ? "frosted" : g == Solid ? "solid" : "liquid"; }
-int glassFromName(const std::string& s) { return s == "frosted" ? Frosted : s == "solid" ? Solid : Liquid; }
 std::string toHex(uint32_t c) {
     char b[8];
     snprintf(b, sizeof b, "#%06X", c & 0xFFFFFF);

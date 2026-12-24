@@ -231,13 +231,11 @@ struct Settings {
     bool closeToTray = true;
     bool trayBattery = true;  // tray icon shows the battery % instead of the app icon
     bool autoUpdate = true;   // install new GitHub releases automatically (only outside games)
-    int theme = 2;              // theme::Mode: 2 dark, 3 OLED (JSON "theme": "dark"; old "system"/"light" load as dark)
+    int theme = 2;              // theme::Mode: 2 dark, 3 OLED, 4 Liquid Glass (JSON "theme": "dark"; old "system"/"light" load as dark)
     uint32_t accent = 0x7389A9;  // accent colour 0xRRGGBB (JSON "accent": "#7389A9"; steel blue since 1.9)
-    int glass = 0;               // theme::Glass: 0 Liquid Glass, 1 Frosted, 2 Solid (JSON "glass": "liquid")
-    int glowDark = 0;            // Liquid Glass light behind the glass, % (0..140), Dark theme (JSON "glowDark")
-    int glowOled = 25;           // the same for OLED, 0..100 (JSON "glowOled")
-    int strengthDark = 100;      // Liquid Glass strength %, Dark (0..150; JSON "strengthDark")
-    int strengthOled = 20;       // the same for OLED (JSON "strengthOled")
+    int backdrop = 0;            // Liquid Glass: behind the glass, 0 your wallpaper, 1 colours (JSON "background")
+    int glow = 0;                // Liquid Glass: coloured light behind the glass, % (0..140; JSON "glow")
+    int strength = 100;          // Liquid Glass: strength of the effect, % (0..150; JSON "glassStrength")
     int zoom = 100;              // the main window's zoom, % (67..150: 67 75 80 90 100 110 125 150; JSON "zoom")
 };
 

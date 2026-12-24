@@ -13,14 +13,19 @@ Direct2D/DirectWrite for the tray menu. One static exe plus an NSIS installer. S
   do not use ImGui, so a restyle of the main window does not reach them; change them here too.
 - `src/softglass.h`: the same glass on the CPU, laid over the tray menu's and popup's finished bitmap (edge light,
   bending drops). Keep it in step with the shader in `liquidglass.cpp`.
-- `src/theme.cpp`, `src/theme.h`: one Palette for every window (Dark and OLED, accent, Glass style
-  Liquid/Frosted/Solid, Glow and Glass strength sliders). Light and System themes were removed on purpose.
-- `src/liquidglass.cpp`, `src/liquidglass.h`: the DX11 Liquid Glass pass (refraction, blur, rims) used by ui.cpp.
+- `src/theme.cpp`, `src/theme.h`: one Palette for every window. Three separate styles (`Mode`): Dark, OLED and Clear
+  (shown as "Liquid Glass"; "glass" in config.json), plus the accent. The owner wants Dark and OLED WITHOUT liquid
+  glass; Background, Glass strength and Glow belong to Liquid Glass only. Light and System were removed on purpose.
+- `src/backdrop.h`, `src/backdrop.cpp`: the picture behind Liquid Glass: the desktop wallpaper (or colours made from the
+  accent), 640 px wide, blurred, brightness capped at `kMaxLum` so text stays readable. ui.cpp draws it as the canvas and
+  under menus; trayflyout.cpp draws the part of the wallpaper the menu sits on.
+- `src/liquidglass.cpp`, `src/liquidglass.h`: the DX11 Liquid Glass pass (refraction, blur, rims) used by ui.cpp, only in the
+  Liquid Glass style.
 - `src/motion.h`: springs (`Springs`: speed `f`, damping `z`) for everything that moves, plus tweens (fast 140 ms,
   standard 220 ms, emphasis 320 ms) for plain fades. Sliding drops stretch with their spring's speed.
 - `src/icons.h`: the stroke icon set, baked into the ImGui fonts and drawn by Direct2D in the tray menu.
 - `src/config.cpp`, `src/config.h`: `%APPDATA%\Plume\config.json` (profiles, per-mouse settings saved by "hwid",
-  macros, app settings). Defaults that change get a one-time move flag (see `accentV2`, `glowV2`).
+  macros, app settings). Defaults that change get a one-time move flag (see `accentV2`).
 - `src/hidpp.cpp`, `device.cpp`, `keyboards.cpp`, `lighting.cpp`, `wheels.cpp`, `devicedb.cpp`: devices.
 - `src/hooks.cpp`, `actions.cpp`: low-level hooks, macro recorder and playback, game detection.
 - `src/shortcuts.cpp`: after an update, moves existing shortcuts to the current icon. New icon art needs a new icon
@@ -34,8 +39,9 @@ Direct2D/DirectWrite for the tray menu. One static exe plus an NSIS installer. S
 
 - Floating side panel (it becomes the Settings list while Settings is open), one column of cards, window buttons in a
   glass pill at the top right. Radii: panels 24, cards 22, menus 18, controls are pills.
-- One thin edge line per surface, bright where it faces the upper left. OLED stays pure black.
-- The parts that move are clear drops of glass that bend what is under them: `glassDrop()` in ui.cpp and `drop()` in
+- One layout, motion and set of menus for all three styles. Dark and OLED: flat translucent fills with thin hairlines,
+  OLED pure black. Liquid Glass: clear panes with one edge line, bright where it faces the upper left.
+- In Liquid Glass the parts that move are clear drops that bend what is under them (plain pills in Dark and OLED): `glassDrop()` in ui.cpp and `drop()` in
   trayflyout.cpp. One hover lens per group of controls flows from item to item (`lensHover()`).
 - Menus, dialogs and tooltips swell out of the control that opened them and drain back into it (`overlayMotion()`,
   `setOpener()`). Menu rows go through `menuItem()`, `menuNote()` and `menuLine()`.
@@ -49,7 +55,8 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 ## Tests
 
 - Native: `g++ -std=c++17 -Wall tests/test_theme.cpp src/theme.cpp -o build/test_theme && ./build/test_theme`,
-  and the same for `tests/test_motion.cpp`, `tests/test_icons.cpp` and `tests/test_softglass.cpp` (no extra sources).
+  the same for `tests/test_backdrop.cpp` (also with `src/theme.cpp`),
+  and for `tests/test_motion.cpp`, `tests/test_icons.cpp` and `tests/test_softglass.cpp` (no extra sources).
 - Windows (run on Windows or under Wine): `test_logic` (config, DPI parsing, device db), `test_liquidglass`
   (HLSL compiles), `test_shortcuts` (needs `Plume.exe` beside it), `test_updater` (run it from a writable folder). Build them with:
   ```sh
@@ -62,7 +69,7 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
   ```
 - Stress build: `sh tests/build_stress.sh` → `build/stress/Plume-stress.exe`. Run it and it drives the window for
   ~4000 frames, idles 20 s and writes `stress.log` next to config.json (ImGui check failures, idle frames, CPU).
-  Demo mode: `PLUME_DEMO=1` (a made-up connected mouse), `PLUME_PAGE=<page number>`, `PLUME_SETCAT=<settings
+  Demo mode: `PLUME_DEMO=1` (a made-up connected mouse), `PLUME_WALL=<picture>` (the wallpaper to pretend), `PLUME_PAGE=<page number>`, `PLUME_SETCAT=<settings
   page>`.
 - Tour (pictures and films of the app): `PLUME_DEMO=1 PLUME_TOUR=<script>` plays a script of pointer moves, clicks and
   page changes on a fixed clock and saves chosen frames, however slow the machine is. The commands are listed in
@@ -96,8 +103,7 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 
 ## Still open
 
-- 2.1.0 is the released version (Rounds 1 and 2, OLED defaults Glow 25% / Glass strength 20%). Round 3 (the redesign
-  above) isn't released yet: it needs a version, a CHANGELOG section and release notes when the owner says so.
+- 2.2.0 is the released version (Round 3: the redesign above and the three separate styles).
 - The tray menu has only been seen under Wine; check it on a real Windows PC (Segoe UI, DPI scaling, the feather).
 - README screenshots live in `docs/screenshots/`. They were rendered under Wine in demo mode with Selawik
   (Microsoft's open Segoe UI stand-in) renamed to "Segoe UI" in the Wine prefix.

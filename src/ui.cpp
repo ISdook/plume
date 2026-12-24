@@ -9,6 +9,7 @@
 #include "misc/cpp/imgui_stdlib.h"
 #include "updater.h"
 #include "art.h"
+#include "backdrop.h"
 #include "theme.h"
 #include "motion.h"
 #include "icons.h"
@@ -161,7 +162,7 @@ enum SetCat { SC_STARTUP, SC_LOOK, SC_DEVICES, SC_UPDATES, SC_DATA, SC_ADVANCED,
 struct SetCatInfo { const char* icon; const char* name; const char* sub; };
 static const SetCatInfo kSetCats[SC_COUNT] = {
     {I_POWER, "General", "Starting with Windows, closing the window and the tray icon."},
-    {I_COLOR, "Appearance", "Theme, glass and accent colour."},
+    {I_COLOR, "Appearance", "Style, background and accent colour."},
     {I_MOUSE, "Devices & profiles", "Your mouse and how game profiles switch."},
     {I_REFRESH, "Updates", "New versions and what changed."},
     {I_FOLDER, "Backup & data", "Where your profiles, macros and settings are kept."},
@@ -286,8 +287,50 @@ static ID3D11ShaderResourceView* markTexture(int px) {
     return g_markSrv;
 }
 
+// The picture behind the Liquid Glass theme (backdrop.h) as a texture; the one before it stays while they cross-fade.
+struct BackTex {
+    ID3D11ShaderResourceView* srv = nullptr;
+    int w = 0, h = 0;
+    void release() {
+        if (srv) srv->Release();
+        *this = {};
+    }
+};
+static BackTex g_back, g_backOld;
+static uint32_t g_backGen = 0;
+static void releaseBackdrop() {
+    g_back.release(), g_backOld.release();
+    g_backGen = 0;
+}
+// true when the picture changed
+static bool syncBackdrop() {
+    uint32_t gen = 0;
+    std::shared_ptr<const backdrop::Image> im = backdrop::get(&gen);
+    if (!im || gen == g_backGen || !g_dev) return false;
+    g_backGen = gen;  // (a texture that can't be made isn't tried again every frame)
+    D3D11_TEXTURE2D_DESC d{};
+    d.Width = im->w, d.Height = im->h;
+    d.MipLevels = d.ArraySize = 1;
+    d.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    d.SampleDesc.Count = 1;
+    d.Usage = D3D11_USAGE_IMMUTABLE;
+    d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA sd{im->px.data(), (UINT)im->w * 4, 0};
+    ID3D11Texture2D* tex = nullptr;
+    if (FAILED(g_dev->CreateTexture2D(&d, &sd, &tex))) return false;
+    BackTex nt;
+    g_dev->CreateShaderResourceView(tex, nullptr, &nt.srv);
+    tex->Release();
+    if (!nt.srv) return false;
+    nt.w = im->w, nt.h = im->h;
+    g_backOld.release();
+    g_backOld = g_back, g_back = nt;
+    return g_backOld.srv != nullptr;
+}
+
 static void destroyDevice() {
     releaseMark();
+    releaseBackdrop();
     g_markFailedPx = 0;  // a new device gets a fresh try
     cleanupRT();
     lg::shutdown();
@@ -774,15 +817,14 @@ static lg::Shape lgShape(LG kind, float r) {
     sh.line = 1.1f * std::max(1.f, s), sh.lift = 0.045f * (0.4f + 0.6f * T.lgStrength);
     sh.bezel = 26 * s, sh.refract = T.lgRefract * 2.f * s;
     switch (kind) {
-        case LG::Panel:  // cards and the side panel. They sit on the plain canvas, so there is nothing to blur
+        case LG::Panel:  // cards and the side panel. The picture under them is soft already, so there is nothing to blur
             sh.tint = T.lgTint, sh.tintA = T.lgTintA, sh.blur = 0, sh.clarity = 1.f;
-            if (T.mode == theme::Oled) sh.tintA *= 0.45f;  // OLED: all but black inside, the edges do the work
-            else sh.shadow = 0.30f, sh.shadowR = 13 * s;
+            sh.shadow = 0.24f, sh.shadowR = 13 * s;
             break;
         case LG::Popup:  // menus, dialogs, tooltips, the floating window buttons: blur and denser smoke behind text
             // (at every Glass strength: a menu's own words come first, what is under it is only a hint)
-            sh.tint = T.lgPopupTint, sh.tintA = std::max(T.lgPopupTintA, T.mode == theme::Oled ? 0.90f : 0.86f);
-            sh.blur = std::max(T.lgBlur, 14.f) * s;
+            sh.tint = T.lgPopupTint, sh.tintA = T.lgPopupTintA;
+            sh.blur = std::max(T.lgBlur * 1.3f, 18.f) * s;
             sh.shadow = 0.42f, sh.shadowR = 15 * s;
             break;
         case LG::Drop: break;  // glassDrop() below
@@ -1101,13 +1143,6 @@ static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fil
     if (b.x - a.x < 1 || b.y - a.y < 1) return;
     float lw = std::max(1.f, s);
     if (liquid() && (fill == CARD || fill == CARD_HI)) {
-        if (T.mode == theme::Oled && T.ambientAlpha > 0) {
-            // OLED's light: a thin faint halo hugging this panel's edge, under the glass so its rim bends it
-            lg::Shape h;
-            h.halo = true, h.radius = r, h.tint = T.ambient, h.tintA = T.ambientAlpha / 255.f;
-            h.haloOut = 12 * s, h.haloIn = 7 * s;
-            liquidAt(dl, a, b, h);
-        }
         lg::Shape sh = lgShape(LG::Panel, r);
         if (!shadow) sh.shadow = 0;
         if (fill == CARD_HI) sh.tintA = std::min(0.9f, sh.tintA + 0.12f);  // selected: lifted
@@ -1131,10 +1166,32 @@ static void glassPanel(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, uint32_t fil
     bounceEdge(dl, a, b, r, T.bounceAlpha);
 }
 
+// Liquid Glass: the part of the picture behind the glass that lies under [a, b] (the canvas is all of it). It covers the
+// window with a little to spare, which `g_backSlide` (-1..1) uses to slide it a touch when the page changes.
+static float g_backFade = 1.f;  // how far a new picture has replaced the one before
+static ImVec2 g_backSlide;
+static void drawBackdrop(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, float alpha) {
+    ImGuiViewport* vp = ImGui::GetMainViewport();
+    auto draw = [&](const BackTex& tx, float k) {
+        if (!tx.srv || k <= 0.f || vp->Size.x < 1 || vp->Size.y < 1) return;
+        float u0, v0, u1, v1;
+        backdrop::cover(tx.w, tx.h, vp->Size.x, vp->Size.y, &u0, &v0, &u1, &v1);
+        const float spare = 0.04f;
+        ImVec2 size((u1 - u0) * (1 - 2 * spare), (v1 - v0) * (1 - 2 * spare));
+        ImVec2 at(u0 + (u1 - u0) * spare * (1 + g_backSlide.x), v0 + (v1 - v0) * spare * (1 + g_backSlide.y));
+        dl->AddImageRounded((ImTextureID)(intptr_t)tx.srv, a, b, at + size * ((a - vp->Pos) / vp->Size), at + size * ((b - vp->Pos) / vp->Size),
+                            C(0xFFFFFF, (int)(255 * k + 0.5f)), r);
+    };
+    draw(g_backOld, alpha);
+    draw(g_back, alpha * (g_backOld.srv ? g_backFade : 1.f));
+}
+
 // Glass that floats over the page: menus, dialogs, tooltips, messages and the window buttons. `alpha` fades it.
 static void floatingGlass(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, float alpha) {
     if (alpha <= 0.f || b.x - a.x < 1 || b.y - a.y < 1) return;
     if (liquid()) {
+        // mostly the picture shows through, and only a hint of the words it covers, so its own stay easy to read
+        drawBackdrop(dl, a, b, r, 0.80f * alpha * T.backdropA);
         liquidAt(dl, a, b, lgShape(LG::Popup, r), alpha);
         return;
     }
@@ -1348,7 +1405,9 @@ static bool checkbox(const char* label, bool* v) {
     float r = 4 * s;  // checked it fills with the accent and gets a tick in the accent's ink
     uint32_t frame = lerpCol(FRAME, T.frameHover, hv), fill = lerpCol(ACCENT, ACCENT_HI, hv);
     ImDrawList* dl = DL();
-    dl->AddRectFilled(box.Min, box.Max, C(lerpCol(frame, fill, t)), r);
+    if (T.mode == theme::Clear && t < 1.f) dl->AddRectFilled(box.Min, box.Max, C(T.tint, T.fieldAlpha + (int)(16 * hv)), r);  // clear, like the glass it is on
+    else dl->AddRectFilled(box.Min, box.Max, C(lerpCol(frame, fill, t)), r);
+    if (T.mode == theme::Clear && t > 0.f && t < 1.f) dl->AddRectFilled(box.Min, box.Max, C(fill, (int)(255 * t)), r);
     if (T.accentEdge || t < 1.f)
         dl->AddRect(box.Min, box.Max, t > 0.5f && T.accentEdge ? C(ACCENT_BORDER) : C(T.hairline, (int)(T.hairlineAlpha + 30 * (1 - t))), r, 0, std::max(1.f, s));
     if (t > 0.f) {
@@ -2052,14 +2111,16 @@ static void batteryIcon(ImVec2 p, float w, float h, int pct, bool charging) {
 }
 
 static void setTheme(int mode, uint32_t accent);  // with the appearance settings, below
-// Bottom of the side panel: a Dark | OLED switch.
+// Bottom of the side panel: the style, Dark | OLED | Glass.
+static int styleIndex(int mode) { return mode == theme::Oled ? 1 : mode == theme::Clear ? 2 : 0; }
+static int styleMode(int index) { return index == 1 ? theme::Oled : index == 2 ? theme::Clear : theme::Dark; }
 static constexpr float kThemeSwH = 34, kThemeSwBlock = 10 + 34 + 12;  // switch height; whole block incl. margins
 static void themeSwitch(float sbW, float height) {
     float x = 10 * s, w = sbW - 20 * s;
     ImGui::SetCursorPos(ImVec2(x, height - 10 * s - kThemeSwH * s));
-    int sel = T.mode == theme::Oled ? 1 : 0;
-    if (segmented("##sbtheme", {"Dark", "OLED"}, &sel, w, kThemeSwH * s)) setTheme(sel == 1 ? theme::Oled : theme::Dark, app::cfg.s.accent);
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("OLED keeps the background pure black");
+    int sel = styleIndex(T.mode);
+    if (segmented("##sbtheme", {"Dark", "OLED", "Glass"}, &sel, w, kThemeSwH * s)) setTheme(styleMode(sel), app::cfg.s.accent);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Glass is Liquid Glass. OLED keeps the background pure black");
 }
 
 static void sidebar(const DeviceStatus& d, float sbW, float height) {
@@ -3451,7 +3512,7 @@ static void pageProfiles() {
                 ImGui::NewLine();
                 cp = ImGui::GetCursorScreenPos();
             }
-            DL()->AddRectFilled(cp, cp + ImVec2(cw, chh), C(FRAME), 8 * s);
+            DL()->AddRectFilled(cp, cp + ImVec2(cw, chh), T.mode == theme::Clear ? C(T.tint, T.fieldAlpha) : C(FRAME), 8 * s);
             DL()->AddRect(cp, cp + ImVec2(cw, chh), C(T.hairline, T.hairlineAlpha), 8 * s);
             textCentred(DL(), cp + ImVec2(std::round(12 * s), chh * 0.5f), C(TEXT), t.c_str(), true);
             ImGui::SetCursorScreenPos(cp + ImVec2(cw - 28 * s, 3 * s));
@@ -3598,26 +3659,31 @@ static void setTheme(int mode, uint32_t accent) {
     app::markDirty();                 // saved a moment later; nothing is sent to the devices
 }
 
-static void setGlass(int glass) {
+static void setBackdrop(int source) {
     Settings& st = app::cfg.s;
-    if (st.glass == glass) return;
-    st.glass = glass;
-    theme::set(st.theme, st.accent, glass);  // cross-fades to the new surfaces (syncTheme)
+    if (st.backdrop == source) return;
+    st.backdrop = source;
+    backdrop::setSource(source);  // the next frame fades to it
     app::markDirty();
 }
 
-static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showGlass = true, bool showGlow = true,
+static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showBackdrop = true, bool showGlow = true,
                            bool showStrength = true, bool showZoom = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
     cardTitle("Look and colour", "How Plume's windows look. Changes show straight away.");
 
     if (showTheme) {
-        float segW = 200 * s;
+        float segW = 300 * s;
         g_rowId = "theme";
-        rowBegin("Theme", st.theme == theme::Oled ? "True black, so OLED pixels switch off." : "Dark glass on a charcoal background.", segW);
-        int mode = st.theme == theme::Oled ? 1 : 0;
-        if (segmented("##thememode", {"Dark", "OLED"}, &mode, segW)) setTheme(mode == 1 ? theme::Oled : theme::Dark, st.accent);
+        const char* help = st.theme == theme::Oled ? "True black, so OLED pixels switch off."
+                         : st.theme == theme::Dark ? "Clean charcoal, easy on the eyes."
+                         : T.glass == theme::Solid ? "Windows' transparency effects are off, so the glass is solid."
+                         : !lg::ready()            ? "Your graphics driver can't bend light, so this is plain clear glass."
+                                                   : "Clear glass that bends what's behind it, with light on its edges.";
+        rowBegin("Style", help, segW);
+        int mode = styleIndex(st.theme);
+        if (segmented("##thememode", {"Dark", "OLED", "Liquid Glass"}, &mode, segW)) setTheme(styleMode(mode), st.accent);
         rowEnd();
     }
     if (showZoom) {  // minus, the zoom, plus, and Reset (the same as Ctrl + minus / plus / 0)
@@ -3656,23 +3722,9 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         ImGui::EndDisabled();
         rowEnd();
     }
-    if (showGlass) {
-        float segW = 300 * s;
-        bool transp = !(T.glass == theme::Solid && st.glass != theme::Solid);  // Solid without being chosen: Windows asked for it
-        const char* help = !transp ? "Windows' transparency effects are off, so Plume uses solid surfaces."
-                         : st.glass == theme::Liquid && !lg::ready() ? "Your graphics driver can't run Liquid Glass, so Plume shows Frosted."
-                         : st.glass == theme::Liquid ? "Glass that bends and blurs what's behind it, with light on its edges."
-                         : st.glass == theme::Frosted ? "Lighter translucent glass, without the refraction."
-                                                      : "Opaque surfaces with crisp edges.";
-        g_rowId = "glass";
-        rowBegin("Glass", help, segW);
-        int g = st.glass;
-        if (segmented("##glassstyle", {"Liquid Glass", "Frosted", "Solid"}, &g, segW)) setGlass(g);
-        rowEnd();
-    }
-    // Glass strength and Glow: Liquid Glass only, so the rows show only while it is the style in use. Each theme
-    // keeps its own value; dragging applies live (the palette is rebuilt on change, nothing redraws on its own).
-    auto pctRow = [&](const char* id, const char* label, const char* help, int* v, int mx, int def, bool glowRow) {
+    // Liquid Glass' own settings: the rows show only while it is the style in use. Dragging applies live (the palette
+    // is rebuilt on change, nothing redraws on its own).
+    auto pctRow = [&](const char* id, const char* label, const char* help, int* v, int mx, int def, void (*apply)(int)) {
         ImGui::PushID(id);
         float sw = 300 * s;
         g_rowId = id;
@@ -3686,27 +3738,26 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         rowEnd();
         ImGui::PopID();
         if (ch) {
-            if (glowRow) theme::setGlow(st.glowDark, st.glowOled);
-            else theme::setStrength(st.strengthDark, st.strengthOled);
+            apply(*v);
             app::markDirty();
         }
     };
     if (T.glass == theme::Liquid) {
-        bool oled = st.theme == theme::Oled;
-        if (showStrength) {
-            int* v = oled ? &st.strengthOled : &st.strengthDark;
-            pctRow("strength", oled ? "Glass strength (OLED)" : "Glass strength (Dark)",
-                   *v == 0 ? "Off: plain smoked panels, no bending or shine." : "How much the glass blurs, bends and shines. Each theme keeps its own.",
-                   v, theme::strengthMax(st.theme), theme::strengthDefault(st.theme), false);
+        if (showBackdrop) {
+            float segW = 200 * s;
+            g_rowId = "background";
+            rowBegin("Background", st.backdrop == backdrop::Colours ? "Soft colours made from your accent colour."
+                                                                    : "Your desktop wallpaper, softened behind the glass.", segW);
+            int b = st.backdrop;
+            if (segmented("##backdrop", {"Wallpaper", "Colours"}, &b, segW)) setBackdrop(b);
+            rowEnd();
         }
-        if (showGlow) {
-            int* v = oled ? &st.glowOled : &st.glowDark;
-            pctRow("glow", oled ? "Glow (OLED)" : "Glow (Dark)",
-                   *v == 0 ? (oled ? "Off: no light at all, only black around the glass." : "Off: a plain background behind the glass.")
-                   : oled ? "A thin light at the glass edges. The background stays pure black."
-                          : "The coloured light behind the glass. Each theme keeps its own.",
-                   v, theme::glowMax(st.theme), oled ? theme::kDefaultGlowOled : theme::kDefaultGlowDark, true);
-        }
+        if (showStrength)
+            pctRow("strength", "Glass strength", st.strength == 0 ? "Off: plain smoked panels, no bending or shine." : "How much the glass blurs, bends and shines.",
+                   &st.strength, theme::kStrengthMax, theme::kDefaultStrength, theme::setStrength);
+        if (showGlow)
+            pctRow("glow", "Glow", st.glow == 0 ? "Off: only the background behind the glass." : "Extra light in your accent colour behind the glass.",
+                   &st.glow, theme::kGlowMax, theme::kDefaultGlow, theme::setGlow);
     }
     if (!showAccent) {
         endCard();
@@ -3801,8 +3852,8 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
 struct SetEntry { int cat; const char* id; const char* label; const char* keys; };
 // what the search box looks through (label, the category name and these extra words)
 static const SetEntry kSetEntries[] = {
-    {SC_LOOK, "theme", "Theme", "dark oled black mode night appearance switch"},
-    {SC_LOOK, "glass", "Glass", "liquid glass frosted solid blur transparency transparent refraction material"},
+    {SC_LOOK, "theme", "Style", "theme dark oled black mode night appearance switch liquid glass clear transparency transparent"},
+    {SC_LOOK, "background", "Background", "background wallpaper desktop picture colours colors behind liquid glass"},
     {SC_LOOK, "strength", "Glass strength", "glass strength intensity blur refraction bend shine rim effect slider"},
     {SC_LOOK, "glow", "Glow", "glow light ambient colour color background brightness slider aurora"},
     {SC_LOOK, "zoom", "Zoom", "zoom size scale bigger smaller larger text font interface magnify ctrl plus minus wheel"},
@@ -3828,11 +3879,12 @@ static std::string lowerAscii(std::string t) {
     for (char& c : t) c = (char)tolower((unsigned char)c);
     return t;
 }
+static bool glassOnly(const char* id) { return !strcmp(id, "glow") || !strcmp(id, "strength") || !strcmp(id, "background"); }
 // every word of the search has to appear in the setting's label, its category or its extra words
 static bool setMatches(const SetEntry& e, const std::string& q) {
-    // Glass strength and Glow only exist with Liquid Glass: in the other styles they match nothing, so a page's count
-    // never promises a row that isn't there
-    if ((!strcmp(e.id, "glow") || !strcmp(e.id, "strength")) && T.glass != theme::Liquid) return false;
+    // some rows only exist in Liquid Glass: in the other styles they match nothing, so a page's count never promises a
+    // row that isn't there
+    if (glassOnly(e.id) && T.glass != theme::Liquid) return false;
     std::string hay = lowerAscii(std::string(e.label) + " " + kSetCats[e.cat].name + " " + e.keys);
     size_t i = 0;
     while (i < q.size()) {
@@ -4273,9 +4325,9 @@ static void goodToKnow(int cat) {
             break;
         case SC_LOOK:
             tips[0] = "OLED keeps the background pure black, so those pixels stay off.";
-            tips[1] = T.glass == theme::Liquid ? "Glass strength and Glow are kept separately for Dark and OLED."
-                                               : "Liquid Glass adds bending, light on the edges and two more sliders.";
-            tips[2] = "With Windows' transparency effects off, Plume uses Solid glass.";
+            tips[1] = T.glass == theme::Liquid ? "Your wallpaper is only shown behind the glass. It never leaves your PC."
+                                               : "Liquid Glass puts your wallpaper behind clear glass, and adds its own sliders.";
+            tips[2] = "With Windows' transparency effects off, every style uses solid surfaces.";
             break;
         case SC_DEVICES:
             tips[0] = "Quit G HUB first. With both running, settings jump around.";
@@ -4321,9 +4373,9 @@ static void goodToKnow(int cat) {
 static void settingsCategory(int cat, const DeviceStatus& d) {
     switch (cat) {
         case SC_LOOK:
-            // the Glow row only exists with Liquid Glass, so a search for it alone shows nothing in the other styles
-            if (showAny({"theme", "glass", "accent", "zoom"}) || (showAny({"glow", "strength"}) && T.glass == theme::Liquid)) {
-                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("glass"), showSet("glow"), showSet("strength"),
+            // Liquid Glass' own rows only exist in that style, so a search for one of them shows nothing in the other styles
+            if (showAny({"theme", "accent", "zoom"}) || (showAny({"background", "glow", "strength"}) && T.glass == theme::Liquid)) {
+                appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("background"), showSet("glow"), showSet("strength"),
                                showSet("zoom"));
                 ImGui::Dummy(ImVec2(0, 6 * s));
             }
@@ -4346,7 +4398,7 @@ static const char* bestSetting(const std::string& q) {
     for (int c = 0; c < SC_COUNT; ++c)
         for (const SetEntry& e : kSetEntries) {
             if (e.cat != c || !setMatches(e, q)) continue;
-            if ((!strcmp(e.id, "glow") || !strcmp(e.id, "strength")) && T.glass != theme::Liquid) continue;
+            if (glassOnly(e.id) && T.glass != theme::Liquid) continue;
             std::string l = lowerAscii(e.label);
             int sc = l.rfind(q, 0) == 0 ? 2 : l.find(q) != std::string::npos ? 1 : 0;
             if (sc > bestScore) best = e.id, bestScore = sc;
@@ -4417,7 +4469,7 @@ static void groupHeading(const char* name, bool first) {
     ImVec2 p = ImGui::GetCursorScreenPos() + ImVec2(12 * s, 0);
     ImGui::PushFont(fTiny);
     float x = p.x, sp = 11.5f * s * 0.07f;
-    uint32_t col = T.mode == theme::Oled ? 0x7C8394 : 0x828A9C;
+    uint32_t col = T.mode == theme::Oled ? 0x7C8394 : T.mode == theme::Clear ? T.dim : 0x828A9C;
     for (const char* c = name; *c; ++c) {
         char ch[2] = {*c, 0};
         DL()->AddText(ImVec2(std::round(x), p.y), C(col), ch);
@@ -4440,8 +4492,7 @@ static bool sameSettings(const Settings& a, const Settings& b) {
     return a.startWithWindows == b.startWithWindows && a.startMinimized == b.startMinimized && a.runAsAdmin == b.runAsAdmin &&
            a.autoSwitch == b.autoSwitch && a.restoreOnboard == b.restoreOnboard && a.osd == b.osd && a.closeToTray == b.closeToTray &&
            a.trayBattery == b.trayBattery && a.autoUpdate == b.autoUpdate && a.theme == b.theme && a.accent == b.accent &&
-           a.glass == b.glass && a.glowDark == b.glowDark && a.glowOled == b.glowOled && a.strengthDark == b.strengthDark &&
-           a.strengthOled == b.strengthOled && a.zoom == b.zoom;
+           a.backdrop == b.backdrop && a.glow == b.glow && a.strength == b.strength && a.zoom == b.zoom;
 }
 // what is typed in the Settings search box, lower-case and trimmed
 static std::string settingsQuery() {
@@ -4896,30 +4947,32 @@ static void drawFrame() {
     scrollStep();
     // the canvas: a quiet vertical shade from the top of the window down (Dark); OLED's top and bottom are both black
     if (T.bgTop != T.bg) dl->AddRectFilledMultiColor(vp->Pos, vp->Pos + vp->Size, C(T.bgTop), C(T.bgTop), C(BG), C(BG));
-    // ambient light: a few static, very faint accent glows behind where the floating glass sits, so the glass has
-    // colour and luminance underneath to refract (on OLED everything else stays #000000). Never animated.
-    if (T.ambientAlpha > 0 && T.mode != theme::Oled) {  // OLED: no lit canvas, only thin halos at glass edges
+    // Liquid Glass: the picture behind the glass. It covers the window with a little to spare and slides a touch when
+    // the page changes, so the glass has something to bend; it rests otherwise (nothing redraws for it).
+    if (T.backdropA > 0.f) {
+        static float fadeT = 1.f;
+        if (syncBackdrop()) fadeT = 0.f;
+        if (fadeT < 1.f) {
+            fadeT = g_motion ? std::min(1.f, fadeT + ImGui::GetIO().DeltaTime / motion::kEmphasis) : 1.f;
+            g_animating = true;
+            if (fadeT >= 1.f) g_backOld.release();
+        }
+        float at = g_page == P_SETTINGS ? 2.f + g_setCat * 0.35f : (float)(g_page % 5) * 0.55f;
+        float pan = sp(ImHashStr("pan"), at, 5.f, 1.f);
+        ImVec2 slide(std::sin(pan * 1.9f), std::cos(pan * 1.3f));
+        g_backFade = motion::ease(Ease::Out, fadeT), g_backSlide = slide;
+        drawBackdrop(dl, vp->Pos, vp->Pos + vp->Size, 0, T.backdropA);
+    }
+    // Glow: a few soft pools of the accent and two neighbouring hues, placed so card and panel edges cross their
+    // gradients (that is what the glass rims visibly bend). Never animated.
+    if (T.ambientAlpha > 0) {
         ImVec2 o = vp->Pos, sz = vp->Size;
-        float cw = sz.x - cx;
-        // a few soft pools of the accent and two neighbouring hues, placed so card and panel edges cross their
-        // gradients (that is what the glass rims visibly bend)
-        float big = std::max(cw, sz.y);
+        float cw = sz.x - cx, big = std::max(cw, sz.y);
         uint32_t L = T.ambient;
         radialGlow(dl, o + ImVec2(cx + cw * 0.18f, sz.y * 0.16f), big * 0.42f, L, T.ambientAlpha);
         radialGlow(dl, o + ImVec2(cx + cw * 0.78f, sz.y * 0.42f), big * 0.36f, theme::rotateHue(L, 38.f), T.ambientAlpha * 4 / 5);
         radialGlow(dl, o + ImVec2(sbW * 0.70f, sz.y * 0.86f), sz.y * 0.40f, theme::rotateHue(L, -42.f), T.ambientAlpha * 4 / 5);
         radialGlow(dl, o + ImVec2(cx + cw * 0.46f, sz.y * 1.02f), big * 0.30f, L, T.ambientAlpha * 3 / 5);
-    }
-    // Dark: three very dim, colourless pools of light, so the glass has something to bend. They drift a little when the
-    // page changes and rest otherwise (nothing redraws for them). OLED keeps #000000.
-    if (T.mode != theme::Oled && liquid()) {
-        ImVec2 o = vp->Pos, sz = vp->Size;
-        float at = g_page == P_SETTINGS ? 2.f + g_setCat * 0.35f : (float)(g_page % 5) * 0.55f;
-        float pan = sp(ImHashStr("pan"), at, 5.f, 1.f);
-        float dx = std::sin(pan * 1.9f) * 0.10f, dy = std::cos(pan * 1.3f) * 0.08f;
-        radialGlow(dl, o + ImVec2(sz.x * (0.30f + dx), sz.y * (0.10f + dy)), sz.x * 0.44f, 0x59647A, 62);
-        radialGlow(dl, o + ImVec2(sz.x * (0.86f - dx), sz.y * (0.56f - dy)), sz.x * 0.38f, 0x4C5468, 58);
-        radialGlow(dl, o + ImVec2(sz.x * (0.10f + dx * 0.6f), sz.y * (0.96f + dy)), sz.x * 0.34f, 0x515B70, 54);
     }
 
     // the page: it fills everything right of the side panel, and scrolls under the window buttons
@@ -4982,8 +5035,8 @@ static COLORREF ref(uint32_t c) { return RGB((c >> 16) & 255, (c >> 8) & 255, c 
 // draws its own top bar (the canvas, with its own minimise and close buttons), so Windows' parts are the frame: dark
 // mode for it, and on Windows 11 the caption colour, border colour and caption text (the caption shows in Alt+Space
 // menus and the taskbar preview; the border all round the window). OLED: all black, text dimmed, so no grey line
-// or strip shows at the top. Dark: Liquid Glass #0b0d14 with the accent mixed 42% into the border; Frosted #0d1017 /
-// #1d212b; Solid (also Windows' transparency effects off) #11141d / #222631. DwmSetWindowAttribute is looked up
+// or strip shows at the top. Liquid Glass: #0b0d14 with the accent mixed 42% into the border; Dark #0d1017 /
+// #1d212b; with Windows' transparency effects off #11141d / #222631. DwmSetWindowAttribute is looked up
 // at run time, and Windows 10 simply turns down the attributes it doesn't know.
 static void applyWindowTheme() {
     if (!g_hwnd) return;
@@ -5152,9 +5205,13 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_SETTINGCHANGE:
             if (wp == SPI_SETCLIENTAREAANIMATION) g_motion = theme::motionEnabled();  // "Show animations" toggled
+            if (wp == SPI_SETDESKWALLPAPER) backdrop::recheck();
             // "Transparency effects" or high contrast may have switched: Solid surfaces follow Windows' choice
             // (one registry read; the palette is only rebuilt when it actually changed)
             theme::refreshSystem();
+            break;
+        case WM_ACTIVATE:  // a wallpaper slideshow doesn't always tell every window: look when Plume comes to the front
+            if (LOWORD(wp) != WA_INACTIVE) backdrop::recheck();
             break;
         case WM_GETMINMAXINFO: {  // the smallest window grows with the zoom, but never past the screen
             auto* mm = (MINMAXINFO*)lp;

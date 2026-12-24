@@ -214,7 +214,7 @@ static void pageHome(const DeviceStatus& d) {
         glassPanel(dl, p, p + ImVec2(cw, ch), cardR, CARD, T.glassAlpha, true, T.hairline, (int)(60 * hv));
         // picture, in a recessed well
         ImVec2 ip = p + ImVec2(12 * s, 12 * s), is(cw - 24 * s, 148 * s);
-        dl->AddRectFilled(ip, ip + is, C(WELL), cardR - 12 * s);  // concentric corners
+        dl->AddRectFilled(ip, ip + is, C(WELL, T.mode == theme::Clear ? 120 : 255), cardR - 12 * s);  // concentric corners
         ImGui::PushFont(fSmall);
         float pad = c.kind == DevKind::Keyboard ? 10 * s : 16 * s;
         if (c.devType) lightDevPicture(dl, ip + is * 0.5f, is.y * 0.4f, lightTypeName(c.devType, c.key), c.connected);
@@ -887,7 +887,7 @@ static void pageWheelButtons() {
         bool bound = ws.get(id).act != Act::Default;
         if (down) g_selWheelBtn = id;
         bool selB = g_selWheelBtn == id;
-        DL()->AddRectFilled(q, q + ImVec2(cell, cell * 0.8f), C(down ? ACCENT : selB ? BTN_HI : FRAME), 8 * s);
+        DL()->AddRectFilled(q, q + ImVec2(cell, cell * 0.8f), down ? C(ACCENT) : T.mode == theme::Clear ? C(T.tint, selB ? T.ctlHoverAlpha : T.fieldAlpha) : C(selB ? BTN_HI : FRAME), 8 * s);
         if (!down) DL()->AddRect(q, q + ImVec2(cell, cell * 0.8f), selB ? C(ACCENT) : C(T.hairline, T.hairlineAlpha), 8 * s, 0, std::max(1.f, s));
         if (bound) DL()->AddCircleFilled(q + ImVec2(cell - 7 * s, 7 * s), 2.f * s, C(down ? ON_ACCENT : TEXT_SOFT), 10);
         char t[8];

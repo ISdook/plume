@@ -1,6 +1,7 @@
 #include "app.h"
 #include "updater.h"
 #include "shortcuts.h"
+#include "backdrop.h"
 #include "theme.h"
 #include <shellapi.h>
 #include <thread>
@@ -59,9 +60,10 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR cmdLine, int) {
     }
     // the same physical mouse saved more than once (older versions, receiver vs cable): merge and save it once
     if (hadConfig && !configUnreadable && app::cfg.dedupeMice() > 0) app::saveNow();
-    theme::setGlow(app::cfg.s.glowDark, app::cfg.s.glowOled);
-    theme::setStrength(app::cfg.s.strengthDark, app::cfg.s.strengthOled);
-    theme::set(app::cfg.s.theme, app::cfg.s.accent, app::cfg.s.glass);  // before any window exists, so nothing flashes the wrong theme
+    theme::setGlow(app::cfg.s.glow);
+    theme::setStrength(app::cfg.s.strength);
+    backdrop::setSource(app::cfg.s.backdrop);
+    theme::set(app::cfg.s.theme, app::cfg.s.accent);  // before any window exists, so nothing flashes the wrong theme
     {
         auto& p = app::cfg.profiles[0];
         app::activeProfileId = p.id;

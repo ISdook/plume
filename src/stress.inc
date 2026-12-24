@@ -1,6 +1,6 @@
 // Stress test (only in the stress build: tests/build_stress.sh defines PLUME_STRESS; never in Plume.exe).
 // Drives the real window as fast as it can draw for a few thousand frames: page and Settings page switching,
-// Settings search, theme / glass / glow / strength / accent spam, zoom, window resizes, simulated DPI changes,
+// Settings search, style / background / glow / strength / accent spam, zoom, window resizes, simulated DPI changes,
 // hundreds of profiles and macros, macros running, profile switching through the tray commands and Settings asked
 // for from the tray. Then it sits idle and counts the frames drawn and the CPU used. It logs frame times, memory,
 // handles, GDI/USER objects and the size of every per-widget cache, plus any failed ImGui check, to stress.log in
@@ -147,7 +147,7 @@ static void demoStep() {
 // however slowly the frames are drawn, and saves chosen frames as pictures, so animations can be looked at frame by
 // frame and turned into a video. One command per line; "at" times are seconds after the line before:
 //   out <folder>          where pictures go                 fps <n>            frames per second (default 60)
-//   page <n> / cat <n>    open a page / a Settings page     theme dark|oled    glass <0..2>
+//   page <n> / cat <n>    open a page / a Settings page     theme dark|oled|glass    background 0|1
 //   move <x> <y> <secs>   glide the pointer there (unscaled px from the window's top left)
 //   size <w> <h>          resize the window                  unplug on|off      the wheel
 //   rclick                a right click
@@ -256,8 +256,8 @@ static void tourInput() {
         else if (c == "fps") { double n; in >> n; tr.dt = 1 / n; }
         else if (c == "page") { int n; in >> n; g_page = n; if (n != P_HOME) g_devPicked = true; }
         else if (c == "cat") { int n; in >> n; g_page = P_SETTINGS, g_setCat = n, g_setSub = 0; }
-        else if (c == "theme") { in >> a; setTheme(a == "oled" ? theme::Oled : theme::Dark, app::cfg.s.accent); }
-        else if (c == "glass") { int n; in >> n; setGlass(n); }
+        else if (c == "theme") { in >> a; setTheme(theme::modeFromName(a), app::cfg.s.accent); }
+        else if (c == "background") { int n; in >> n; setBackdrop(n); }
         else if (c == "move") { double w; in >> tr.to.x >> tr.to.y >> w; tr.from = tr.pos, tr.moveT = 0, tr.moveD = std::max(w, tr.dt); }
         else if (c == "down") { tr.down = true; tr.press = 1; tr.wait = tr.dt; }
         else if (c == "up") { tr.down = false; tr.press = -1; tr.wait = tr.dt; }
@@ -317,6 +317,21 @@ static void tourStage() {
     ImVec2 sz = ImGui::GetIO().DisplaySize;
     // a quiet dusk behind them, so the menu's edges and shadow can be judged
     fg->AddRectFilledMultiColor({}, sz, IM_COL32(58, 66, 84, 255), IM_COL32(38, 44, 60, 255), IM_COL32(20, 23, 32, 255), IM_COL32(33, 37, 50, 255));
+    static ID3D11ShaderResourceView* wall = nullptr;  // PLUME_WALL: the same wallpaper the glass shows, on the "desktop"
+    if (!wall && getenv("PLUME_WALL")) {
+        backdrop::Image im = backdrop::demoRaw();
+        D3D11_TEXTURE2D_DESC td{};
+        td.Width = im.w, td.Height = im.h, td.MipLevels = td.ArraySize = 1, td.Format = DXGI_FORMAT_B8G8R8X8_UNORM;
+        td.SampleDesc.Count = 1, td.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_SUBRESOURCE_DATA sd{im.px.data(), (UINT)im.w * 4, 0};
+        ID3D11Texture2D* tex = nullptr;
+        if (im.w && SUCCEEDED(g_dev->CreateTexture2D(&td, &sd, &tex))) {
+            g_dev->CreateShaderResourceView(tex, nullptr, &wall);
+            tex->Release();
+        }
+    }
+    if (wall) fg->AddImage((ImTextureID)(intptr_t)wall, {}, sz);
+    flyout::demoStage((int)sz.x, (int)sz.y, s);
     static ImVec2 at;
     flyout::DemoImage m = flyout::demoMenuFrame((float)tr.dt, tr.pos.x * s - at.x, tr.pos.y * s - at.y, tr.press);
     if (m.px) at = ImFloor(ImVec2((sz.x - m.w) / 2, (sz.y - m.h) / 2));
@@ -367,13 +382,11 @@ static void frameStep() {
         if (r < 12) g_page = pages[rnd(7)];
         else if (r < 22) g_page = P_SETTINGS, g_setCat = rnd(SC_COUNT), g_setSub = rnd(6) == 0;
         else if (r < 28) g_setSearch = kWords[rnd(12)];
-        else if (r < 31) setTheme(rnd(2) ? theme::Oled : theme::Dark, app::cfg.s.accent);
-        else if (r < 34) setGlass(rnd(3));
+        else if (r < 31) setTheme(styleMode(rnd(3)), app::cfg.s.accent);
+        else if (r < 34) setBackdrop(rnd(2));
         else if (r < 38) {
-            app::cfg.s.glowDark = rnd(141), app::cfg.s.glowOled = rnd(101);
-            app::cfg.s.strengthDark = rnd(151), app::cfg.s.strengthOled = rnd(121);
-            theme::setGlow(app::cfg.s.glowDark, app::cfg.s.glowOled);
-            theme::setStrength(app::cfg.s.strengthDark, app::cfg.s.strengthOled);
+            theme::setGlow(app::cfg.s.glow = rnd(141));
+            theme::setStrength(app::cfg.s.strength = rnd(151));
         } else if (r < 40) setTheme(app::cfg.s.theme, (uint32_t)(rng() & 0xFFFFFF));
         else if (r < 43 && !noFonts) zoomTo(kZoomSteps[rnd(IM_ARRAYSIZE(kZoomSteps))]);
         else if (r < 46) {

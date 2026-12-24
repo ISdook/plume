@@ -9,8 +9,8 @@
 #include "devicedb.h"
 
 #ifndef PLUME_VERSION  // (tests can build an "older" copy to exercise the updater)
-#define PLUME_VERSION "2.1.0"
-#define PLUME_VERSION_W L"2.1.0"
+#define PLUME_VERSION "2.2.0"
+#define PLUME_VERSION_W L"2.2.0"
 #endif
 #define PLUME_REPO "ISdook/plume"  // updates come from this GitHub repo's Releases
 #define PLUME_REPO_W L"ISdook/plume"
@@ -176,6 +176,7 @@ struct DemoImage {
 };
 void demoMenu(bool open, float scale);
 void demoPopup(const std::wstring& text, float scale);  // empty: let it leave
+void demoStage(int w, int h, float scale);  // the made-up screen they sit on
 DemoImage demoMenuFrame(float dt, float x, float y, int button);
 DemoImage demoPopupFrame(float dt);
 #endif

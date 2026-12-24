@@ -1,5 +1,6 @@
 #include "app.h"
 #include "updater.h"
+#include "backdrop.h"
 #include "theme.h"
 #include <shellapi.h>
 #include <dbt.h>
@@ -627,6 +628,7 @@ static LRESULT CALLBACK trayProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_SETTINGCHANGE:  // taskbar or apps colour switch: redraw the tray icon and flyout
             // "Transparency effects" or high contrast switched: every Plume window follows (Solid surfaces)
             theme::refreshSystem();  // one registry read; the palette is only rebuilt when it changed
+            if (wp == SPI_SETDESKWALLPAPER) backdrop::recheck();
             updateTip();
             flyout::refresh();
             return 0;

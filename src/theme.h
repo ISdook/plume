@@ -1,5 +1,6 @@
-// Plume's colour themes: Dark (neutral charcoal glass) and OLED (true black with dark glass), plus one accent colour.
-// Every window (main window, tray flyout, OSD popup) reads its colours from one Palette, so switching
+// Plume's three styles: Dark (neutral charcoal), OLED (true black) and Liquid Glass (clear glass over your wallpaper),
+// plus one accent colour. Dark and OLED have no liquid glass at all; the layout, motion and menus are the same in all.
+// Every window (main window, tray menu, on-screen popup) reads its colours from one Palette, so switching
 // the theme only swaps these values; nothing is rebuilt. Colours are 0xRRGGBB.
 #pragma once
 #include <cstdint>
@@ -9,34 +10,29 @@ namespace theme {
 
 // The numbers are kept from older versions (0 and 1 were System and Light, removed in 1.9); config.json stores
 // the names, and "system" / "light" from an older config load as Dark.
-enum Mode : int { Dark = 2, Oled = 3 };
+enum Mode : int { Dark = 2, Oled = 3, Clear = 4 };  // Clear: Liquid Glass
 constexpr uint32_t kDefaultAccent = 0x7389A9;  // steel blue
 constexpr uint32_t kLegacyAccent = 0x7C5CFF;   // Plume violet, the default up to 1.8.x (still offered as a preset)
 constexpr int kDefaultMode = Dark;
 
-// How glass surfaces are drawn (Settings > Appearance > Glass). Liquid: the GPU Liquid Glass pass (refraction, blur,
-// specular rims); Frosted: layered translucent fills (no GPU pass); Solid: opaque surfaces with crisp edges, also
-// used whenever Windows' "Transparency effects" are off.
+// How surfaces are drawn; it follows from the style. Liquid: the GPU Liquid Glass pass (refraction, blur, specular
+// rims), Liquid Glass only; Frosted: layered translucent fills (Dark, OLED); Solid: opaque surfaces with crisp edges,
+// used for every style while Windows' "Transparency effects" are off.
 enum Glass : int { Liquid = 0, Frosted = 1, Solid = 2 };
-constexpr int kDefaultGlass = Liquid;
-// Glow: strength of the coloured light behind Liquid Glass, in percent of the designed strength (0 = off).
-// Kept separately for Dark and OLED; both start at 0 (no light), and each theme keeps its own once set.
-// OLED is kept OLED-friendly: its canvas stays #000000 and the light is only a thin, faint halo at the panels'
-// edges (no wide lit areas), with a lower range.
-constexpr int kGlowMax = 140, kGlowMaxOled = 100;
-constexpr int kDefaultGlowDark = 0, kDefaultGlowOled = 25;  // Dark: off until turned up; OLED: a thin light at the edges
-inline int glowMax(int mode) { return mode == Oled ? kGlowMaxOled : kGlowMax; }
-// Glass strength: the whole Liquid Glass effect (blur, bending, colour boost, bevels and rims) in percent of the
-// designed strength, per theme. 0 leaves plain smoked panels with a hairline; the smoke itself never changes, so
-// text contrast doesn't depend on it.
-constexpr int kStrengthMax = 150, kStrengthMaxOled = 120;  // OLED: no bright static rims at the top of the range
-constexpr int kDefaultStrength = 100, kDefaultStrengthOled = 20;  // 100 = the designed look (Dark)
-inline int strengthMax(int mode) { return mode == Oled ? kStrengthMaxOled : kStrengthMax; }
-inline int strengthDefault(int mode) { return mode == Oled ? kDefaultStrengthOled : kDefaultStrength; }
+// Glow (Liquid Glass only): coloured light behind the glass, in percent of the designed strength (0 = off).
+constexpr int kGlowMax = 140, kDefaultGlow = 0;
+// Glass strength (Liquid Glass only): the whole effect (blur, bending, colour boost, bevels and rims) in percent of the
+// designed strength. 0 leaves plain smoked panels with a hairline; the smoke itself never changes, so text contrast
+// doesn't depend on it.
+constexpr int kStrengthMax = 150, kDefaultStrength = 100;
+
+// The brightest colour the picture behind Liquid Glass can have (a grey of backdrop::kMaxLum)
+constexpr uint32_t kBrightestBackdrop = 0x4E4E4E;
 
 struct Palette {
-    int mode = Dark;     // Dark or Oled
-    int glass = Liquid;  // Glass style in effect (Solid when Windows' transparency effects are off)
+    int mode = Dark;      // Dark, Oled or Clear
+    int glass = Frosted;  // how surfaces are drawn (Solid when Windows' transparency effects are off)
+    float backdropA = 0;  // how much of the picture behind the glass (backdrop.h) shows: 1 in Liquid Glass, else 0
 
     // Layers, back to front: canvas (bg, shaded from bgTop at the top of the window), recessed wells and elevated
     // cards, then frosted glass (navigation, popups, dialogs, floating bars).
@@ -109,23 +105,17 @@ struct Palette {
     bool accentEdge;        // accent fill is too close to the card colour: outline accent buttons
 };
 
-// Build a palette. Any mode other than Oled builds Dark. `glass` is the style in effect (see effectiveGlass()).
-// glow -1: the mode's default; strength in % (kDefaultStrength = the designed look)
-Palette build(int mode, uint32_t accent, int glass = kDefaultGlass, int glow = -1, int strength = kDefaultStrength);
+// Build a palette. An unknown mode builds Dark. glow and strength (both in %) only matter in Liquid Glass.
+Palette build(int mode, uint32_t accent, bool transparency = true, int glow = kDefaultGlow, int strength = kDefaultStrength);
 
-// Current palette, shared by every thread. set() rebuilds it and bumps generation(). The two-argument form keeps
-// the glass style; the style passed in is the user's choice, and the palette gets effectiveGlass() of it.
+// Current palette, shared by every thread. set() rebuilds it and bumps generation().
 void set(int mode, uint32_t accent);
-void set(int mode, uint32_t accent, int glass);
-int glassChoice();          // the style the user chose (before Windows' transparency setting is applied)
-void setGlow(int dark, int oled);  // glow strength per mode (0..kGlowMax %); rebuilds the palette if it changed
-void setStrength(int dark, int oled);  // Glass strength per mode (0..kStrengthMax %); rebuilds if it changed
-// The style to draw: Solid when Windows' "Transparency effects" are off, else the choice.
-int effectiveGlass(int choice, bool transparencyOn);
+void setGlow(int percent);      // 0..kGlowMax; rebuilds the palette if it changed
+void setStrength(int percent);  // 0..kStrengthMax; the same
+// How a style's surfaces are drawn: Solid when Windows' "Transparency effects" are off.
+int glassOf(int mode, bool transparencyOn);
 bool transparencyEnabled(); // Windows "Transparency effects" (Settings > Personalization > Colors); true off Windows
 void refreshSystem();       // re-reads transparencyEnabled() and rebuilds the palette if it changed
-const char* glassName(int glass);            // "liquid" / "frosted" / "solid"
-int glassFromName(const std::string& s);     // anything unknown -> Liquid
 Palette current();          // copy (thread-safe)
 uint32_t generation();      // changes whenever current() changes
 bool motionEnabled();       // Windows "Show animations" (Settings > Accessibility > Visual effects); false = reduce motion
@@ -143,8 +133,8 @@ double contrast(uint32_t a, uint32_t b);   // WCAG contrast ratio 1..21
 uint32_t mix(uint32_t a, uint32_t b, float t);
 uint32_t rotateHue(uint32_t rgb, float degrees);
 uint32_t vivid(uint32_t rgb);              // same hue, strong saturation and brightness (greys stay grey)
-const char* modeName(int mode);            // "dark" / "oled"
-int modeFromName(const std::string& s);    // "oled" -> Oled; anything else (incl. old "light"/"system") -> Dark
+const char* modeName(int mode);            // "dark" / "oled" / "glass"
+int modeFromName(const std::string& s);    // anything unknown (incl. old "light"/"system") -> Dark
 std::string toHex(uint32_t rgb);           // "#RRGGBB"
 bool parseHex(const std::string& s, uint32_t* rgb);  // accepts "#RGB", "#RRGGBB", with or without '#'
 

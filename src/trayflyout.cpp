@@ -4,6 +4,7 @@
 // tray thread; the drawing resources only exist while one of them is on screen.
 #include "app.h"
 #include "updater.h"
+#include "backdrop.h"
 #include "theme.h"
 #include "icons.h"
 #include "motion.h"
@@ -23,7 +24,7 @@ using namespace app;
 namespace {
 
 theme::Palette T;       // the main window's theme, loaded for every frame
-bool g_liquid = false;  // Glass style: Liquid (glass drops), or Frosted / Solid (plain translucent shapes)
+bool g_liquid = false;  // the Liquid Glass style (glass drops); Dark and OLED use plain translucent shapes
 bool g_oled = false, g_solid = false;
 const uint32_t WHITE = 0xFFFFFF;
 void loadPalette() {
@@ -76,12 +77,15 @@ ID2D1StrokeStyle* g_round = nullptr;  // round caps and joins for icon strokes
 std::map<int, IDWriteTextFormat*> g_fmt;  // by size, weight and DPI
 IDWriteInlineObject* g_ellipsis = nullptr;
 std::wstring g_textFont = L"Segoe UI";
+ID2D1BitmapBrush* g_backBr = nullptr;  // Liquid Glass: the picture behind the glass (see backdropBrush())
 ID2D1Bitmap* g_feather = nullptr;  // the header's feather (see feather())
 int g_featherPx = 0, g_featherFailedPx = 0;
 
 float s = 1;                // DPI scale of what is being painted
 float g_menuS = 1;          // the menu's
 POINT g_panelPos{};         // top-left of the panel on screen (pixels)
+RECT g_menuMon{}, g_popMon{};  // the monitor the menu, and the popup, is on
+POINT g_popPos{};           // top-left of the popup's bitmap on screen
 D2D1_POINT_2F g_seed{};     // where the menu's drop swells from and drains back to (DIPs in the panel): by the tray icon
 float g_height = 400;       // panel height (DIPs)
 std::vector<Item> g_items;
@@ -243,6 +247,7 @@ void releaseDrawing() {
     g_fmt.clear();
     release(g_ellipsis);
     release(g_feather);
+    release(g_backBr);
     g_featherPx = g_featherFailedPx = 0;
     release(g_br);
     release(g_rt);
@@ -404,23 +409,47 @@ void drop(const D2D1_RECT_F& r, float rad, const Drop& d) {
     g.shadow = 0.16f * sat(d.fill + d.bend * 0.5f), g.shadowR = 3 * s;
     g_glass.push_back(g);
 }
-// The pane a menu or popup is drawn on (r in the bitmap's px): its shadow, smoke, Glow and edge.
+// Liquid Glass: the picture behind the glass (backdrop.h), laid out the way the wallpaper fills the screen, so the menu
+// looks like clear glass over the desktop.
+int g_backW = 0, g_backH = 0;
+uint32_t g_backGen = 0;
+RECT g_screen{};  // the monitor, in px from the bitmap's top left
+bool backdropBrush() {
+    uint32_t gen = 0;
+    std::shared_ptr<const backdrop::Image> im = backdrop::get(&gen);
+    if (!im) return false;
+    if (g_backBr && gen == g_backGen) return true;
+    release(g_backBr);
+    ID2D1Bitmap* bm = nullptr;
+    D2D1_BITMAP_PROPERTIES bp = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96, 96);
+    if (FAILED(g_rt->CreateBitmap(D2D1::SizeU(im->w, im->h), im->px.data(), im->w * 4, &bp, &bm))) return false;
+    g_rt->CreateBitmapBrush(bm, &g_backBr);  // (edges repeat outwards, linear sampling)
+    release(bm);
+    g_backGen = gen, g_backW = im->w, g_backH = im->h;
+    return g_backBr != nullptr;
+}
+// The pane a menu or popup is drawn on (r in the bitmap's px): its shadow, smoke or picture, Glow and edge.
 void pane(const D2D1_RECT_F& r, float rad) {
     // Dark lets a little of the desktop through (Windows can't blur behind this kind of window); OLED is pure black
-    g_br->SetColor(ink(g_oled ? 0x000000 : g_solid ? T.popup : theme::mix(T.bg, T.popup, 0.5f), g_oled || g_solid ? 1.f : 0.95f));
-    g_rt->FillRoundedRectangle(D2D1::RoundedRect(r, rad * s, rad * s), g_br);
+    D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(r, rad * s, rad * s);
+    bool plain = g_solid || g_liquid;
+    g_br->SetColor(ink(g_oled ? 0x000000 : plain ? T.popup : theme::mix(T.bg, T.popup, 0.5f), g_oled || plain ? 1.f : 0.95f));
+    g_rt->FillRoundedRectangle(rr, g_br);
     float w = r.right - r.left, h = r.bottom - r.top;
-    if (g_liquid && T.ambientAlpha > 0) {
+    if (g_liquid && backdropBrush()) {
+        float sw = (float)std::max(1L, g_screen.right - g_screen.left), sh = (float)std::max(1L, g_screen.bottom - g_screen.top);
+        float k = std::max(sw / g_backW, sh / g_backH);
+        g_backBr->SetTransform(D2D1::Matrix3x2F(k, 0, 0, k, g_screen.left + (sw - g_backW * k) / 2, g_screen.top + (sh - g_backH * k) / 2));
+        g_rt->FillRoundedRectangle(rr, g_backBr);
+        g_br->SetColor(ink(T.lgPopupTint, T.lgPopupTintA));
+        g_rt->FillRoundedRectangle(rr, g_br);
+    }
+    if (g_liquid && T.ambientAlpha > 0) {  // Glow: the main window's light behind the glass, from the top left and the bottom right
         float a = T.ambientAlpha / 255.f;
-        if (!g_oled) {  // Glow: the main window's light behind the glass, from the top left and the bottom right
-            const Stop p1[3] = {{0.f, T.ambient, a * 0.7f}, {0.55f, T.ambient, a * 0.28f}, {1.f, T.ambient, 0}};
-            gradFill(r, rad * s, true, D2D1::Point2F(r.left + w * 0.18f, r.top + h * 0.1f), {}, w * 0.95f, w * 0.85f, p1, 3);
-            const Stop p2[2] = {{0.f, T.ambient, a * 0.4f}, {1.f, T.ambient, 0}};
-            gradFill(r, rad * s, true, D2D1::Point2F(r.right - w * 0.1f, r.bottom - h * 0.08f), {}, w * 0.8f, w * 0.7f, p2, 2);
-        } else {  // OLED: no lit areas, only a thin halo just inside the edge
-            stroke(inset(r, 2.f * s), rad - 2, T.ambient, a * 0.8f, 1.5f);
-            stroke(inset(r, 3.5f * s), rad - 3.5f, T.ambient, a * 0.35f, 1.5f);
-        }
+        const Stop p1[3] = {{0.f, T.ambient, a * 0.7f}, {0.55f, T.ambient, a * 0.28f}, {1.f, T.ambient, 0}};
+        gradFill(r, rad * s, true, D2D1::Point2F(r.left + w * 0.18f, r.top + h * 0.1f), {}, w * 0.95f, w * 0.85f, p1, 3);
+        const Stop p2[2] = {{0.f, T.ambient, a * 0.4f}, {1.f, T.ambient, 0}};
+        gradFill(r, rad * s, true, D2D1::Point2F(r.right - w * 0.1f, r.bottom - h * 0.08f), {}, w * 0.8f, w * 0.7f, p2, 2);
     }
     if (!g_liquid) stroke(inset(r, 0.5f), rad, T.hairline, T.popupHairlineAlpha / 255.f);
     softglass::Shape g = edgeLight(r, rad);
@@ -816,6 +845,8 @@ bool paintMenu(float& alpha) {
     g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
     g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     g_glass.clear();
+    g_screen = g_menuMon;
+    OffsetRect(&g_screen, (int)m - g_panelPos.x, (int)m - g_panelPos.y);
     pane(pr, std::min({18.f, w / 2, h / 2}));
     if (ta > 0.01f) {
         g_fade = ta;
@@ -865,6 +896,8 @@ bool paintPopup(float& alpha) {
     g_rt->SetTransform(D2D1::Matrix3x2F::Identity());
     g_rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     g_glass.clear();
+    g_screen = g_popMon;
+    OffsetRect(&g_screen, -g_popPos.x, -g_popPos.y);
     pane(pr, std::min(w, h) / 2);
     g_fade = ta;
     g_rt->PushAxisAlignedClip(inset(pr, 6 * s), D2D1_ANTIALIAS_MODE_ALIASED);
@@ -1131,7 +1164,6 @@ void popupHide() {
     g_popSt.sp.clear();
     if (!g_shown) releaseDrawing();
 }
-POINT g_popPos{};
 void popupFrame() {
     if (!g_popShown) return;
     beginFrame(g_popSt, frameTime(g_popSt));
@@ -1239,7 +1271,8 @@ bool toggle(POINT anchor) {
     }
     x = std::max((int)wk.left + gap, std::min(x, (int)wk.right - pw - gap));
     y = std::max((int)wk.top + gap, std::min(y, (int)wk.bottom - ph - gap));
-    g_panelPos = {x, y};
+    g_panelPos = {x, y}, g_menuMon = mn;
+    backdrop::recheck();
     g_seed = {std::clamp((anchor.x - x) / s, 15.f, W - 15), std::clamp((anchor.y - y) / s, 15.f, g_height - 15)};
 
     int m = (int)std::lround(MARGIN * s);
@@ -1288,11 +1321,11 @@ void popup(const std::wstring& t) {
     GetMonitorInfoW(mon, &mi);
     g_popS = monitorDpi(mon) / 96.f;
     popupText(t);
+    g_popMon = mi.rcMonitor;
+    g_popPos = {(mi.rcWork.left + mi.rcWork.right - (LONG)std::ceil(kPopMaxW * g_popS + 2 * std::round(MARGIN * g_popS))) / 2,
+                mi.rcWork.bottom - (LONG)std::lround((kPopH + 84) * g_popS) - (LONG)std::round(MARGIN * g_popS)};
     popupFrame();
     if (!g_popShown) return;
-    g_popPos = {(mi.rcWork.left + mi.rcWork.right - g_popDib.w) / 2,
-                mi.rcWork.bottom - (LONG)std::lround((kPopH + 84) * g_popS) - (LONG)std::round(MARGIN * g_popS)};
-    present(g_popWnd, g_popDib, g_popPos, g_popSt.sp.value(sid(S_A), 1));
     SetWindowPos(g_popWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
     SetTimer(g_popWnd, TIMER_HOLD, 1400, nullptr);
 }
@@ -1317,6 +1350,12 @@ void demoPopup(const std::wstring& t, float scale) {
     g_popS = scale;
     if (t.empty()) g_popLeaving = true;
     else popupText(t);
+}
+void demoStage(int w, int h, float scale) {  // where stress.inc draws the two bitmaps
+    int m = (int)std::round(MARGIN * scale);
+    g_menuMon = g_popMon = {0, 0, w, h};
+    g_panelPos = {(w - g_menuDib.w) / 2 + m, (h - g_menuDib.h) / 2 + m};
+    g_popPos = {(w - g_popDib.w) / 2, h - g_popDib.h - (int)(20 * scale)};
 }
 DemoImage demoMenuFrame(float dt, float x, float y, int button) {  // button: 1 pressed now, -1 let go now, 0 neither
     if (!g_shown) return {};

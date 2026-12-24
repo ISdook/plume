@@ -2,21 +2,26 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-2.1.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-2.1.0.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-2.2.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-2.2.0.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 2.1.0
-- **Liquid Glass**: cards, menus, the sidebar and controls now bend and blur what's behind them, with light on their edges. Pick Liquid Glass, Frosted or Solid, and set **Glass strength** and **Glow** for Dark and OLED separately
-- **Settings inside the window**: every setting is a page in Plume, with a side list, search (Ctrl+F) and a title bar that follows the theme
-- **Zoom** from 67% to 150% (Settings > Appearance, Ctrl + plus / minus, or Ctrl + mouse wheel)
-- **New feather icon**, and a **tray menu** redrawn to match the app
-- **Shortcuts get the new icon**: after updating, your Desktop, Start menu and taskbar shortcuts to Plume switch from the old icon to the new feather
-- **OLED**: now starts with Glass strength 20% and Glow 25%. If you had left them at the old starting values, you're moved once; your own values stay
-- **Fixes**: the zoom minus and plus sit in the middle of their buttons; numbers are centred in their boxes; after closing and reopening the window, the zoom pill or a highlighted setting no longer comes back and keeps redrawing; and more
+## What's new in 2.2.0
+- **Three styles: Dark, OLED and Liquid Glass**. Pick one in Settings > Appearance or at the bottom of the side panel. Dark is clean charcoal, OLED is pure black, and neither has liquid glass on it any more
+- **Liquid Glass is its own style**: clear glass over your desktop wallpaper that bends what's behind it. Choose your wallpaper or soft colours from your accent, and set **Glass strength** and **Glow**
+- **New layout**: a floating side panel, one column of cards and round window buttons, the same in every style
+- **New menus and motion**: menus, dialogs and tooltips grow out of the button you clicked and shrink back into it, and switches, sliders and highlights glide
+- **New tray menu and on-screen popup** that match the style you picked
+- **Changed**: the Frosted and Solid options are gone. If you had Dark or OLED you stay on it, without the glass
+- **Fixes**: "Forget this device" opens again when you right-click a device that isn't connected; Plume redraws less while idle
+
+## Also new in 2.1.0
+- **Liquid Glass**, **Settings inside the window** with search, and **Zoom** from 67% to 150%
+- **New feather icon**, and shortcuts that switch to it by themselves after an update
+- **Fixes**: centred buttons and numbers, and fewer redraws
 
 ## Also new in 2.0.0
 - **Larger, clearer text**: bigger text on every screen, sharper letters, and brighter descriptions in Dark and OLED
