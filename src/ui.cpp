@@ -4875,7 +4875,7 @@ static void windowButtons() {
         dl->AddText(ImFloor(a + (ImVec2(bw, bh) - ts) / 2), C(hov ? (i == 1 ? 0xFFFFFF : TEXT) : TEXT_SOFT), ic[i]);
         ImGui::PopFont();
         if (pressed) {
-            if (i == 0) ShowWindow(g_hwnd, SW_MINIMIZE);
+            if (i == 0) SendMessageW(g_hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0);
             else g_running = false;
         }
     }
@@ -5319,6 +5319,8 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_SIZE:
             if (wp == SIZE_MINIMIZED) return 0;
+            if (g_composed && (GetWindowLongPtrW(h, GWL_STYLE) & WS_CAPTION))
+                SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) & ~(LONG_PTR)WS_CAPTION);
             g_resizeW = LOWORD(lp);
             g_resizeH = HIWORD(lp);
             return 0;
@@ -5332,6 +5334,10 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_SYSCOMMAND:
             if ((wp & 0xFFF0) == SC_KEYMENU) return 0;
+            // Windows only animates minimising for a window with a caption: the see-through one borrows it from
+            // here until it is back (WM_SIZE)
+            if (g_composed && (wp & 0xFFF0) == SC_MINIMIZE)
+                SetWindowLongPtrW(h, GWL_STYLE, GetWindowLongPtrW(h, GWL_STYLE) | WS_CAPTION);
             break;
         case WM_CLOSE: g_running = false; return 0;
     }
