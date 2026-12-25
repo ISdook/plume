@@ -1431,7 +1431,12 @@ static bool button(const char* label, const ImVec2& size = ImVec2(0, 0)) {
     }
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 99.f * s);  // every button is a pill
     int vtx = DL()->VtxBuffer.Size;
+    // a fixed-width button whose label and side padding don't both fit would push the label right of centre (ImGui
+    // starts it at the padding): take the padding in, so a lone icon sits in the middle
+    float room = size.x > 0 ? (size.x - ImGui::CalcTextSize(label, nullptr, true).x) * 0.5f : st.FramePadding.x;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(std::max(0.f, std::min(st.FramePadding.x, room)), st.FramePadding.y));
     bool r = ImGui::Button(label, size);
+    ImGui::PopStyleVar();
     if (g_btnGlyph && !ImGui::GetCurrentWindow()->SkipItems)
         drawBtnGlyph(DL(), ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), g_btnGlyph, ImGui::GetColorU32(ImGuiCol_Text));
     ImGui::PopStyleVar();
