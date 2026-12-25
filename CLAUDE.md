@@ -108,8 +108,9 @@ first build. Needs `g++-mingw-w64-x86-64-posix` (mingw-w64). Windows: `CXX=g++ W
 
 ## Still open
 
-- 2.2.1 is the released version (2.2.0 was Round 3, the redesign; 2.2.1 added Transparency).
-- Transparency has not been confirmed on a real Windows PC yet.
+- 2.2.2 is the released version (2.2.0 was Round 3, the redesign; 2.2.1 added Transparency; 2.2.2 fixed it).
+- The owner confirmed see-through works on their PC (captionless window). The minimise animation of that window is
+  not confirmed yet.
 - The tray menu has only been seen under Wine; check it on a real Windows PC (Segoe UI, DPI scaling, the feather).
 - README screenshots live in `docs/screenshots/`. They were rendered under Wine in demo mode with Selawik
   (Microsoft's open Segoe UI stand-in) renamed to "Segoe UI" in the Wine prefix.

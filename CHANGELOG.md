@@ -1,3 +1,8 @@
+## 2.2.2
+- **Transparency now works**: your desktop really shows through the window (in 2.2.1 it stayed a plain colour)
+- **Cleaner when see-through**: the edges of the panels fade as you raise Transparency and are gone at 90%
+- **Fixes**: minimising a see-through window is animated again; no more hover outline left behind after the window blinks
+
 ## 2.2.1
 - **Transparency** for Liquid Glass: a new slider in Settings > Appearance lets your real desktop show through the window. 0% is off (the default), up to 90%. The window blinks once the first time you turn it on. Bright things behind it make text harder to read
 - **Fixes**: the trash icon on the DPI page sits in the middle of its button
