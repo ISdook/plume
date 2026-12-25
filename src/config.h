@@ -236,6 +236,7 @@ struct Settings {
     int backdrop = 0;            // Liquid Glass: behind the glass, 0 your wallpaper, 1 colours (JSON "background")
     int glow = 0;                // Liquid Glass: coloured light behind the glass, % (0..140; JSON "glow")
     int strength = 100;          // Liquid Glass: strength of the effect, % (0..150; JSON "glassStrength")
+    int seeThrough = 0;          // Liquid Glass: the desktop shows through the window, % (0..90; JSON "seeThrough")
     int zoom = 100;              // the main window's zoom, % (67..150: 67 75 80 90 100 110 125 150; JSON "zoom")
 };
 

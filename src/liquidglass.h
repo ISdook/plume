@@ -44,6 +44,7 @@ struct Shape {
     float zoom = 1;            // magnifies what is under it (drops)
     float shadow = 0;          // soft shadow around it (0..1) and how far it reaches (px)
     float shadowR = 13;
+    float floorA = 0;          // see-through window only: the pane is never clearer than this, so words on it stay readable
     uint32_t accent = 0;       // accent tint for the edge reflection
     float accentRim = 0;       // its strength
     float pointerX = 0, pointerY = 0, pointerA = 0;  // pointer sheen (screen px, 0..1); 0 = none
@@ -65,6 +66,10 @@ bool ready();                    // init succeeded and a back buffer is set
 // The swap chain's back buffer (kept with one reference) and its size. nullptr releases it before ResizeBuffers.
 void setBackbuffer(ID3D11Texture2D* bb);
 
+// The window is see-through this frame (the back buffer is premultiplied alpha and may be partly clear): panes then
+// carry the alpha of what is under them. clearReady() says the shaders for that were built.
+void setSeeThrough(bool on);
+bool clearReady();
 void beginFrame();               // forget last frame's shapes
 // Adds a shape to the frame and returns its index for the callback's user data.
 int add(const Shape& s);

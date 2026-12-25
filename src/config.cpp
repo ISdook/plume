@@ -719,6 +719,7 @@ bool saveConfig(const Config& c) {
                      {"theme", theme::modeName(c.s.theme)},     {"accent", theme::toHex(c.s.accent)},
                      {"accentV2", true},                         {"background", c.s.backdrop == backdrop::Colours ? "colours" : "wallpaper"},
                      {"glow", c.s.glow},                         {"glassStrength", c.s.strength},
+                     {"seeThrough", c.s.seeThrough},
                      {"zoom", c.s.zoom}};
     j["profiles"] = json::array();
     for (auto& p : c.profiles) {
@@ -835,6 +836,7 @@ bool loadConfig(Config& c) {
             };
             n.s.glow = pct("glow", theme::kDefaultGlow, theme::kGlowMax);
             n.s.strength = pct("glassStrength", theme::kDefaultStrength, theme::kStrengthMax);
+            n.s.seeThrough = pct("seeThrough", 0, theme::kSeeMax);
             if (s.contains("zoom") && s["zoom"].is_number_integer())  // 67..150 (the window snaps it to a zoom step)
                 n.s.zoom = std::clamp(s["zoom"].get<int>(), 67, 150);
         }

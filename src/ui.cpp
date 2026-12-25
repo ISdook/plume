@@ -21,6 +21,8 @@
 #include <commdlg.h>
 #include <shellapi.h>
 #include <windowsx.h>
+#include <dcomp.h>
+#include <dxgi1_2.h>
 #include <algorithm>
 #include <set>
 #include <cmath>
@@ -198,12 +200,74 @@ static void createRT() {
         bb->Release();
     }
 }
+static bool g_composed = false;  // the window can be see-through (see createComposed below)
 static void cleanupRT() {
+    // a flip-model swap chain only resizes once nothing holds or binds its buffers
+    if (g_composed && g_ctx) g_ctx->OMSetRenderTargets(0, nullptr, nullptr), g_ctx->Flush();
     lg::setBackbuffer(nullptr);  // every reference to the back buffer goes before ResizeBuffers
     if (g_rtv) g_rtv->Release();
     g_rtv = nullptr;
 }
+// ---- A see-through window (Settings > Appearance > Transparency). Windows only shows the desktop through a DirectX
+// window whose swap chain is handed to DirectComposition with premultiplied alpha, on a window made without a
+// redirection bitmap. That is decided when the window is made, so it is used only while Transparency is on; otherwise
+// the window and swap chain are the ordinary ones.
+static bool g_compFailed = false;  // Windows turned it down once: don't keep trying
+static float g_see = 0.f;        // how much of the desktop shows through this frame (0..0.9)
+static IDCompositionDevice* g_dcomp = nullptr;
+static IDCompositionTarget* g_dtarget = nullptr;
+static IDCompositionVisual* g_dvisual = nullptr;
+
+static void releaseComposition() {
+    if (g_dvisual) g_dvisual->Release();
+    if (g_dtarget) g_dtarget->Release();
+    if (g_dcomp) g_dcomp->Release();
+    g_dvisual = nullptr, g_dtarget = nullptr, g_dcomp = nullptr;
+}
+static bool createComposed(HWND h) {
+    D3D_FEATURE_LEVEL fl;
+    const D3D_FEATURE_LEVEL fls[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0};
+    if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, fls, 3,
+                                 D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx)))
+        return false;
+    IDXGIDevice* dx = nullptr;
+    IDXGIAdapter* ad = nullptr;
+    IDXGIFactory2* f = nullptr;
+    IDXGISwapChain1* sc = nullptr;
+    RECT rc{};
+    GetClientRect(h, &rc);
+    DXGI_SWAP_CHAIN_DESC1 sd{};
+    sd.Width = std::max<LONG>(1, rc.right), sd.Height = std::max<LONG>(1, rc.bottom);
+    sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.SampleDesc.Count = 1;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.BufferCount = 2;
+    sd.Scaling = DXGI_SCALING_STRETCH;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
+    sd.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
+    bool ok = SUCCEEDED(g_dev->QueryInterface(IID_PPV_ARGS(&dx))) && SUCCEEDED(dx->GetAdapter(&ad)) &&
+              SUCCEEDED(ad->GetParent(IID_PPV_ARGS(&f))) &&
+              SUCCEEDED(f->CreateSwapChainForComposition(g_dev, &sd, nullptr, &sc));
+    if (ok) {
+        g_sc = sc;
+        using Create = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
+        HMODULE m = LoadLibraryExW(L"dcomp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        Create create = m ? (Create)(void*)GetProcAddress(m, "DCompositionCreateDevice") : nullptr;
+        ok = create && SUCCEEDED(create(dx, __uuidof(IDCompositionDevice), (void**)&g_dcomp)) &&
+             SUCCEEDED(g_dcomp->CreateTargetForHwnd(h, TRUE, &g_dtarget)) && SUCCEEDED(g_dcomp->CreateVisual(&g_dvisual)) &&
+             SUCCEEDED(g_dvisual->SetContent(sc)) && SUCCEEDED(g_dtarget->SetRoot(g_dvisual)) && SUCCEEDED(g_dcomp->Commit());
+    }
+    if (f) f->Release();
+    if (ad) ad->Release();
+    if (dx) dx->Release();
+    if (!ok) return false;
+    lg::init(g_dev, g_ctx);
+    createRT();
+    return true;
+}
+
 static bool createDevice(HWND h) {
+    if (g_composed) return createComposed(h);
     DXGI_SWAP_CHAIN_DESC sd{};
     sd.BufferCount = 2;
     sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -334,6 +398,7 @@ static void destroyDevice() {
     g_markFailedPx = 0;  // a new device gets a fresh try
     cleanupRT();
     lg::shutdown();
+    releaseComposition();
     if (g_sc) g_sc->Release();
     if (g_ctx) g_ctx->Release();
     if (g_dev) g_dev->Release();
@@ -820,6 +885,7 @@ static lg::Shape lgShape(LG kind, float r) {
         case LG::Panel:  // cards and the side panel. The picture under them is soft already, so there is nothing to blur
             sh.tint = T.lgTint, sh.tintA = T.lgTintA, sh.blur = 0, sh.clarity = 1.f;
             sh.shadow = 0.24f, sh.shadowR = 13 * s;
+            sh.floorA = g_see > 0.f ? 0.42f : 0.f;
             break;
         case LG::Popup:  // menus, dialogs, tooltips, the floating window buttons: blur and denser smoke behind text
             // (at every Glass strength: a menu's own words come first, what is under it is only a hint)
@@ -1282,9 +1348,9 @@ static void endCard() {
     bool selected = bg == CARD_HI;  // selected rows: lifted glass with a quiet accent hairline
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
     ImDrawList* pdl = ImGui::GetWindowDrawList();
-    if (bg == kCardGhost) pdl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), kCardR * s, 0, std::max(1.f, s));  // outline only
+    if (bg == kCardGhost && g_see <= 0.f) pdl->AddRect(a, b, C(T.hairline, T.hairlineAlpha), kCardR * s, 0, std::max(1.f, s));  // outline only
     else if (bg == kCardDanger) glassPanel(pdl, a, b, kCardR * s, CARD, T.glassAlpha, true, RED, 110);
-    else glassPanel(pdl, a, b, kCardR * s, bg, bg == CARD || selected ? T.glassAlpha : 255, true, selected ? ACCENT_BORDER : 0, selected ? 150 : 0);
+    else glassPanel(pdl, a, b, kCardR * s, bg == kCardGhost ? CARD : bg, bg == CARD || bg == kCardGhost || selected ? T.glassAlpha : 255, true, selected ? ACCENT_BORDER : 0, selected ? 150 : 0);
     itemFxEnd(localPos(ImGui::GetItemRectMin()));  // the card and its glass appear / move together
 }
 
@@ -3668,7 +3734,7 @@ static void setBackdrop(int source) {
 }
 
 static void appearanceCard(float width, bool showTheme = true, bool showAccent = true, bool showBackdrop = true, bool showGlow = true,
-                           bool showStrength = true, bool showZoom = true) {
+                           bool showStrength = true, bool showZoom = true, bool showSee = true) {
     Settings& st = app::cfg.s;
     beginCard("##appearance", ImVec2(width, 0));
     cardTitle("Look and colour", "How Plume's windows look. Changes show straight away.");
@@ -3758,6 +3824,12 @@ static void appearanceCard(float width, bool showTheme = true, bool showAccent =
         if (showGlow)
             pctRow("glow", "Glow", st.glow == 0 ? "Off: only the background behind the glass." : "Extra light in your accent colour behind the glass.",
                    &st.glow, theme::kGlowMax, theme::kDefaultGlow, theme::setGlow);
+        if (showSee)
+            pctRow("seeThrough", "Transparency",
+                   g_compFailed        ? "Windows couldn't make the window see-through on this PC."
+                   : st.seeThrough == 0 ? "Off. Slide right to see your desktop through the window."
+                                        : "Your desktop shows through the window. Very bright desktops make text harder to read.",
+                   &st.seeThrough, theme::kSeeMax, 0, [](int) {});
     }
     if (!showAccent) {
         endCard();
@@ -3856,6 +3928,7 @@ static const SetEntry kSetEntries[] = {
     {SC_LOOK, "background", "Background", "background wallpaper desktop picture colours colors behind liquid glass"},
     {SC_LOOK, "strength", "Glass strength", "glass strength intensity blur refraction bend shine rim effect slider"},
     {SC_LOOK, "glow", "Glow", "glow light ambient colour color background brightness slider aurora"},
+    {SC_LOOK, "seeThrough", "Transparency", "transparency transparent see through opacity desktop behind window clear slider"},
     {SC_LOOK, "zoom", "Zoom", "zoom size scale bigger smaller larger text font interface magnify ctrl plus minus wheel"},
     {SC_LOOK, "accent", "Accent colour", "color colour accent hex highlight purple violet custom reset"},
     {SC_STARTUP, "startWithWindows", "Start with Windows", "autostart boot login sign in launch"},
@@ -3879,7 +3952,9 @@ static std::string lowerAscii(std::string t) {
     for (char& c : t) c = (char)tolower((unsigned char)c);
     return t;
 }
-static bool glassOnly(const char* id) { return !strcmp(id, "glow") || !strcmp(id, "strength") || !strcmp(id, "background"); }
+static bool glassOnly(const char* id) {
+    return !strcmp(id, "glow") || !strcmp(id, "strength") || !strcmp(id, "background") || !strcmp(id, "seeThrough");
+}
 // every word of the search has to appear in the setting's label, its category or its extra words
 static bool setMatches(const SetEntry& e, const std::string& q) {
     // some rows only exist in Liquid Glass: in the other styles they match nothing, so a page's count never promises a
@@ -4374,9 +4449,9 @@ static void settingsCategory(int cat, const DeviceStatus& d) {
     switch (cat) {
         case SC_LOOK:
             // Liquid Glass' own rows only exist in that style, so a search for one of them shows nothing in the other styles
-            if (showAny({"theme", "accent", "zoom"}) || (showAny({"background", "glow", "strength"}) && T.glass == theme::Liquid)) {
+            if (showAny({"theme", "accent", "zoom"}) || (showAny({"background", "glow", "strength", "seeThrough"}) && T.glass == theme::Liquid)) {
                 appearanceCard(-1, showSet("theme"), showSet("accent"), showSet("background"), showSet("glow"), showSet("strength"),
-                               showSet("zoom"));
+                               showSet("zoom"), showSet("seeThrough"));
                 ImGui::Dummy(ImVec2(0, 6 * s));
             }
             break;
@@ -4492,7 +4567,7 @@ static bool sameSettings(const Settings& a, const Settings& b) {
     return a.startWithWindows == b.startWithWindows && a.startMinimized == b.startMinimized && a.runAsAdmin == b.runAsAdmin &&
            a.autoSwitch == b.autoSwitch && a.restoreOnboard == b.restoreOnboard && a.osd == b.osd && a.closeToTray == b.closeToTray &&
            a.trayBattery == b.trayBattery && a.autoUpdate == b.autoUpdate && a.theme == b.theme && a.accent == b.accent &&
-           a.backdrop == b.backdrop && a.glow == b.glow && a.strength == b.strength && a.zoom == b.zoom;
+           a.backdrop == b.backdrop && a.glow == b.glow && a.strength == b.strength && a.seeThrough == b.seeThrough && a.zoom == b.zoom;
 }
 // what is typed in the Settings search box, lower-case and trimmed
 static std::string settingsQuery() {
@@ -4940,7 +5015,8 @@ static void drawFrame() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::Begin("##root", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+                     ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+                     (g_see > 0.f ? ImGuiWindowFlags_NoBackground : 0));
     ImGui::PopStyleVar();
     float sbW = kSidebarW * s, edge = kEdge * s, cx = edge + sbW;  // cx: where the page's area starts
     ImDrawList* dl = DL();
@@ -4961,7 +5037,12 @@ static void drawFrame() {
         float pan = sp(ImHashStr("pan"), at, 5.f, 1.f);
         ImVec2 slide(std::sin(pan * 1.9f), std::cos(pan * 1.3f));
         g_backFade = motion::ease(Ease::Out, fadeT), g_backSlide = slide;
-        drawBackdrop(dl, vp->Pos, vp->Pos + vp->Size, 0, T.backdropA);
+        drawBackdrop(dl, vp->Pos, vp->Pos + vp->Size, 0, T.backdropA * (1.f - g_see));
+    }
+    // see-through: a soft shade behind the page titles, which have no pane of their own
+    if (g_see > 0.f) {
+        ImU32 top = C(0x000000, (int)(175 * g_see)), none = C(0x000000, 0);
+        dl->AddRectFilledMultiColor(vp->Pos, vp->Pos + ImVec2(vp->Size.x, 130 * s), top, top, none, none);
     }
     // Glow: a few soft pools of the accent and two neighbouring hues, placed so card and panel edges cross their
     // gradients (that is what the glass rims visibly bend). Never animated.
@@ -5271,6 +5352,64 @@ static uint64_t idleSignature() {
     return h;
 }
 
+// Liquid Glass with Transparency above 0: the window has to be the see-through kind.
+#ifdef PLUME_STRESS
+// pictures of the see-through window: draw it that way and lay the frames over a picture of a desktop (stress.inc)
+static bool stressFake() { return getenv("PLUME_FAKEDESK") != nullptr; }
+#else
+static constexpr bool stressFake() { return false; }
+#endif
+static bool wantSeeThrough() { return app::cfg.s.seeThrough > 0 && app::cfg.s.theme == theme::Clear && T.glass == theme::Liquid; }
+
+// The main window and its DirectX device at `at` (screen px). A see-through one that Windows turns down falls back to
+// the ordinary window.
+static bool openWindow(HINSTANCE inst, const RECT& at) {
+    g_composed = wantSeeThrough() && !g_compFailed;
+    for (;;) {
+        g_hwnd = CreateWindowExW(WS_EX_APPWINDOW | (g_composed ? WS_EX_NOREDIRECTIONBITMAP : 0), L"PlumeMainWnd", L"Plume",
+                                 WS_OVERLAPPEDWINDOW, at.left, at.top, at.right - at.left, at.bottom - at.top, nullptr,
+                                 nullptr, inst, nullptr);
+        if (g_hwnd) {
+            SetWindowPos(g_hwnd, nullptr, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+            MARGINS mg{1, 1, 1, 1};
+            DwmExtendFrameIntoClientArea(g_hwnd, &mg);
+            applyWindowTheme();
+            int corner = 2;  // DWMWCP_ROUND (Windows 11)
+            DwmSetWindowAttribute(g_hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
+            if (createDevice(g_hwnd)) return true;
+            destroyDevice();
+            DestroyWindow(g_hwnd);
+            g_hwnd = nullptr;
+        }
+        if (!g_composed) return false;
+        g_composed = false, g_compFailed = true;
+    }
+}
+
+// Transparency was just turned on in a window that can't show it: make the window again, where it is.
+static bool reopenSeeThrough(HINSTANCE inst) {
+    WINDOWPLACEMENT wp{sizeof(wp)};
+    GetWindowPlacement(g_hwnd, &wp);
+    RECT at{};
+    GetWindowRect(g_hwnd, &at);
+    forgetGhosts();
+    if (g_dxReady) ImGui_ImplDX11_Shutdown();
+    g_dxReady = false;
+    ImGui_ImplWin32_Shutdown();
+    destroyDevice();
+    DestroyWindow(g_hwnd);
+    g_hwnd = nullptr;
+    if (!openWindow(inst, at)) return false;
+    ImGui_ImplWin32_Init(g_hwnd);
+    ImGui_ImplDX11_Init(g_dev, g_ctx);
+    g_dxReady = true;
+    applyStyle();
+    SetWindowPlacement(g_hwnd, &wp);
+    ShowWindow(g_hwnd, wp.showCmd == SW_SHOWMAXIMIZED ? SW_SHOWMAXIMIZED : SW_SHOW);
+    SetForegroundWindow(g_hwnd);
+    return true;
+}
+
 #ifdef PLUME_STRESS
 #include "stress.inc"
 #endif
@@ -5303,29 +5442,19 @@ void run() {
     MONITORINFO mi{sizeof(mi)};
     GetMonitorInfoW(mon, &mi);
     s = 1.f;
-    g_hwnd = CreateWindowExW(WS_EX_APPWINDOW, L"PlumeMainWnd", L"Plume",
-                             WS_OVERLAPPEDWINDOW,
-                             mi.rcWork.left + 100, mi.rcWork.top + 100, 1000, 700, nullptr, nullptr, inst, nullptr);
-    if (!g_hwnd) return;
-    g_dpiS = GetDpiForWindow(g_hwnd) / 96.f;
+    // a first guess, to learn the monitor's DPI; the real size follows from it
+    HWND probe = CreateWindowExW(0, L"STATIC", L"", WS_POPUP, mi.rcWork.left + 100, mi.rcWork.top + 100, 8, 8, nullptr, nullptr, inst, nullptr);
+    g_dpiS = probe ? GetDpiForWindow(probe) / 96.f : 1.f;
+    if (probe) DestroyWindow(probe);
     g_zoom = zoomNearest(std::clamp(app::cfg.s.zoom, kZoomMin, kZoomMax));
     g_zoomWant = 0;
     s = g_dpiS * g_zoom / 100.f;
     int W = (int)(1100 * s), H = (int)(740 * s);
     W = std::min<int>(W, mi.rcWork.right - mi.rcWork.left - 40);
     H = std::min<int>(H, mi.rcWork.bottom - mi.rcWork.top - 40);
-    SetWindowPos(g_hwnd, nullptr, (mi.rcWork.left + mi.rcWork.right - W) / 2, (mi.rcWork.top + mi.rcWork.bottom - H) / 2, W, H,
-                 SWP_NOZORDER | SWP_FRAMECHANGED);
-    MARGINS mg{1, 1, 1, 1};
-    DwmExtendFrameIntoClientArea(g_hwnd, &mg);
-    applyWindowTheme();
-    int corner = 2;  // DWMWCP_ROUND (Windows 11)
-    DwmSetWindowAttribute(g_hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
-
-    if (!createDevice(g_hwnd)) {
-        destroyDevice();
-        DestroyWindow(g_hwnd);
-        g_hwnd = nullptr;
+    int X = (mi.rcWork.left + mi.rcWork.right - W) / 2, Y = (mi.rcWork.top + mi.rcWork.bottom - H) / 2;
+    g_compFailed = false;
+    if (!openWindow(inst, RECT{X, Y, X + W, Y + H})) {
         MessageBoxW(nullptr, L"Plume couldn't start DirectX 11 to draw its window.\nYour mouse settings keep working in the tray.",
                     L"Plume", MB_ICONWARNING);
         return;
@@ -5426,6 +5555,12 @@ void run() {
 #ifdef PLUME_STRESS
         stress::betweenFrames();
 #endif
+        // Transparency was turned on: once the slider is let go, swap in a window that can be seen through
+        if (!g_composed && !g_compFailed && wantSeeThrough() && !ImGui::IsAnyItemActive() && !stressFake()) {
+            if (!reopenSeeThrough(inst)) break;
+            framesLeft = 3;
+            continue;
+        }
         if (g_zoomWant) applyZoom();  // between frames, so no frame mixes two sizes
         if (g_rebuildFonts) {
             g_rebuildFonts = false;
@@ -5443,6 +5578,8 @@ void run() {
 #endif
         ImGui::NewFrame();
         g_animating = false;
+        g_see = (g_composed || stressFake()) && wantSeeThrough() && lg::clearReady() ? app::cfg.s.seeThrough / 100.f : 0.f;
+        lg::setSeeThrough(g_see > 0.f);
         {
             std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
 #ifdef PLUME_STRESS
@@ -5462,7 +5599,8 @@ void run() {
             }
         }
         ImGui::Render();
-        const float clear[4] = {((BG >> 16) & 255) / 255.f, ((BG >> 8) & 255) / 255.f, (BG & 255) / 255.f, 1.f};
+        float clear[4] = {((BG >> 16) & 255) / 255.f, ((BG >> 8) & 255) / 255.f, (BG & 255) / 255.f, 1.f};
+        if (g_see > 0.f) clear[0] = clear[1] = clear[2] = clear[3] = 0.f;
         if (!g_rtv) {  // no back buffer view (a resize failed): try to get one, skip this frame
             createRT();
             framesLeft = 0;  // waits for the next message or half a second, so a failure can't spin

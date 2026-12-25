@@ -25,6 +25,8 @@ constexpr int kGlowMax = 140, kDefaultGlow = 0;
 // designed strength. 0 leaves plain smoked panels with a hairline; the smoke itself never changes, so text contrast
 // doesn't depend on it.
 constexpr int kStrengthMax = 150, kDefaultStrength = 100;
+// Transparency (Liquid Glass only): how much of the real desktop shows through the main window, in percent (0 = off).
+constexpr int kSeeMax = 90;
 
 // The brightest colour the picture behind Liquid Glass can have (a grey of backdrop::kMaxLum)
 constexpr uint32_t kBrightestBackdrop = 0x4E4E4E;

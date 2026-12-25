@@ -21,6 +21,11 @@ Direct2D/DirectWrite for the tray menu. One static exe plus an NSIS installer. S
   under menus; trayflyout.cpp draws the part of the wallpaper the menu sits on.
 - `src/liquidglass.cpp`, `src/liquidglass.h`: the DX11 Liquid Glass pass (refraction, blur, rims) used by ui.cpp, only in the
   Liquid Glass style.
+- Transparency (Liquid Glass only): the real desktop shows through the main window. Only a window made with
+  `WS_EX_NOREDIRECTIONBITMAP` and a DirectComposition swap chain can do that (`createComposed()` in ui.cpp), so the
+  window is made again the first time the slider leaves 0; at 0 everything is the ordinary window. The glass then uses
+  `psClear` (premultiplied alpha). Wine has no DirectComposition: there it falls back, and pictures are made with
+  `PLUME_FAKEDESK=<desktop picture>` in the stress build (tour command `see N`).
 - `src/motion.h`: springs (`Springs`: speed `f`, damping `z`) for everything that moves, plus tweens (fast 140 ms,
   standard 220 ms, emphasis 320 ms) for plain fades. Sliding drops stretch with their spring's speed.
 - `src/icons.h`: the stroke icon set, baked into the ImGui fonts and drawn by Direct2D in the tray menu.

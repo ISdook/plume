@@ -24,6 +24,7 @@ static bool compiles(const char* entry, const char* target) {
 int main() {
     CHECK(compiles("vsMain", "vs_4_0"), "vertex shader compiles (vs_4_0)");
     CHECK(compiles("psMain", "ps_4_0"), "pixel shader compiles (ps_4_0)");
+    CHECK(compiles("psClear", "ps_4_0"), "see-through pixel shader compiles (ps_4_0)");
     CHECK(!lg::init(nullptr, nullptr) && !lg::ready(), "no device: no glass pass (the UI falls back)");
     lg::setBackbuffer(nullptr);
     lg::shutdown();

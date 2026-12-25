@@ -14,6 +14,9 @@ ID3D11Device* g_dev = nullptr;
 ID3D11DeviceContext* g_ctx = nullptr;
 ID3D11VertexShader* g_vs = nullptr;
 ID3D11PixelShader* g_ps = nullptr;
+ID3D11PixelShader* g_psClear = nullptr;      // the same glass for a see-through window
+ID3D11BlendState* g_blendClear = nullptr;
+bool g_see = false;
 ID3D11Buffer* g_cb = nullptr;
 ID3D11SamplerState* g_samp = nullptr;
 ID3D11BlendState* g_blend = nullptr;
@@ -71,12 +74,14 @@ float sdRound(float2 p) {
     float2 q = abs(p - c) - hs + r;
     return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
 }
-float3 fetch(float2 p) {
+float4 fetch(float2 p) {
     p = clamp(p, box.xy + 0.5, box.zw - 0.5);
-    return backdrop.SampleLevel(samp, p * screen.zw, 0).rgb;
+    return backdrop.SampleLevel(samp, p * screen.zw, 0);
 }
 
-float4 psMain(V2P i) : SV_TARGET {
+// the pane's colour and coverage; `part` gets (inside the shape, its shadow, the alpha of the pane itself)
+float4 pane(V2P i, out float3 part) {
+    part = float3(0, 0, 0);
     float2 p = i.px;
     if (misc.w > 1.5) {
         // edge halo (OLED): light only right at the rounded edge, falling off fast on both sides, dithered
@@ -109,6 +114,7 @@ float4 psMain(V2P i) : SV_TARGET {
         float n0 = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
         float a0 = sh * misc.x + (n0 - 0.5) / 255.0;
         if (a0 <= 0.002) discard;
+        part = float3(0, saturate(a0), 0);
         return float4(0, 0, 0, saturate(a0));
     }
     // outward normal of the rounded rectangle (gradient of the distance field)
@@ -125,7 +131,7 @@ float4 psMain(V2P i) : SV_TARGET {
     float br = shape.z * (1.0 - clarity);
 
     // frosted interior: a 16-tap golden-angle disc, plus the centre
-    float3 acc = fetch(q + off);
+    float4 acc = fetch(q + off);
     float wsum = 1.0;
     if (br > 0.5) {
         float turn = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715)))) * 6.2831853;  // no visible rings
@@ -138,11 +144,17 @@ float4 psMain(V2P i) : SV_TARGET {
             wsum += w;
         }
     }
-    float3 col = acc / wsum;
+    float3 col = acc.rgb / wsum;
+    float under = acc.a / wsum;                          // 1 unless the window is see-through
     // vibrancy: saturate what shows through, then smoke it with the theme's tint
     float l = dot(col, float3(0.2126, 0.7152, 0.0722));
     col = max(l + (col - l) * light.w, 0.0);
-    col = lerp(col, tint.rgb, tint.a * lerp(1.0, extra.x, t * t * t));  // the curved edge stays clearer
+    // see-through only (0 otherwise): a dark backing under the pane, so words on it stay readable over any desktop
+    float dark = shade.z * lerp(1.0, 0.75, t * t * t);
+    col = col * (1.0 - dark) + float3(0.040, 0.055, 0.095) * dark;
+    under += (1.0 - under) * dark;
+    float smoke = tint.a * lerp(1.0, extra.x, t * t * t);    // the curved edge stays clearer
+    col = lerp(col, tint.rgb, smoke);
 
     // light: one thin line hugging the edge, bright where it faces the upper left, softer on the far side
     float2 L = normalize(float2(-0.55, -0.83));
@@ -160,7 +172,33 @@ float4 psMain(V2P i) : SV_TARGET {
         col += pointer.z * 0.10 * exp(-dot(dp, dp) / max(2.0 * pointer.w * pointer.w, 1.0));
     }
     float al = cov + sh;
-    return float4(saturate(col) * (cov / max(al, 1e-4)), al * misc.x);
+    float3 lit = saturate(col);
+    part = float3(cov, sh, max(under + (1.0 - under) * smoke, max(lit.r, max(lit.g, lit.b))));
+    return float4(lit * (cov / max(al, 1e-4)), al * misc.x);
+}
+
+float4 psMain(V2P i) : SV_TARGET {
+    float3 part;
+    return pane(i, part);
+}
+
+// See-through window: the back buffer is premultiplied alpha, and a pane replaces what it covers, alpha included
+// (dual-source blending: premultiplied colour in c, how much of the pixel it takes in k).
+struct Clear { float4 c : SV_TARGET0; float4 k : SV_TARGET1; };
+Clear psClear(V2P i) {
+    float3 part;
+    float4 o = pane(i, part);
+    Clear r;
+    if (misc.w > 0.5 || part.x <= 0.0) {                 // lights and shadows just lie over it
+        r.c = float4(o.rgb * o.a, o.a);
+        r.k = o.aaaa;
+        return r;
+    }
+    float al = max(part.x + part.y, 1e-4);
+    float3 lit = o.rgb * (al / part.x);
+    r.c = float4(lit * part.x, part.z * part.x + part.y) * misc.x;
+    r.k = (al * misc.x).xxxx;
+    return r;
 }
 )HLSL";
 
@@ -195,6 +233,19 @@ bool init(ID3D11Device* dev, ID3D11DeviceContext* ctx) {
     if (ok) ok = SUCCEEDED(dev->CreatePixelShader(ps->GetBufferPointer(), ps->GetBufferSize(), nullptr, &g_ps));
     rel(vs);
     rel(ps);
+    if (ok) {  // optional: without these the window just can't be see-through
+        ID3DBlob* pc = compile("psClear", "ps_4_0");
+        if (pc) dev->CreatePixelShader(pc->GetBufferPointer(), pc->GetBufferSize(), nullptr, &g_psClear);
+        rel(pc);
+        D3D11_BLEND_DESC bd{};
+        auto& rt = bd.RenderTarget[0];
+        rt.BlendEnable = TRUE;
+        rt.SrcBlend = rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+        rt.DestBlend = rt.DestBlendAlpha = D3D11_BLEND_INV_SRC1_ALPHA;
+        rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+        rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        dev->CreateBlendState(&bd, &g_blendClear);
+    }
     if (ok) {
         D3D11_BUFFER_DESC bd{};
         bd.ByteWidth = sizeof(Consts);
@@ -258,6 +309,8 @@ void shutdown() {
     rel(g_ds);
     rel(g_rs);
     rel(g_blend);
+    rel(g_blendClear);
+    rel(g_psClear);
     rel(g_samp);
     rel(g_cb);
     rel(g_ps);
@@ -269,6 +322,8 @@ void shutdown() {
 }
 
 bool ready() { return g_dev && g_ps && g_bb; }
+bool clearReady() { return ready() && g_psClear && g_blendClear; }
+void setSeeThrough(bool on) { g_see = on; }
 
 void setBackbuffer(ID3D11Texture2D* bb) {
     if (bb == g_bb) return;
@@ -360,6 +415,8 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     if (s.halo) c.shape[1] = s.haloOut, c.shape[2] = s.haloIn;
     c.extra[0] = std::clamp(s.rimTint, 0.f, 1.f), c.extra[1] = s.line, c.extra[2] = s.lift, c.extra[3] = s.zoom;
     c.shade[0] = s.glow || s.halo ? 0.f : s.shadow, c.shade[1] = std::max(1.f, s.shadowR);
+    bool see = g_see && g_psClear && g_blendClear;
+    c.shade[2] = see ? std::clamp(s.floorA, 0.f, 1.f) : 0.f;
     D3D11_MAPPED_SUBRESOURCE ms;
     if (FAILED(g_ctx->Map(g_cb, 0, D3D11_MAP_WRITE_DISCARD, 0, &ms))) return;
     memcpy(ms.pData, &c, sizeof c);
@@ -375,12 +432,12 @@ void drawCallback(const ImDrawList* list, const ImDrawCmd* cmd) {
     g_ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
     g_ctx->VSSetShader(g_vs, nullptr, 0);
     g_ctx->VSSetConstantBuffers(0, 1, &g_cb);
-    g_ctx->PSSetShader(g_ps, nullptr, 0);
+    g_ctx->PSSetShader(see ? g_psClear : g_ps, nullptr, 0);
     g_ctx->PSSetConstantBuffers(0, 1, &g_cb);
     g_ctx->PSSetShaderResources(0, 1, &g_copySrv);
     g_ctx->PSSetSamplers(0, 1, &g_samp);
     const float bf[4] = {0, 0, 0, 0};
-    g_ctx->OMSetBlendState(g_blend, bf, 0xFFFFFFFF);
+    g_ctx->OMSetBlendState(see ? g_blendClear : g_blend, bf, 0xFFFFFFFF);
     g_ctx->OMSetDepthStencilState(g_ds, 0);
     g_ctx->Draw(4, 0);
     // unbind the copy so the next shape can write it; ImGui's own state comes back with ResetRenderState

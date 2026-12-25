@@ -184,15 +184,50 @@ static void saveBackbuffer(const std::string& path, bool jpg) {
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(g_ctx->Map(st, 0, D3D11_MAP_READ, 0, &m))) {
         std::vector<BYTE> px(d.Width * d.Height * 3);  // BGR
+        UINT outW = d.Width, outH = d.Height;
         bool bgra = d.Format == DXGI_FORMAT_B8G8R8A8_UNORM;
         for (UINT y = 0; y < d.Height; ++y) {
             const BYTE* s0 = (const BYTE*)m.pData + y * m.RowPitch;
             BYTE* o = &px[y * d.Width * 3];
             for (UINT x = 0; x < d.Width; ++x, s0 += 4, o += 3) o[0] = s0[bgra ? 0 : 2], o[1] = s0[1], o[2] = s0[bgra ? 2 : 0];
         }
-        g_ctx->Unmap(st, 0);
         static IWICImagingFactory* f = nullptr;
         if (!f) CoInitializeEx(nullptr, COINIT_MULTITHREADED), CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f));
+        // PLUME_FAKEDESK: the window over a picture of a desktop, as Windows would compose it (premultiplied alpha)
+        static std::vector<BYTE> desk;
+        static UINT deskW = 0, deskH = 0;
+        if (desk.empty() && f && getenv("PLUME_FAKEDESK")) {
+            std::string from = getenv("PLUME_FAKEDESK");
+            std::wstring wf(from.begin(), from.end());
+            IWICBitmapDecoder* dec = nullptr;
+            IWICBitmapFrameDecode* one = nullptr;
+            IWICFormatConverter* cv = nullptr;
+            if (SUCCEEDED(f->CreateDecoderFromFilename(wf.c_str(), nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) &&
+                SUCCEEDED(dec->GetFrame(0, &one)) && SUCCEEDED(f->CreateFormatConverter(&cv)) &&
+                SUCCEEDED(cv->Initialize(one, GUID_WICPixelFormat24bppBGR, WICBitmapDitherTypeNone, nullptr, 0, WICBitmapPaletteTypeCustom))) {
+                cv->GetSize(&deskW, &deskH);
+                desk.resize((size_t)deskW * deskH * 3);
+                cv->CopyPixels(nullptr, deskW * 3, (UINT)desk.size(), desk.data());
+            }
+            if (cv) cv->Release();
+            if (one) one->Release();
+            if (dec) dec->Release();
+        }
+        if (!desk.empty() && deskW >= d.Width && deskH >= d.Height) {
+            std::vector<BYTE> all = desk;
+            UINT ox = (deskW - d.Width) / 2, oy = (deskH - d.Height) / 2;
+            for (UINT y = 0; y < d.Height; ++y) {
+                const BYTE* s0 = (const BYTE*)m.pData + y * m.RowPitch;
+                BYTE* o = &all[((size_t)(y + oy) * deskW + ox) * 3];
+                for (UINT x = 0; x < d.Width; ++x, s0 += 4, o += 3) {
+                    int k = g_see > 0.f ? 255 - s0[3] : 0;
+                    for (int c = 0; c < 3; ++c) o[c] = (BYTE)std::min(255, px[((size_t)y * d.Width + x) * 3 + c] + o[c] * k / 255);
+                }
+            }
+            px.swap(all);
+            outW = deskW, outH = deskH;
+        }
+        g_ctx->Unmap(st, 0);
         IWICStream* s1 = nullptr;
         IWICBitmapEncoder* e = nullptr;
         IWICBitmapFrameEncode* fr = nullptr;
@@ -210,10 +245,10 @@ static void saveBackbuffer(const std::string& path, bool jpg) {
                 bag->Write(1, &o, &v);
             }
             fr->Initialize(bag);
-            fr->SetSize(d.Width, d.Height);
+            fr->SetSize(outW, outH);
             WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
             fr->SetPixelFormat(&pf);
-            fr->WritePixels(d.Height, d.Width * 3, (UINT)px.size(), px.data());
+            fr->WritePixels(outH, outW * 3, (UINT)px.size(), px.data());
             fr->Commit(), e->Commit();
         }
         if (bag) bag->Release();
@@ -258,6 +293,7 @@ static void tourInput() {
         else if (c == "cat") { int n; in >> n; g_page = P_SETTINGS, g_setCat = n, g_setSub = 0; }
         else if (c == "theme") { in >> a; setTheme(theme::modeFromName(a), app::cfg.s.accent); }
         else if (c == "background") { int n; in >> n; setBackdrop(n); }
+        else if (c == "see") { int n; in >> n; app::cfg.s.seeThrough = n; }
         else if (c == "move") { double w; in >> tr.to.x >> tr.to.y >> w; tr.from = tr.pos, tr.moveT = 0, tr.moveD = std::max(w, tr.dt); }
         else if (c == "down") { tr.down = true; tr.press = 1; tr.wait = tr.dt; }
         else if (c == "up") { tr.down = false; tr.press = -1; tr.wait = tr.dt; }
@@ -387,6 +423,7 @@ static void frameStep() {
         else if (r < 38) {
             theme::setGlow(app::cfg.s.glow = rnd(141));
             theme::setStrength(app::cfg.s.strength = rnd(151));
+            app::cfg.s.seeThrough = rnd(3) ? rnd(91) : 0;
         } else if (r < 40) setTheme(app::cfg.s.theme, (uint32_t)(rng() & 0xFFFFFF));
         else if (r < 43 && !noFonts) zoomTo(kZoomSteps[rnd(IM_ARRAYSIZE(kZoomSteps))]);
         else if (r < 46) {
