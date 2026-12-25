@@ -5241,7 +5241,7 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
         case WM_NCCALCSIZE:
             if (wp) {
-                if (IsZoomed(h)) {
+                if (IsZoomed(h) && !g_composed) {  // (the see-through one is told the work area: WM_GETMINMAXINFO)
                     auto* p = (NCCALCSIZE_PARAMS*)lp;
                     UINT dpi = GetDpiForWindow(h);
                     int fx = GetSystemMetricsForDpi(SM_CXFRAME, dpi) + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
@@ -5304,6 +5304,12 @@ static LRESULT WINAPI wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
             POINT mn = minWindowSize(h);
             mm->ptMinTrackSize.x = mn.x;
             mm->ptMinTrackSize.y = mn.y;
+            MONITORINFO mi{sizeof(mi)};
+            // without a caption, maximising would cover the taskbar
+            if (g_composed && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) {
+                mm->ptMaxPosition = {mi.rcWork.left - mi.rcMonitor.left, mi.rcWork.top - mi.rcMonitor.top};
+                mm->ptMaxSize = {mi.rcWork.right - mi.rcWork.left, mi.rcWork.bottom - mi.rcWork.top};
+            }
             return 0;
         }
         case WM_SIZE:
@@ -5372,15 +5378,24 @@ static bool openWindow(HINSTANCE inst, const RECT& at) {
     g_composed = wantSeeThrough() && !g_compFailed;
     for (;;) {
         g_hwnd = CreateWindowExW(WS_EX_APPWINDOW | (g_composed ? WS_EX_NOREDIRECTIONBITMAP : 0), L"PlumeMainWnd", L"Plume",
-                                 WS_OVERLAPPEDWINDOW, at.left, at.top, at.right - at.left, at.bottom - at.top, nullptr,
+                                 // a see-through window has no caption: DWM paints one behind the whole client area,
+                                 // which hid the desktop
+                                 g_composed ? WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX
+                                            : WS_OVERLAPPEDWINDOW,
+                                 at.left, at.top, at.right - at.left, at.bottom - at.top, nullptr,
                                  nullptr, inst, nullptr);
         if (g_hwnd) {
             SetWindowPos(g_hwnd, nullptr, at.left, at.top, at.right - at.left, at.bottom - at.top, SWP_NOZORDER | SWP_FRAMECHANGED);
-            MARGINS mg{1, 1, 1, 1};
+            int m = g_composed ? 0 : 1;  // no DWM frame drawn into a see-through window
+            MARGINS mg{m, m, m, m};
             DwmExtendFrameIntoClientArea(g_hwnd, &mg);
             applyWindowTheme();
             int corner = 2;  // DWMWCP_ROUND (Windows 11)
             DwmSetWindowAttribute(g_hwnd, 33 /*DWMWA_WINDOW_CORNER_PREFERENCE*/, &corner, sizeof(corner));
+            if (g_composed) {
+                int none = 1;  // DWMSBT_NONE: nothing of Windows' own behind the window (Windows 11)
+                DwmSetWindowAttribute(g_hwnd, 38 /*DWMWA_SYSTEMBACKDROP_TYPE*/, &none, sizeof(none));
+            }
             if (createDevice(g_hwnd)) return true;
             destroyDevice();
             DestroyWindow(g_hwnd);
@@ -5398,6 +5413,7 @@ static bool reopenSeeThrough(HINSTANCE inst) {
     RECT at{};
     GetWindowRect(g_hwnd, &at);
     forgetGhosts();
+    for (Lens& l : g_lens) l = {};  // a hover lens of the old window would stay where it was
     if (g_dxReady) ImGui_ImplDX11_Shutdown();
     g_dxReady = false;
     ImGui_ImplWin32_Shutdown();
