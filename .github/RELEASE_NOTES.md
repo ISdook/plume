@@ -2,14 +2,18 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-2.2.0.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-2.2.0.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-2.2.1.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-2.2.1.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 2.2.0
+## What's new in 2.2.1
+- **Transparency** for Liquid Glass: a new slider in Settings > Appearance lets your real desktop show through the window. 0% is off (the default), up to 90%. The window blinks once the first time you turn it on. Bright things behind it make text harder to read
+- **Fixes**: the trash icon on the DPI page sits in the middle of its button
+
+## Also new in 2.2.0
 - **Three styles: Dark, OLED and Liquid Glass**. Pick one in Settings > Appearance or at the bottom of the side panel. Dark is clean charcoal, OLED is pure black, and neither has liquid glass on it any more
 - **Liquid Glass is its own style**: clear glass over your desktop wallpaper that bends what's behind it. Choose your wallpaper or soft colours from your accent, and set **Glass strength** and **Glow**
 - **New layout**: a floating side panel, one column of cards and round window buttons, the same in every style

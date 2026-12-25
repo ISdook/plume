@@ -35,7 +35,7 @@
 
 - **Dark**: clean charcoal with thin edges
 - **OLED**: pure black
-- **Liquid Glass**: clear glass over your desktop wallpaper that bends what's behind it, with **Glass strength** and **Glow** sliders
+- **Liquid Glass**: clear glass over your desktop wallpaper that bends what's behind it, with **Glass strength**, **Glow** and **Transparency** sliders (Transparency lets your real desktop show through the window)
 
 Every style shares the new layout:
 

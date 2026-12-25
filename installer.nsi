@@ -5,7 +5,7 @@ Unicode true
 !include "LogicLib.nsh"
 
 !define APPNAME "Plume"
-!define VERSION "2.2.0"
+!define VERSION "2.2.1"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Plume"
 
 Name "${APPNAME}"

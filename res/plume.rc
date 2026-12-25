@@ -4,8 +4,8 @@
 2 RCDATA "plume_mark.png"  // the feather alone, for the sidebar (the app icon without its tile)
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "plume.manifest"
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 2,2,0,0
-PRODUCTVERSION 2,2,0,0
+FILEVERSION 2,2,1,0
+PRODUCTVERSION 2,2,1,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -15,11 +15,11 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Plume"
       VALUE "FileDescription", "Plume - Logitech device control"
-      VALUE "FileVersion", "2.2.0"
+      VALUE "FileVersion", "2.2.1"
       VALUE "InternalName", "Plume"
       VALUE "OriginalFilename", "Plume.exe"
       VALUE "ProductName", "Plume"
-      VALUE "ProductVersion", "2.2.0"
+      VALUE "ProductVersion", "2.2.1"
       VALUE "LegalCopyright", "MIT License"
     END
   END

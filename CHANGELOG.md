@@ -1,3 +1,7 @@
+## 2.2.1
+- **Transparency** for Liquid Glass: a new slider in Settings > Appearance lets your real desktop show through the window. 0% is off (the default), up to 90%. The window blinks once the first time you turn it on. Bright things behind it make text harder to read
+- **Fixes**: the trash icon on the DPI page sits in the middle of its button
+
 ## 2.2.0
 - **Three styles: Dark, OLED and Liquid Glass**. Pick one in Settings > Appearance or at the bottom of the side panel. Dark is clean charcoal, OLED is pure black, and neither has liquid glass on it any more
 - **Liquid Glass is its own style**: clear glass over your desktop wallpaper that bends what's behind it. Choose your wallpaper or soft colours from your accent, and set **Glass strength** and **Glow**
