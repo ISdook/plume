@@ -895,6 +895,11 @@ static lg::Shape lgShape(LG kind, float r) {
             break;
         case LG::Drop: break;  // glassDrop() below
     }
+    // see-through: the panes' edges (line, bend, lift and shadow) fade with Transparency and are gone at the top of it
+    if (kind != LG::Drop && g_see > 0.f) {
+        float k = std::max(0.f, 1.f - g_see / (theme::kSeeMax / 100.f));
+        sh.specTop *= k, sh.specBottom *= k, sh.rim *= k, sh.lift *= k, sh.refract *= k, sh.shadow *= k;
+    }
     return sh;
 }
 static bool liquid() { return T.glass == theme::Liquid && lg::ready(); }
@@ -5601,6 +5606,16 @@ void run() {
         g_animating = false;
         g_see = (g_composed || stressFake()) && wantSeeThrough() && lg::clearReady() ? app::cfg.s.seeThrough / 100.f : 0.f;
         lg::setSeeThrough(g_see > 0.f);
+        // Windows' own line round the window can't be faded, so a see-through window has none
+        static HWND noBorder = nullptr;
+        if (g_see > 0.f && noBorder != g_hwnd) {
+            COLORREF none = 0xFFFFFFFE;  // DWMWA_COLOR_NONE
+            DwmSetWindowAttribute(g_hwnd, 34 /*DWMWA_BORDER_COLOR*/, &none, sizeof(none));
+            noBorder = g_hwnd;
+        } else if (g_see <= 0.f && noBorder == g_hwnd) {
+            noBorder = nullptr;
+            applyWindowTheme();
+        }
         {
             std::lock_guard<std::recursive_mutex> lk(app::cfgMx);
 #ifdef PLUME_STRESS
