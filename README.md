@@ -89,7 +89,7 @@ Open **Settings** from the side panel, the tray menu, or with Ctrl + comma. Ctrl
 | Start with Windows | Starts quietly in the tray when you sign in | on |
 | Start minimized | Opening Plume yourself also goes straight to the tray | off |
 | Keep running in the tray | Closing the window keeps your settings working | on |
-| Battery level in the tray icon | The tray icon shows the battery level instead of the feather | on |
+| Battery level in the tray icon | The tray icon shows a battery gauge instead of the feather (a mouse with its cable for cable mice) | on |
 | Automatic game profiles | Switches profiles when a linked game is in focus | on |
 | On-screen popup | Shows the new DPI or profile for a moment (hidden in exclusive fullscreen) | on |
 | Hand control back to the mouse on exit | When Plume closes, the mouse goes back to its onboard profile | on |

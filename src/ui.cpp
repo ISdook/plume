@@ -4171,7 +4171,7 @@ static void settingsStartup() {
                           "Closing this window keeps your settings working in the background.", &st.closeToTray))
             g_dirty = true;
         if (toggleSetting("trayBattery", "Battery level in the tray icon",
-                          "The icon by the clock shows your mouse's battery instead of the Plume mark.",
+                          "The icon by the clock shows your mouse's battery, or a cable for a cable mouse.",
                           &st.trayBattery)) {
             g_dirty = true;
             app::refreshTray();

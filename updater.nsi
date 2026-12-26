@@ -4,7 +4,7 @@ Unicode true
 !include "x64.nsh"
 !include "LogicLib.nsh"
 
-!define VERSION "2.2.2"
+!define VERSION "2.2.3"
 !define UNINSTKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\Plume"
 
 Name "Plume ${VERSION} update"

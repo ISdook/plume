@@ -2,14 +2,18 @@
 
 | File | Use it if… |
 |---|---|
-| **PlumeSetup-2.2.2.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
-| **Plume-2.2.2.exe** | Portable: one file, run it from anywhere. |
+| **PlumeSetup-2.2.3.exe** | Normal install: choose the folder, Start menu + desktop shortcuts, starts with Windows, uninstaller. **Recommended.** |
+| **Plume-2.2.3.exe** | Portable: one file, run it from anywhere. |
 
 Already on 1.3 or newer? Plume updates itself (Settings → Updates → **Update**, or automatically while you're not in a game) and opens with a *What's new* list afterwards.
 
 Windows 10/11 64-bit. `SHA256SUMS.txt` lists the file checksums. SmartScreen may warn because the app isn't signed: **More info → Run anyway**.
 
-## What's new in 2.2.2
+## What's new in 2.2.3
+- **New tray icon**: your battery level as a gauge around the number, green, amber or red as it drops, and blue with a bolt while charging
+- **Cable mice** get their own icon (a mouse with its cable) instead of the feather
+
+## Also new in 2.2.2
 - **Transparency now works**: your desktop really shows through the window (in 2.2.1 it stayed a plain colour)
 - **Cleaner when see-through**: the edges of the panels fade as you raise Transparency and are gone at 90%
 - **Fixes**: minimising a see-through window is animated again; no more hover outline left behind after the window blinks

@@ -1,5 +1,5 @@
-// Draws the battery-percentage tray icon: the number, colored by level, with a thin level bar,
-// and a lightning bolt on the right of the number while the device is charging.
+// Draws the battery tray icon: a gauge (a ring open at the bottom) filled to the battery level, the number inside,
+// and a bolt in the gap while the device is charging. A cable mouse has no battery: its gauge holds a mouse.
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
@@ -8,94 +8,138 @@
 #include <algorithm>
 #include <cmath>
 
-// Lightning bolt outline in a unit box (x right, y down). It gets the icon's full height.
-static const float kBolt[][2] = {{0.45f, 0.00f}, {1.00f, 0.00f}, {0.62f, 0.42f}, {1.00f, 0.42f},
-                                 {0.18f, 1.00f}, {0.38f, 0.56f}, {0.00f, 0.56f}};
+namespace {
 
-static bool inBolt(float x, float y) {  // even-odd test
+struct Pt { float x, y; };  // in icon units: 0..1, y down
+
+// Lightning bolt in the gap at the bottom of the gauge.
+const Pt kBolt[] = {{0.515f, 0.640f}, {0.650f, 0.640f}, {0.548f, 0.784f}, {0.644f, 0.784f},
+                    {0.416f, 1.000f}, {0.470f, 0.842f}, {0.365f, 0.842f}};
+
+float segDist(Pt p, Pt a, Pt b) {
+    float dx = b.x - a.x, dy = b.y - a.y, len = dx * dx + dy * dy;
+    float t = len > 0 ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy) / len, 0.f, 1.f) : 0.f;
+    return std::hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+}
+
+bool inBolt(Pt p) {  // even-odd test
     bool in = false;
     const int n = sizeof(kBolt) / sizeof(kBolt[0]);
     for (int i = 0, j = n - 1; i < n; j = i++) {
-        float xi = kBolt[i][0], yi = kBolt[i][1], xj = kBolt[j][0], yj = kBolt[j][1];
-        if ((yi > y) != (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) in = !in;
+        const Pt &a = kBolt[i], &b = kBolt[j];
+        if ((a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) in = !in;
     }
     return in;
 }
 
-static uint32_t argb(float a, COLORREF c) {
-    return ((uint32_t)(std::clamp(a, 0.f, 1.f) * 255 + 0.5f) << 24) | ((uint32_t)GetRValue(c) << 16) |
-           ((uint32_t)GetGValue(c) << 8) | GetBValue(c);
+float boltEdge(Pt p) {
+    float d = 1.f;
+    const int n = sizeof(kBolt) / sizeof(kBolt[0]);
+    for (int i = 0, j = n - 1; i < n; j = i++) d = std::min(d, segDist(p, kBolt[i], kBolt[j]));
+    return d;
 }
 
-static void fillRect(uint32_t* px, int size, int x, int y, int w, int h, uint32_t c) {
-    for (int yy = std::max(0, y); yy < std::min(size, y + h); ++yy)
-        for (int xx = std::max(0, x); xx < std::min(size, x + w); ++xx) px[yy * size + xx] = c;
+// The gauge: 270 degrees open at the bottom, with round ends. `frac` of it from the lower left, clockwise.
+bool inGauge(Pt p, float frac) {
+    if (frac <= 0) return false;
+    const float r = 0.443f, half = 0.057f, pi = 3.14159265f;
+    float x = p.x - 0.5f, y = p.y - 0.5f;
+    float a = std::atan2(y, x) * 180 / pi - 135;  // 0 at the gauge's start
+    while (a < 0) a += 360;
+    float sweep = 270 * std::min(1.f, frac);
+    if (a <= sweep) return std::fabs(std::hypot(x, y) - r) <= half;
+    for (float end : {135.f, 135.f + sweep})
+        if (std::hypot(x - r * std::cos(end * pi / 180), y - r * std::sin(end * pi / 180)) <= half) return true;
+    return false;
 }
 
-// Pixel-sharp block digit (seven-segment style) in a w x h cell, stroke s.
-static void drawDigit(uint32_t* px, int size, int x, int y, int w, int h, int s, char d, uint32_t c) {
-    int my = (h - s) / 2;
-    if (d == '1') {
-        int f = std::max(1, s / 2), off = (w - s - f + 1) / 2;
-        fillRect(px, size, x + off, y, f, s, c);         // flag
-        fillRect(px, size, x + off + f, y, s, h, c);     // stem
-        return;
-    }
-    static const char* seg[10] = {"TBlLrR", "", "TrMLB", "TMBrR", "lMrR", "TlMRB", "TlLMRB", "TrR", "TMBlLrR", "TlrRMB"};
-    for (const char* p = seg[d - '0']; *p; ++p) switch (*p) {
-            case 'T': fillRect(px, size, x, y, w, s, c); break;                       // top bar
-            case 'M': fillRect(px, size, x, y + my, w, s, c); break;                  // middle bar
-            case 'B': fillRect(px, size, x, y + h - s, w, s, c); break;               // bottom bar
-            case 'l': fillRect(px, size, x, y, s, my + s, c); break;                  // left, upper half
-            case 'L': fillRect(px, size, x, y + my, s, h - my, c); break;             // left, lower half
-            case 'r': fillRect(px, size, x + w - s, y, s, my + s, c); break;          // right, upper half
-            case 'R': fillRect(px, size, x + w - s, y + my, s, h - my, c); break;     // right, lower half
-        }
+// The mouse of a cable mouse, drawn in a box in the middle of the gauge.
+const float kBox = 0.64f, kBoxX = 0.18f, kBoxY = 0.17f;
+Pt toBox(Pt p) { return {(p.x - kBoxX) / kBox, (p.y - kBoxY) / kBox}; }
+
+float roundRect(Pt p, float x0, float y0, float x1, float y1, float r) {  // signed distance
+    float qx = std::fabs(p.x - (x0 + x1) / 2) - (x1 - x0) / 2 + r, qy = std::fabs(p.y - (y0 + y1) / 2) - (y1 - y0) / 2 + r;
+    return std::hypot(std::max(qx, 0.f), std::max(qy, 0.f)) + std::min(std::max(qx, qy), 0.f) - r;
 }
 
-// Charging: big block digits filling the height with a full-height bolt on their right.
-// At 100% there's no room for three digits and a bolt, so "100" fills the icon in the bolt's color.
-static void drawCharging(uint32_t* px, int size, int pct, COLORREF text, COLORREF bolt) {
-    std::string txt = std::to_string(pct);
-    int n = (int)txt.size();
-    int sp = std::max(1, (int)std::lround(size / 20.0));
-    int m = std::max(1, (int)std::lround(size / 16.0));
-    int dh = size - 2 * m;
-    if (n >= 3) {
-        int s = std::max(2, size / 10), f = std::max(1, s / 2), w1 = s + f;
-        int dw = std::min((size - w1 - 2 * sp) / 2, (int)std::lround(dh * 0.62));
-        if ((dh - 3 * s) % 2) --dh;
-        int x = (size - (w1 + 2 * sp + 2 * dw)) / 2, y = (size - dh) / 2;
-        drawDigit(px, size, x, y, w1, dh, s, '1', argb(1, bolt));
-        drawDigit(px, size, x + w1 + sp, y, dw, dh, s, '0', argb(1, bolt));
-        drawDigit(px, size, x + w1 + 2 * sp + dw, y, dw, dh, s, '0', argb(1, bolt));
-        return;
-    }
-    int boltW = std::max(5, (int)std::lround(size * 0.32));
-    int avail = size - boltW - (size < 24 ? 0 : 1);
-    int dw = std::min((avail - (n - 1) * sp) / n, (int)std::lround(dh * 0.62));
-    int s = std::max(2, dw / 3);  // keeps the holes in 0/6/8/9 open
-    if ((dh - 3 * s) % 2) --dh;
-    int x0 = (avail - (n * dw + (n - 1) * sp)) / 2, y0 = (size - dh) / 2;
-    for (int i = 0; i < n; ++i) drawDigit(px, size, x0 + i * (dw + sp), y0, dw, dh, s, txt[i], argb(1, text));
+bool inMouse(Pt at) {
+    Pt p = toBox(at);
+    float d = roundRect(p, 0.23f, 0.34f, 0.77f, 0.99f, 0.27f);
+    return (d <= 0 && d >= -0.1f) || segDist(p, {0.5f, 0.40f}, {0.5f, 0.58f}) <= 0.05f;
+}
 
-    // bolt: 8x8 samples per pixel, laid over anything under its soft edge
+bool inCable(Pt at) {
+    Pt p = toBox(at);
+    const Pt line[] = {{0.5f, 0.31f}, {0.5f, 0.23f}, {0.62f, 0.17f}, {0.70f, 0.09f}, {0.70f, 0.02f}};
+    for (int i = 0; i < 4; ++i)
+        if (segDist(p, line[i], line[i + 1]) <= 0.052f) return true;
+    return false;
+}
+
+// Lays colour `c` at opacity `a` over a straight-alpha ARGB pixel.
+void over(uint32_t& px, COLORREF c, float a) {
+    if (a <= 0) return;
+    float under = (px >> 24) / 255.f, out = a + under * (1 - a);
+    auto mix = [&](int top, int low) { return (uint32_t)((top * a + low * under * (1 - a)) / out + 0.5f); };
+    px = ((uint32_t)(out * 255 + 0.5f) << 24) | (mix(GetRValue(c), (px >> 16) & 255) << 16) |
+         (mix(GetGValue(c), (px >> 8) & 255) << 8) | mix(GetBValue(c), px & 255);
+}
+
+// Fills the shape `in` with 8x8 samples per pixel.
+template <class F> void paint(uint32_t* px, int size, COLORREF c, float alpha, F in) {
     const int N = 8;
-    int bx = size - boltW;
     for (int y = 0; y < size; ++y)
-        for (int x = std::max(0, bx - 1); x < size; ++x) {
+        for (int x = 0; x < size; ++x) {
             int hits = 0;
             for (int j = 0; j < N; ++j)
-                for (int i = 0; i < N; ++i) hits += inBolt((x + (i + 0.5f) / N - bx) / boltW, (y + (j + 0.5f) / N) / size);
-            float a = std::min(1.f, hits / (float)(N * N) * 1.25f);
-            if (a < 0.03f) continue;
-            uint32_t old = px[y * size + x];
-            float under = (old >> 24) / 255.f, outA = a + under * (1 - a);
-            auto mix = [&](int top, int low) { return (uint32_t)((top * a + low * under * (1 - a)) / outA + 0.5f); };
-            px[y * size + x] = ((uint32_t)(outA * 255 + 0.5f) << 24) | (mix(GetRValue(bolt), (old >> 16) & 0xFF) << 16) |
-                               (mix(GetGValue(bolt), (old >> 8) & 0xFF) << 8) | mix(GetBValue(bolt), old & 0xFF);
+                for (int i = 0; i < N; ++i) hits += in(Pt{(x + (i + 0.5f) / N) / size, (y + (j + 0.5f) / N) / size});
+            if (hits) over(px[y * size + x], c, alpha * hits / (N * N));
         }
 }
+
+// The battery number, its ink centred in the gauge. GDI draws it white on black into `dib` for its coverage.
+void drawNumber(uint32_t* px, int size, int pct, COLORREF c, HDC dc, uint32_t* dib) {
+    std::wstring txt = std::to_wstring(pct);
+    bool three = txt.size() >= 3;
+    int fontH = std::max(7, (int)std::lround(size * (three ? 0.50 : 0.64)));
+    float maxW = size * (three ? 0.72f : 0.70f);
+    int width = 0;  // 0: the font's own
+    RECT ink{};
+    for (int pass = 0; pass < 2; ++pass) {
+        memset(dib, 0, (size_t)size * size * 4);
+        HFONT font = CreateFontW(-fontH, width, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                                 CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, VARIABLE_PITCH, L"Segoe UI");
+        HGDIOBJ old = SelectObject(dc, font);
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, RGB(255, 255, 255));
+        TEXTMETRICW tm{};
+        GetTextMetricsW(dc, &tm);
+        RECT rc = {-size, 0, 2 * size, size};
+        DrawTextW(dc, txt.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
+        SelectObject(dc, old);
+        DeleteObject(font);
+        GdiFlush();
+        ink = {size, size, 0, 0};
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+                if ((dib[y * size + x] & 255) > 40) {
+                    ink.left = std::min<LONG>(ink.left, x), ink.right = std::max<LONG>(ink.right, x + 1);
+                    ink.top = std::min<LONG>(ink.top, y), ink.bottom = std::max<LONG>(ink.bottom, y + 1);
+                }
+        if (ink.right - ink.left <= maxW) break;
+        width = std::max(1, (int)(tm.tmAveCharWidth * maxW / (ink.right - ink.left)));
+    }
+    if (ink.right <= ink.left) return;
+    int dx = (int)std::lround(size * 0.5f - (ink.left + ink.right) / 2.f);
+    int dy = (int)std::lround(size * 0.48f - (ink.top + ink.bottom) / 2.f);
+    for (int y = 0; y < size; ++y)
+        for (int x = 0; x < size; ++x) {
+            int sx = x - dx, sy = y - dy;
+            if (sx >= 0 && sy >= 0 && sx < size && sy < size) over(px[y * size + x], c, (dib[sy * size + sx] & 255) / 255.f);
+        }
+}
+
+}  // namespace
 
 // Windows' taskbar uses light or dark colors: pick a text color that stays readable.
 bool taskbarIsLight() {
@@ -106,15 +150,17 @@ bool taskbarIsLight() {
     return false;
 }
 
+// pct < 0: a cable mouse, which has no battery.
 HICON makeBatteryIcon(int pct, bool charging, bool lightTaskbar, int size) {
+    bool cable = pct < 0;
     pct = std::clamp(pct, 0, 100);
-    // level color (RGB)
-    COLORREF level;
-    if (charging) level = RGB(34, 211, 238);        // cyan
-    else if (pct <= 15) level = RGB(248, 113, 113);  // red
-    else if (pct <= 30) level = RGB(251, 191, 36);   // amber
-    else level = RGB(52, 211, 153);                  // green
-    COLORREF text = (pct <= 15 && !charging) ? level : (lightTaskbar ? RGB(20, 20, 24) : RGB(246, 246, 248));
+    bool light = lightTaskbar;
+    COLORREF cyan = light ? RGB(8, 145, 178) : RGB(34, 211, 238);
+    COLORREF level = charging    ? cyan
+                     : pct <= 15 ? (light ? RGB(220, 38, 38) : RGB(248, 113, 113))
+                     : pct <= 30 ? (light ? RGB(217, 119, 6) : RGB(251, 191, 36))
+                                 : (light ? RGB(5, 150, 105) : RGB(52, 211, 153));
+    COLORREF text = light ? RGB(20, 20, 24) : RGB(246, 246, 248);
 
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -123,65 +169,35 @@ HICON makeBatteryIcon(int pct, bool charging, bool lightTaskbar, int size) {
     bi.bmiHeader.biPlanes = 1;
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
-    void* bits = nullptr;
+    void *bits = nullptr, *textBits = nullptr;
     HDC screen = GetDC(nullptr);
     HDC dc = CreateCompatibleDC(screen);
     HBITMAP color = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+    HBITMAP scratch = CreateDIBSection(screen, &bi, DIB_RGB_COLORS, &textBits, nullptr, 0);
     ReleaseDC(nullptr, screen);
-    HGDIOBJ oldBmp = SelectObject(dc, color);
-    memset(bits, 0, size * size * 4);
-
-    int barH = std::max(2, size / 8);
-    std::wstring txt = std::to_wstring(pct);
+    HGDIOBJ oldBmp = SelectObject(dc, scratch);
     auto* px = (uint32_t*)bits;
-    if (charging) {
-        COLORREF bolt = lightTaskbar ? RGB(8, 145, 178) : RGB(34, 211, 238);  // cyan, darker on a light taskbar
-        drawCharging(px, size, pct, text, bolt);
-    } else {
-        // 1) render the digits white-on-black to get anti-aliased coverage
-        int fontH = txt.size() >= 3 ? (int)(size * 0.62) : (int)(size * 0.86);
-        HFONT font = CreateFontW(-fontH, 0, 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                 ANTIALIASED_QUALITY, VARIABLE_PITCH, txt.size() >= 3 ? L"Segoe UI Semibold" : L"Segoe UI");
-        HGDIOBJ oldFont = SelectObject(dc, font);
-        SetBkMode(dc, TRANSPARENT);
-        SetTextColor(dc, RGB(255, 255, 255));
-        // squeeze wide numbers horizontally so "100" still fits
-        SIZE ts{};
-        GetTextExtentPoint32W(dc, txt.c_str(), (int)txt.size(), &ts);
-        if (ts.cx > size) {
-            SelectObject(dc, oldFont);
-            DeleteObject(font);
-            int w = (int)(size * 0.9 / txt.size());
-            font = CreateFontW(-fontH, std::max(1, w), 0, 0, FW_BOLD, 0, 0, 0, DEFAULT_CHARSET, OUT_TT_PRECIS,
-                               CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, VARIABLE_PITCH, L"Segoe UI");
-            oldFont = SelectObject(dc, font);
-        }
-        RECT rc = {-1, -1, size + 1, size - barH + 1};
-        DrawTextW(dc, txt.c_str(), -1, &rc, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
-        SelectObject(dc, oldFont);
-        DeleteObject(font);
-        GdiFlush();
+    memset(px, 0, (size_t)size * size * 4);
 
-        // 2) turn coverage into alpha and color the pixels
-        for (int i = 0; i < size * size; ++i) {
-            uint32_t p = px[i];
-            int cov = std::max({(int)(p & 0xFF), (int)((p >> 8) & 0xFF), (int)((p >> 16) & 0xFF)});
-            px[i] = cov ? ((uint32_t)cov << 24) | ((uint32_t)GetRValue(text) << 16) | ((uint32_t)GetGValue(text) << 8) | GetBValue(text) : 0;
+    if (cable) {
+        COLORREF ring = light ? RGB(100, 106, 118) : RGB(200, 205, 215);
+        paint(px, size, ring, 1, [](Pt p) { return inGauge(p, 1); });
+        paint(px, size, text, 1, inMouse);
+        paint(px, size, cyan, 1, inCable);
+    } else {
+        paint(px, size, light ? RGB(0, 0, 0) : RGB(255, 255, 255), 0.25f, [](Pt p) { return inGauge(p, 1); });
+        float frac = pct / 100.f;
+        paint(px, size, level, 1, [frac](Pt p) { return inGauge(p, frac); });
+        drawNumber(px, size, pct, text, dc, (uint32_t*)textBits);
+        if (charging) {
+            paint(px, size, light ? RGB(255, 255, 255) : RGB(14, 20, 24), 1, [](Pt p) { return boltEdge(p) <= 0.045f; });
+            paint(px, size, light ? RGB(202, 138, 4) : RGB(255, 214, 10), 1, inBolt);
         }
     }
-    // 3) level bar at the bottom (not while charging: the bolt says it, the digits get the height)
-    int y0 = charging ? size : size - barH;
-    int fill = (int)((size - 2) * pct / 100.0 + 0.5);
-    for (int y = y0; y < size; ++y)
-        for (int x = 1; x < size - 1; ++x) {
-            bool on = (x - 1) < fill;
-            uint32_t c = on ? (0xFFu << 24) | ((uint32_t)GetRValue(level) << 16) | ((uint32_t)GetGValue(level) << 8) | GetBValue(level)
-                            : (lightTaskbar ? 0x50000000u : 0x55FFFFFFu);
-            px[y * size + x] = c;
-        }
 
     SelectObject(dc, oldBmp);
     DeleteDC(dc);
+    DeleteObject(scratch);
     std::vector<uint8_t> zeros(((size + 15) / 16) * 2 * size, 0);  // all-zero AND mask: alpha decides
     HBITMAP mask = CreateBitmap(size, size, 1, 1, zeros.data());
     ICONINFO ii{};

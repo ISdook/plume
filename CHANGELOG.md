@@ -1,3 +1,7 @@
+## 2.2.3
+- **New tray icon**: your battery level as a gauge around the number, green, amber or red as it drops, and blue with a bolt while charging
+- **Cable mice** get their own icon (a mouse with its cable) instead of the feather
+
 ## 2.2.2
 - **Transparency now works**: your desktop really shows through the window (in 2.2.1 it stayed a plain colour)
 - **Cleaner when see-through**: the edges of the panels fade as you raise Transparency and are gone at 90%

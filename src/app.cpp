@@ -474,11 +474,12 @@ static void updateTip() {
         showBatt = cfg.s.trayBattery;
     }
     int key = -1;
-    if (showBatt && d.state == DeviceStatus::Connected && d.battery >= 0)
-        key = d.battery * 4 + (d.charging ? 2 : 0) + (taskbarIsLight() ? 1 : 0);
+    bool cable = !d.hasBattery;  // a cable mouse: the icon shows that instead of a level
+    if (showBatt && d.state == DeviceStatus::Connected && (cable || d.battery >= 0))
+        key = (cable ? 1000 : d.battery * 4 + (d.charging ? 2 : 0)) + (taskbarIsLight() ? 1 : 0);
     if (key != g_battKey) {
         HICON old = g_battIcon;
-        g_battIcon = key >= 0 ? makeBatteryIcon(d.battery, d.charging, key & 1, GetSystemMetrics(SM_CXSMICON)) : nullptr;
+        g_battIcon = key >= 0 ? makeBatteryIcon(cable ? -1 : d.battery, !cable && d.charging, key & 1, GetSystemMetrics(SM_CXSMICON)) : nullptr;
         g_nid.hIcon = g_battIcon ? g_battIcon : g_icon;
         g_nid.uFlags |= NIF_ICON;
         g_battKey = key;
